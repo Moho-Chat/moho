@@ -66,6 +66,84 @@ export interface SignalGroupLink {
   call?: boolean
 }
 
+/** A link to a Google Chat Space, DM, or message (`chat.google.com/room/…`, `chat.google.com/u/0/app/chat/…`, etc.). */
+export interface GoogleChatLink {
+  service: 'googlechat'
+  kind: 'space' | 'dm' | 'chat'
+  id: string
+  messageId?: string
+  url: string
+}
+
+/** A Google Meet / Huddle call link (`https://meet.google.com/xxx-yyyy-zzz` or `lookup/…`). */
+export interface GoogleMeetLink {
+  service: 'googlemeet'
+  code: string
+  url: string
+}
+
+/** Whether a string is a Google Chat Space, DM, or message link. */
+export function parseGoogleChatLink(value: string): GoogleChatLink | null {
+  let url: URL
+  try {
+    url = new URL(value.trim())
+  } catch {
+    return null
+  }
+  if (!/^https?:$/.test(url.protocol)) return null
+  const host = url.hostname.replace(/^www\./, '').toLowerCase()
+  const validId = (s: string | undefined): s is string => !!s && /^[A-Za-z0-9_-]{4,128}$/.test(s)
+
+  if (host === 'chat.google.com') {
+    const parts = url.pathname.split('/').filter(Boolean)
+    // Strip optional /u/<index>
+    const p = parts[0] === 'u' && /^\d+$/.test(parts[1] ?? '') ? parts.slice(2) : parts
+    if (p[0] === 'room' && validId(p[1])) {
+      return { service: 'googlechat', kind: 'space', id: p[1], messageId: validId(p[2]) ? p[2] : undefined, url: value.trim() }
+    }
+    if (p[0] === 'dm' && validId(p[1])) {
+      return { service: 'googlechat', kind: 'dm', id: p[1], messageId: validId(p[2]) ? p[2] : undefined, url: value.trim() }
+    }
+    if (p[0] === 'app' && p[1] === 'chat' && validId(p[2])) {
+      return { service: 'googlechat', kind: 'chat', id: p[2], messageId: validId(p[3]) ? p[3] : undefined, url: value.trim() }
+    }
+    return null
+  }
+
+  if (host === 'mail.google.com' && /^\/chat(\/u\/\d+)?\/?$/.test(url.pathname)) {
+    const hash = url.hash.replace(/^#\/?/, '').split('/').filter(Boolean)
+    if (hash[0] === 'chat' && (hash[1] === 'space' || hash[1] === 'dm') && validId(hash[2])) {
+      return {
+        service: 'googlechat',
+        kind: hash[1] === 'space' ? 'space' : 'dm',
+        id: hash[2],
+        messageId: validId(hash[3]) ? hash[3] : undefined,
+        url: value.trim()
+      }
+    }
+  }
+  return null
+}
+
+/** Whether a string is a Google Meet / Huddle call link (`https://meet.google.com/abc-defg-hij`). */
+export function parseGoogleMeetLink(value: string): GoogleMeetLink | null {
+  let url: URL
+  try {
+    url = new URL(value.trim())
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'https:' || url.hostname.toLowerCase() !== 'meet.google.com') return null
+  const parts = url.pathname.split('/').filter(Boolean)
+  if (parts.length === 1 && /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/i.test(parts[0])) {
+    return { service: 'googlemeet', code: parts[0].toLowerCase(), url: value.trim() }
+  }
+  if (parts.length === 2 && parts[0].toLowerCase() === 'lookup' && /^[A-Za-z0-9_-]{4,64}$/.test(parts[1])) {
+    return { service: 'googlemeet', code: `lookup/${parts[1]}`, url: value.trim() }
+  }
+  return null
+}
+
 /** Whether a string is a Signal call link (`https://signal.link/call/#key=…`). */
 export function isSignalCallLink(value: string): boolean {
   try {
@@ -86,7 +164,7 @@ export function isSignalGroupLink(value: string): boolean {
   }
 }
 
-export type DeepLink = IrcLink | KickLink | TelegramLink | StoatInvite | XmppLink | SignalGroupLink
+export type DeepLink = IrcLink | KickLink | TelegramLink | StoatInvite | XmppLink | SignalGroupLink | GoogleChatLink | GoogleMeetLink
 
 /**
  * Schemes moho asks the desktop to send it.
@@ -100,7 +178,15 @@ export const DEEP_LINK_SCHEMES = ['irc', 'ircs', 'tg', 'xmpp']
 /** Whether a string is a link this client would act on. */
 export function isDeepLink(value: string): boolean {
   const lower = value.toLowerCase()
-  return DEEP_LINK_SCHEMES.some((s) => lower.startsWith(`${s}:`)) ? isTelegramOrIrc(value) : !!kickHandle(value) || isTelegramLink(value) || !!stoatInviteCode(value) || isSignalGroupLink(value) || isSignalCallLink(value)
+  return DEEP_LINK_SCHEMES.some((s) => lower.startsWith(`${s}:`))
+    ? isTelegramOrIrc(value)
+    : !!kickHandle(value) ||
+        isTelegramLink(value) ||
+        !!stoatInviteCode(value) ||
+        isSignalGroupLink(value) ||
+        isSignalCallLink(value) ||
+        !!parseGoogleChatLink(value) ||
+        !!parseGoogleMeetLink(value)
 }
 
 /**
@@ -255,6 +341,10 @@ export function parseDeepLink(value: string): DeepLink | null {
   if (invite) return { service: 'stoat', code: invite, url: value.trim() }
   if (isSignalGroupLink(value)) return { service: 'signal', url: value.trim() }
   if (isSignalCallLink(value)) return { service: 'signal', url: value.trim(), call: true }
+  const gchat = parseGoogleChatLink(value)
+  if (gchat) return gchat
+  const gmeet = parseGoogleMeetLink(value)
+  if (gmeet) return gmeet
 
   let url: URL
   try {

@@ -174,8 +174,14 @@ const api = {
   /** A finished document (a Telegram Instant View) in a window of its own. */
   openArticle: (title: string, html: string): Promise<void> => ipcRenderer.invoke(IPC.openArticle, title, html),
 
-  /** Opens a Google Meet call internally in a Moho window using the Google Chat account's session cookies. */
-  openMeetCall: (url: string, accountId?: string): Promise<void> => ipcRenderer.invoke(IPC.openMeetCall, url, accountId),
+  /** Headless Google Meet / Huddle call bridge into moho's own CallStage. */
+  meetCall: (action: string, params: Record<string, unknown> = {}): Promise<unknown> =>
+    ipcRenderer.invoke(IPC.meetCall, action, params),
+  onMeetCallEvent: (cb: (event: Record<string, unknown>) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, event: Record<string, unknown>): void => cb(event)
+    ipcRenderer.on(IPC.meetCallEvent, handler)
+    return () => ipcRenderer.off(IPC.meetCallEvent, handler)
+  },
 
   /**
    * Which picture a page is showing, read from its own OpenGraph tag.

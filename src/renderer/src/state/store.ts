@@ -1,4 +1,5 @@
 import { MattermostCall } from '../lib/mattermostcall'
+import { GoogleMeetCall } from '../lib/googlemeetcall'
 import type {
   SignalCallState,
   SignalGroupCallState,
@@ -1294,7 +1295,7 @@ export class ChatStore {
   /** Who is talking in a call this window is holding. */
   private levels = new Levels()
   /** The Stoat call this window is in, which is held on a media server like Element's. */
-  private stoatCall: { sfu: SfuCall | MattermostCall; bufferId: string; people: SfuParticipant[]; local: MediaStream | null } | null = null
+  private stoatCall: { sfu: SfuCall | MattermostCall | GoogleMeetCall; bufferId: string; people: SfuParticipant[]; local: MediaStream | null } | null = null
   /**
    * The Discord screen share, while one is running.
    *
@@ -2868,6 +2869,53 @@ export class ChatStore {
       return
     }
 
+    // A Google Chat Space, DM, or message link opens (or joins) that conversation inside moho.
+    if (link.service === 'googlechat') {
+      const account =
+        this.state.accounts.find((a) => a.service === 'googlechat' && a.state === 'connected') ??
+        this.state.accounts.find((a) => a.service === 'googlechat')
+      if (!account) {
+        this.toast('info', 'Add a Google Chat account to open that conversation here')
+        return
+      }
+      this.set({ activePanel: '' })
+      const existing = this.state.buffers.find(
+        (b) =>
+          b.accountId === account.id &&
+          (b.remoteId === `space:${link.id}` || b.remoteId === `dm:${link.id}` || b.remoteId === link.id)
+      )
+      if (existing) {
+        void this.selectBuffer(existing.id, true).then(() => {
+          if (link.messageId) void this.jumpToMessage(existing.id, link.messageId)
+        })
+        return
+      }
+      if (link.kind === 'space' || link.kind === 'chat') {
+        void this.joinAndOpen(account.id, `space:${link.id}`)
+      } else {
+        void this.joinAndOpen(account.id, link.id)
+      }
+      return
+    }
+
+    // A Google Meet / Huddle link joins the call inside moho's own CallStage.
+    if (link.service === 'googlemeet') {
+      const activeBuf = this.state.buffers.find((b) => b.id === this.state.activeBufferId)
+      const gcAccount =
+        (activeBuf?.accountId.startsWith('googlechat:')
+          ? this.state.accounts.find((a) => a.id === activeBuf.accountId)
+          : undefined) ??
+        this.state.accounts.find((a) => a.service === 'googlechat' && a.state === 'connected') ??
+        this.state.accounts.find((a) => a.service === 'googlechat')
+      const targetBufferId =
+        activeBuf?.id ??
+        (gcAccount ? this.state.buffers.find((b) => b.accountId === gcAccount.id)?.id : undefined) ??
+        this.state.buffers[0]?.id ??
+        ''
+      void this.joinGoogleMeetCall(targetBufferId, link.url, gcAccount?.id, false)
+      return
+    }
+
     // A Stoat invite joins the server, in the first Stoat account there is; with none, it is a web page for the browser.
     if (link.service === 'stoat') {
       const account = this.state.accounts.find((a) => a.service === 'stoat' && a.state === 'connected') ?? this.state.accounts.find((a) => a.service === 'stoat')
@@ -4230,8 +4278,71 @@ export class ChatStore {
     }
   }
 
-  /** Starts a Google Chat Huddle / Meet call in a DM or Space and opens it internally inside Moho. */
-  async startGoogleChatHuddle(bufferId: string): Promise<void> {
+  /** Joins a Google Meet / Huddle URL inside moho's own CallStage (never opening the Meet website). */
+  async joinGoogleMeetCall(bufferId: string, url: string, accountId?: string, video = false): Promise<void> {
+    const buffer = this.state.buffers.find((b) => b.id === bufferId)
+    const acctId = accountId ?? buffer?.accountId
+    const account = acctId ? this.state.accounts.find((a) => a.id === acctId) : undefined
+    if (account?.useTor) {
+      this.toast('error', 'Calls are disabled while this account is routed through Tor.')
+      return
+    }
+    if (this.state.activeCall || this.stoatCall) {
+      this.toast('info', 'Leave the call you are in first')
+      return
+    }
+    const callBufferId = buffer?.id || bufferId || (acctId ? this.state.buffers.find((b) => b.accountId === acctId)?.id : '') || ''
+    this.set({
+      callMinimized: false,
+      activeCall: {
+        accountId: acctId ?? 'googlechat',
+        bufferId: callBufferId,
+        phase: 'connecting',
+        video,
+        muted: this.voiceSilenced(),
+        sharingScreen: false,
+        cameraOn: video,
+        onServer: true
+      }
+    })
+    let wasConnected = false
+    const call = new GoogleMeetCall({
+      onParticipants: (people) => {
+        if (this.stoatCall?.sfu === call) this.stoatCall.people = people
+        this.set({})
+      },
+      onConnected: (connected) => {
+        if (this.stoatCall?.sfu !== call) return
+        if (connected) wasConnected = true
+        if (!connected && (wasConnected || this.state.activeCall?.bufferId === callBufferId)) {
+          void call.leave().catch(() => {})
+          this.stoatCall = null
+          this.levels.dispose()
+          this.set({ activeCall: null })
+          return
+        }
+        if (this.state.activeCall) {
+          this.set({ activeCall: { ...this.state.activeCall, phase: connected ? 'connected' : 'connecting' } })
+        }
+      },
+      onError: (message) => this.toast('error', message)
+    })
+    this.stoatCall = { sfu: call, bufferId: callBufferId, people: [], local: null }
+    try {
+      await call.join(url, acctId, video, this.voiceSilenced())
+      if (this.stoatCall?.sfu === call) this.stoatCall.local = call.local
+      const current = this.state.activeCall as ChatState['activeCall']
+      if (current) this.set({ activeCall: { ...current, cameraOn: call.cameraOn } })
+    } catch (e) {
+      void call.leave().catch(() => {})
+      if (this.stoatCall?.sfu === call) this.stoatCall = null
+      this.set({ activeCall: null })
+      this.toast('error', `Couldn't join Google Meet: ${(e as Error).message}`)
+    }
+  }
+
+  /** Starts a Google Chat Huddle / Meet call in a DM or Space and joins it in moho's CallStage. */
+  async startGoogleChatHuddle(bufferId: string, video = false): Promise<void> {
     const buffer = this.state.buffers.find((b) => b.id === bufferId)
     if (!buffer || !buffer.accountId.startsWith('googlechat:')) return
     const account = this.state.accounts.find((a) => a.id === buffer.accountId)
@@ -4248,7 +4359,7 @@ export class ChatStore {
       if (r.huddle) {
         this.set({ googleChatHuddles: { ...this.state.googleChatHuddles, [bufferId]: r.huddle } })
         if (r.huddle.meetingUrl) {
-          void window.moho.openMeetCall(r.huddle.meetingUrl, buffer.accountId)
+          await this.joinGoogleMeetCall(bufferId, r.huddle.meetingUrl, buffer.accountId, video)
         }
       }
     } catch (e) {
@@ -4256,8 +4367,8 @@ export class ChatStore {
     }
   }
 
-  /** Joins an active Google Chat Huddle in a DM or Space inside Moho's internal Meet window. */
-  async joinGoogleChatHuddle(bufferId: string): Promise<void> {
+  /** Joins an active Google Chat Huddle in a DM or Space inside moho's CallStage. */
+  async joinGoogleChatHuddle(bufferId: string, video = false): Promise<void> {
     const buffer = this.state.buffers.find((b) => b.id === bufferId)
     if (!buffer || !buffer.accountId.startsWith('googlechat:')) return
     const account = this.state.accounts.find((a) => a.id === buffer.accountId)
@@ -4276,7 +4387,7 @@ export class ChatStore {
       }
       const url = r.url || r.huddle?.meetingUrl || this.state.googleChatHuddles[bufferId]?.meetingUrl
       if (url) {
-        void window.moho.openMeetCall(url, buffer.accountId)
+        await this.joinGoogleMeetCall(bufferId, url, buffer.accountId, video)
       }
     } catch (e) {
       this.toast('error', `Couldn't join Huddle: ${(e as Error).message}`)
@@ -4297,10 +4408,10 @@ export class ChatStore {
     }
   }
 
-  /** Whether a conversation's calls are held on a media server the window joins (Stoat's and Fluxer's). */
+  /** Whether a conversation's calls are held on a media server the window joins. */
   private onMediaServer(bufferId: string): boolean {
     const account = this.state.buffers.find((b) => b.id === bufferId)?.accountId ?? ''
-    return account.startsWith('stoat:') || account.startsWith('fluxer:') || account.startsWith('mattermost:')
+    return account.startsWith('stoat:') || account.startsWith('fluxer:') || account.startsWith('mattermost:') || account.startsWith('googlechat:')
   }
 
   /** Tells Fluxer the camera and screen as they are, so the others' apps show them (the daemon adds the voice buttons). */
@@ -4310,8 +4421,11 @@ export class ChatStore {
     void window.moho.rpc('fluxerVoiceState', { bufferId: call.bufferId, camera: !!call.cameraOn, screen: !!call.sharingScreen }).catch(() => {})
   }
 
-  /** Somebody's name in a Stoat call: the daemon's, which knows people the roster has not listed. */
+  /** Somebody's name in a Stoat, Mattermost, or Google Meet call. */
   private stoatCallName(bufferId: string, userId: string): string {
+    if (this.stoatCall?.sfu instanceof GoogleMeetCall) {
+      return this.stoatCall.sfu.nameFor(userId) ?? this.state.googleChatHuddles[bufferId]?.starterName ?? 'Participant'
+    }
     return this.state.stoatVoice[bufferId]?.find((m) => m.userId === userId)?.name ?? this.matrixDisplayName(bufferId, userId)
   }
 

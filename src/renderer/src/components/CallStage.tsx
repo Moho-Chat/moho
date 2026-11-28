@@ -424,14 +424,15 @@ export function StoatCallBar({ bufferId }: { bufferId: string }): JSX.Element | 
 
 /**
  * An active Google Chat Huddle (Meet-backed audio-first call) in a DM or Space.
- * Displays active participants and opens the call internally inside a Moho window.
+ * Displays active participants and joins the call inside moho's own CallStage.
  */
 export function GoogleChatHuddleBar({ bufferId }: { bufferId: string }): JSX.Element | null {
   const store = useStore()
   const buffer = useChat((s) => s.buffers).find((b) => b.id === bufferId)
   const huddle = useChat((s) => s.googleChatHuddles[bufferId])
+  const activeCall = useChat((s) => s.activeCall)
   const routed = useChat((s) => s.accounts.find((a) => a.id === buffer?.accountId)?.useTor ?? false)
-  if (!buffer?.accountId.startsWith('googlechat:') || !huddle || !huddle.active) return null
+  if (!buffer?.accountId.startsWith('googlechat:') || !huddle || !huddle.active || activeCall?.bufferId === bufferId) return null
 
   const names = huddle.participants.map((p) => p.name).filter(Boolean)
   const who =
@@ -469,9 +470,16 @@ export function GoogleChatHuddleBar({ bufferId }: { bufferId: string }): JSX.Ele
           <button
             type="button"
             className="button primary"
-            onClick={() => void store.joinGoogleChatHuddle(bufferId)}
+            onClick={() => void store.joinGoogleChatHuddle(bufferId, false)}
           >
             Join Huddle
+          </button>
+          <button
+            type="button"
+            className="button"
+            onClick={() => void store.joinGoogleChatHuddle(bufferId, true)}
+          >
+            Join with video
           </button>
           <button
             type="button"

@@ -1,3 +1,4 @@
+import { isDeepLink } from '../../../shared/deeplink'
 import { SneedchatInvite } from './SneedchatInvite'
 import { steamRoomIds } from '../lib/steamchat'
 import { isRoomEvent } from '../lib/searchmarks'
@@ -1527,12 +1528,25 @@ function MessageRowBody({
                   )}
                   <button
                     type="button"
+                    className="icon-button"
+                    title="Join with video"
+                    disabled={!(embed.cta?.url ?? embed.url)}
+                    onClick={() => {
+                      const link = embed.cta?.url ?? embed.url
+                      const acctId = store.getSnapshot().buffers.find((b) => b.id === bufferId)?.accountId
+                      if (link) void store.joinGoogleMeetCall(bufferId, link, acctId, true)
+                    }}
+                  >
+                    <Icon name="videocam" size={16} />
+                  </button>
+                  <button
+                    type="button"
                     className="button primary invite-card-join"
                     disabled={!(embed.cta?.url ?? embed.url)}
                     onClick={() => {
                       const link = embed.cta?.url ?? embed.url
                       const acctId = store.getSnapshot().buffers.find((b) => b.id === bufferId)?.accountId
-                      if (link) void window.moho.openMeetCall(link, acctId)
+                      if (link) void store.joinGoogleMeetCall(bufferId, link, acctId, false)
                     }}
                   >
                     {embed.cta?.label || 'Join'}
@@ -1567,7 +1581,8 @@ function MessageRowBody({
                     href={embed.url}
                     onClick={(ev) => {
                       ev.preventDefault()
-                      void window.moho.openExternal(embed.url!)
+                      if (isDeepLink(embed.url!)) store.followDeepLink(embed.url!)
+                      else void window.moho.openExternal(embed.url!)
                     }}
                   >
                     {embed.title}
@@ -1611,7 +1626,13 @@ function MessageRowBody({
                   type="button"
                   className={classes('rich-embed-cta', embed.color === 0xda373c && 'danger')}
                   disabled={!embed.cta.url}
-                  onClick={() => embed.cta?.url && (embed.cta.url.startsWith('moho:jump') ? jumpTo(embed.cta.url) : void window.moho.openExternal(embed.cta.url))}
+                  onClick={() => {
+                    const target = embed.cta?.url
+                    if (!target) return
+                    if (target.startsWith('moho:jump')) jumpTo(target)
+                    else if (isDeepLink(target)) store.followDeepLink(target)
+                    else void window.moho.openExternal(target)
+                  }}
                 >
                   {embed.cta.label}
                 </button>
@@ -1627,7 +1648,11 @@ function MessageRowBody({
                   src={media(embed.imageUrl)}
                   alt=""
                   loading="lazy"
-                  onClick={() => embed.url && void window.moho.openExternal(embed.url)}
+                  onClick={() => {
+                    if (!embed.url) return
+                    if (isDeepLink(embed.url)) store.followDeepLink(embed.url)
+                    else void window.moho.openExternal(embed.url)
+                  }}
                 />
               )}
               {embedMedia.claimed.has(i) && (
