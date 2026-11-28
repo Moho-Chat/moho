@@ -15,6 +15,7 @@ import {
   orderedGroups,
   railEntries,
   resolveGapDrop,
+  toggleOpenFolder,
   visibleGroups,
   waitingCount,
   type RailEntry,
@@ -354,5 +355,26 @@ describe('disconnectedAccountIds', () => {
     const shown = [...selectable, ...badgesShown(activeGroups, selectable, folders)]
     expect(shown.map((g) => g.id)).toEqual(['account:irc:me@libera'])
     expect(railEntries(orderedGroups(shown, []), folders).map((e) => e.id)).toEqual(['account:irc:me@libera'])
+  })
+})
+
+describe('toggleOpenFolder', () => {
+  const folders = [
+    { id: 'a', name: 'A', members: ['g1', folderRef('inner')] },
+    { id: 'inner', name: 'Inner', members: ['g2'] },
+    { id: 'b', name: 'B', members: ['g3'] }
+  ]
+
+  it('keeps other folders open when one opens', () => {
+    expect(toggleOpenFolder(folders, ['a'], 'b')).toEqual(['a', 'b'])
+  })
+
+  it('opens the folders around one that opens', () => {
+    expect(toggleOpenFolder(folders, ['b'], 'inner')).toEqual(['b', 'inner', 'a'])
+  })
+
+  it('shuts only that folder and what is open inside it', () => {
+    expect(toggleOpenFolder(folders, ['a', 'inner', 'b'], 'a')).toEqual(['b'])
+    expect(toggleOpenFolder(folders, ['a', 'inner', 'b'], 'inner')).toEqual(['a', 'b'])
   })
 })

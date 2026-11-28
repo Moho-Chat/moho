@@ -203,7 +203,7 @@ const withStoat = async (p) => {
 /** The rail with these folders saved, after a reload so it starts from them. */
 const railWith = (folders, open) => async (p) => {
   await p.evaluate(`window.moho.prefs.set('railFolders', ${JSON.stringify(folders)})`)
-  await p.evaluate(`window.moho.prefs.set('ui.railFolderOpen', ${JSON.stringify(open)})`)
+  await p.evaluate(`window.moho.prefs.set('ui.railFoldersOpen', ${JSON.stringify(open)})`)
   await sleep(300)
   await p.call('Page.reload')
   await until(p, 'window.__mohoShots && document.querySelector(".buffer-row")', 'the window after a reload')
@@ -1315,7 +1315,7 @@ const SCENES = [
         { id: 'f1', name: 'Mine', colour: '#5865f2', members: ['discord:shots|guild:2', 'folder:badge:account:stoat:shots'] },
         { id: 'badge:account:stoat:shots', name: 'Stoat', members: ['stoat:shots|server:1', 'stoat:shots|server:2'], head: 'account:stoat:shots' }
       ],
-      'badge:account:stoat:shots'
+      ['f1', 'badge:account:stoat:shots']
     ),
     clip: { x: 0, y: 44, width: 280, height: 420 }
   },
@@ -1327,7 +1327,7 @@ const SCENES = [
     setup: async (p) => {
       const DISCORD_HEAD = `window.__mohoShots.patch({ groups: [...window.__mohoShots.state().groups.filter((g) => g.id !== 'account:discord:shots'), { id: 'account:discord:shots', accountId: 'discord:shots', service: 'discord', kind: 'account', name: 'Salastil', iconUrl: '/avatar-the-daemon-gives-it.png', position: 4 }] }), true`
       await p.evaluate(`window.moho.prefs.set('ui.railOrder', ['discord:shots|guild:1', 'discord:shots|guild:2'])`)
-      await railWith([], '')(p)
+      await railWith([], [])(p)
       for (let i = 0; i < 2; i++) {
         await p.evaluate(DISCORD_HEAD)
         await sleep(900)

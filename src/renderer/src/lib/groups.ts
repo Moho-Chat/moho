@@ -384,6 +384,20 @@ export function ancestorsOf(folders: RailFolder[], ref: string): string[] {
 }
 
 /**
+ * The folders showing their contents after `id` is clicked, given those that
+ * were. Any number can be open at once. Opening one opens the folders around
+ * it, so it shows; shutting one shuts what is open inside it. The rest are
+ * left as they were.
+ */
+export function toggleOpenFolder(folders: RailFolder[], open: string[], id: string): string[] {
+  if (!open.includes(id)) {
+    const add = [id, ...ancestorsOf(folders, folderRef(id))].filter((f) => !open.includes(f))
+    return [...open, ...add]
+  }
+  return open.filter((f) => f !== id && !ancestorsOf(folders, folderRef(f)).includes(id))
+}
+
+/**
  * The local folders plus whatever a service keeps for the account (Fluxer's
  * guild folders), which only get what nothing local has claimed.
  */

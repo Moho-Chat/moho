@@ -30,7 +30,7 @@ import {
   badgesShown,
   normalizedFolders,
   ancestorsOf,
-  parentOf,
+  toggleOpenFolder,
   folderRef,
   folderIdOf,
   canDropOn,
@@ -487,17 +487,17 @@ export function ServerRail(): JSX.Element | null {
     [fluxerFolders, disconnected]
   )
   const effectiveFolders = normalizedFolders(withSynced(folders, synced))
-  // Which folder is showing its contents, if any - the innermost, when folders
-  // are open inside each other, so the ones around it count as open too.
+  // Which folders are showing their contents - as many as the user has opened,
+  // each staying open until shut, whatever else is opened or selected.
   // Remembered: a column that forgets which folders were open and shuts them
-  // all on every start is one you re-arrange each morning.
-  const [expanded, setExpanded] = usePref<string>('ui.railFolderOpen', '')
-  const openPath = expanded ? [expanded, ...ancestorsOf(effectiveFolders, folderRef(expanded))] : []
-  const isFolderOpen = (id: string): boolean => openPath.includes(id)
-  // Shutting one shuts what is open inside it; opening one shuts its
-  // neighbours but not the folders around it.
-  const toggleFolder = (id: string): void =>
-    setExpanded(isFolderOpen(id) ? (parentOf(effectiveFolders, folderRef(id))?.id ?? '') : id)
+  // all on every start is one you re-arrange each morning. Until the list has
+  // been saved, the one folder the column used to keep open seeds it.
+  const [openSaved, setOpenFolders] = usePref<string[] | null>('ui.railFoldersOpen', null)
+  const [legacyOpen] = usePref<string>('ui.railFolderOpen', '')
+  const openFolders =
+    openSaved ?? (legacyOpen ? [legacyOpen, ...ancestorsOf(effectiveFolders, folderRef(legacyOpen))] : [])
+  const isFolderOpen = (id: string): boolean => openFolders.includes(id)
+  const toggleFolder = (id: string): void => setOpenFolders(toggleOpenFolder(effectiveFolders, openFolders, id))
   const [folderMenu, setFolderMenu] = useState<{ x: number; y: number; entry: RailFolderEntry } | null>(null)
   const [settings, setSettings] = useState<RailFolder | null>(null)
 
@@ -777,7 +777,7 @@ export function ServerRail(): JSX.Element | null {
             // click goes to the page, and opens the folder on the way.
             if (head && selectableIds.has(head.id) && activeGroupId !== head.id) {
               store.selectGroup(head.id)
-              if (!open && entry.children.length > 0) setExpanded(entry.id)
+              if (!open && entry.children.length > 0) toggleFolder(entry.id)
             } else if (!head || open || entry.children.length > 0 || !selectableIds.has(head.id)) {
               // A badge with no page and nothing in it still opens, empty:
               // a click that did nothing would read as a broken tile.
@@ -890,7 +890,7 @@ export function ServerRail(): JSX.Element | null {
               { label: 'Folder Settings', icon: 'settings', onClick: () => setSettings(entry.folder) },
               // Closes them; it does not remove them. Removing is below, and
               // marked as the destructive thing it is.
-              { label: 'Close All Folders', icon: 'folder', onClick: () => setExpanded('') },
+              { label: 'Close All Folders', icon: 'folder', onClick: () => setOpenFolders([]) },
               { separator: true },
               // What it held stays in the rail, where the folder was; only the
               // folder goes. A badge stays too - it is the account's tile - so
