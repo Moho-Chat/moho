@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { isRemotePath } from './remote-path'
 
 /**
  * Saving media to disk.
@@ -93,10 +94,14 @@ export function safeName(filename: string | undefined, source: string): string {
 
 /** A local path if this source is already on disk, else null. */
 export function localPath(source: string): string | null {
+  let local: string | null = null
   // Less the version a daemon may put on a file that keeps its name.
-  if (source.startsWith('file://')) return decodeURI(source.slice('file://'.length).replace(/#\d+$/, ''))
-  if (source.startsWith('/')) return source
-  return null
+  if (source.startsWith('file://')) local = decodeURI(source.slice('file://'.length).replace(/#\d+$/, ''))
+  else if (source.startsWith('/')) local = source
+  // Not a network path (\\host\share, //host/share): Windows would connect to it over SMB to read it and offer the
+  // person's NetNTLM hash to whoever runs the server (#345). Thrown rather than null, so it is not then fetched as a link.
+  if (local !== null && isRemotePath(local)) throw new Error('not a local file')
+  return local
 }
 
 /**

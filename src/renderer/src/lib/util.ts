@@ -320,6 +320,14 @@ function contrast(a: [number, number, number], b: [number, number, number]): num
  * through main's guarded moho-media scheme instead. Remote http(s) URLs and
  * anything else are left alone.
  */
+/**
+ * Whether a path names a file on another machine: Windows reads anything starting with two separators as a network
+ * path (UNC, `\\?\UNC\`, `\\.\`), and merely asking whether one exists makes it connect. Exported for tests.
+ */
+export function isRemoteFilePath(path: string): boolean {
+  return /^[\\/]{2}/.test(path)
+}
+
 export function resolveMediaUrl(url: string): string {
   if (!url) return url
   let path: string | null = null
@@ -342,6 +350,11 @@ export function resolveMediaUrl(url: string): string {
     // unresolved, which under contextIsolation simply shows nothing.
     path = url
   }
+  // A path that starts with two separators - \\host\share, //host/share, \\?\UNC\... - is not on this machine. Windows
+  // reaches it over SMB or WebDAV and offers the person's NetNTLM hash to whoever runs the server (#345), so it is
+  // never turned into anything that loads. Left as it is, `//host/x` would load as a protocol-relative URL against the
+  // file:// page and go to the same place.
+  if (isRemoteFilePath(path ?? url)) return ''
   if (path === null) return url
 
   // The path travels as a query parameter, not as the URL path. moho-media is

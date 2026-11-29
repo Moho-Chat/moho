@@ -38,9 +38,10 @@ import { EDIT_ACTIONS, IPC, POPOUT_FLAG, UI_SHOTS_FLAG, type EditAction, type Ed
 import { clearnetLinks } from '../shared/clearnet'
 import { readCapped, pictureNamedIn } from './imagepage'
 import { DEEP_LINK_SCHEMES, isDeepLink } from '../shared/deeplink'
-import { allowPickedFile, allowRoot, attachmentName, installMediaHandler, isCachedFile, registerMediaScheme } from './media-protocol'
+import { allowPickedFile, allowRoot, attachmentName, installMediaHandler, isCachedFile, isRemotePath, registerMediaScheme } from './media-protocol'
 import { installScreenShare } from './screenshare'
 import { defaultDownloadDir, readMedia, saveMedia, uniquePath } from './downloads'
+import { isRemoteFileUrl } from './remote-path'
 import {
   Anonymizer,
   buildLogExport,
@@ -1175,6 +1176,8 @@ function wireIpc(): void {
     } catch {
       return 'refused'
     }
+    // Refused before existsSync: asking whether a network path exists is what connects to it (#345).
+    if (isRemotePath(cached)) return 'refused'
     if (!fs.existsSync(cached)) return 'missing'
     if (!isCachedFile(cached)) return 'refused'
     const parent = callerWindow(e) ?? mainWindow
@@ -1357,6 +1360,8 @@ function wireIpc(): void {
   })
 
   ipcMain.handle(IPC.fileSize, async (_e, file: string) => {
+    // Not a network path: stat-ing one connects to it and offers the NetNTLM hash (#345).
+    if (isRemotePath(String(file))) return null
     try {
       const st = await fsp.stat(String(file))
       return st.isFile() ? st.size : null
@@ -1807,6 +1812,14 @@ app.whenReady().then(() => {
   // Rail icons somebody chose, copied here after being checked as images.
   allowRoot(path.join(app.getPath('userData'), 'group-icons'))
   installMediaHandler()
+  // No file:// request to another machine, from any page: Chromium opens file://host/share as a network path and
+  // Windows offers the person's NetNTLM hash to whoever runs it (#345). The page is a file:// page, so a `//host/x`
+  // that reached its markup would be exactly that request.
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['file://*/*'] }, (details, callback) => {
+    const cancel = isRemoteFileUrl(details.url)
+    if (cancel) log.warn('[media] refused a file:// request to another machine:', details.url)
+    callback({ cancel })
+  })
   installRoutedHandler((method, params) => client.request(method, params))
   // YouTube's player refuses to play (error 153) for an embedder it cannot
   // name, and a window loaded from a file sends no Referer at all. YouTube's

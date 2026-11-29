@@ -668,12 +668,14 @@ export function formatMessage(text: string, opts: FormatOptions = {}): string {
 
   // Stoat's custom emoji, which the daemon writes as `[stoat:emoji:name:file://...]`: the picture is a file it has named in
   // its own cache (and fetches when this draws it), and only that folder is accepted, so a message cannot name another.
-  out = out.replace(/\[(?:stoat|fluxer):emoji:([A-Za-z0-9_]{1,32}):(file:\/\/[^\]\s]*[\\/](?:stoat|fluxer)-media[\\/][A-Za-z0-9._-]+)\]/g, (_m, name: string, src: string) =>
+  // The path must start at a local root - `file:///...` or `file://C:\...` - never `file://\\host\share\...`, which
+  // Windows would fetch over SMB and hand the sender the person's NetNTLM hash (#345).
+  out = out.replace(/\[(?:stoat|fluxer):emoji:([A-Za-z0-9_]{1,32}):(file:\/\/(?:\/(?![\\/])|[A-Za-z]:[\\/])[^\]\s]*[\\/](?:stoat|fluxer)-media[\\/][A-Za-z0-9._-]+)\]/g, (_m, name: string, src: string) =>
     stow(`<img src="${src}" class="custom-emoji" alt=":${name}:">`)
   )
 
   // Mattermost's custom emoji, written the same way by the daemon; its names may hold `+` and `-` as well.
-  out = out.replace(/\[mattermost:emoji:([A-Za-z0-9_+-]{1,64}):(file:\/\/[^\]\s]*[\\/]mattermost-media[\\/][A-Za-z0-9._-]+)\]/g, (_m, name: string, src: string) =>
+  out = out.replace(/\[mattermost:emoji:([A-Za-z0-9_+-]{1,64}):(file:\/\/(?:\/(?![\\/])|[A-Za-z]:[\\/])[^\]\s]*[\\/]mattermost-media[\\/][A-Za-z0-9._-]+)\]/g, (_m, name: string, src: string) =>
     stow(`<img src="${src}" class="custom-emoji" alt=":${name}:">`)
   )
 

@@ -13,7 +13,8 @@ import {
   humanBytes,
   isChatKind,
   isImageFile,
-  resolveMediaUrl
+  resolveMediaUrl,
+  isRemoteFilePath
 } from './util'
 
 describe('buffer names', () => {
@@ -38,6 +39,25 @@ describe('resolveMediaUrl', () => {
   it('takes a Windows drive letter as absolute, with or without the URL slash', () => {
     expect(decoded(resolveMediaUrl('file:///C:/Users/a/x.png'))).toBe('C:/Users/a/x.png')
     expect(decoded(resolveMediaUrl('C:\\Users\\a\\x.png'))).toBe('C:\\Users\\a\\x.png')
+  })
+
+  // #345: a network path is never made into anything that loads - Windows would connect to it over SMB.
+  it.each([
+    'file://\\\\evil\\share\\stoat-media\\a.png',
+    'file:////evil/share/a.png',
+    'file:///\\evil\\share\\a.png',
+    '//evil/share/a.png',
+    '\\\\evil\\share\\a.png',
+    '\\\\?\\UNC\\evil\\share\\a.png'
+  ])('refuses the network path %s', (url) => {
+    expect(resolveMediaUrl(url)).toBe('')
+  })
+
+  it('knows a network path from a local one', () => {
+    expect(isRemoteFilePath('\\\\evil\\share')).toBe(true)
+    expect(isRemoteFilePath('//evil/share')).toBe(true)
+    expect(isRemoteFilePath('/home/a.png')).toBe(false)
+    expect(isRemoteFilePath('C:\\Users\\a.png')).toBe(false)
   })
 
   it('carries a file version onto the URL rather than into the path', () => {

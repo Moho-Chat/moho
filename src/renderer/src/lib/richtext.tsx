@@ -456,6 +456,6 @@ function safeImageSrc(src: string, remoteAllowed: boolean, media: (url: string) 
   // Already routed (a smilie url built by the store) - passing it through
   // resolveMediaUrl again would double-wrap it.
   if (src.startsWith(`${MEDIA_SCHEME}://`)) return src
-  if (/^(file:\/\/|\/)/.test(src)) return media(src)
+  if (/^(file:\/\/|\/)/.test(src)) return media(src) || null
   return null
 }

@@ -5,6 +5,9 @@ import path from 'node:path'
 import { net, protocol } from 'electron'
 import { pathToFileURL } from 'node:url'
 import { log } from './log'
+import { isRemotePath } from './remote-path'
+
+export { isRemotePath }
 
 /**
  * nobilis hands back local `file://` paths for media it has already fetched on
@@ -230,23 +233,28 @@ function insideRoots(target: string): boolean {
 
 /** Exported for tests: this predicate is the whole security boundary. */
 export function isAllowed(target: string): boolean {
+  if (isRemotePath(target)) return false
   const resolved = path.resolve(target)
+  const own = (p: string): boolean => extraRoots.some((root) => underRoot(p + path.sep, root))
+  const roots = allowedRoots()
+  const inside = (p: string): boolean => roots.some((root) => underRoot(p + path.sep, root))
+  // Judged by name first: a path that is not one of the places below is refused without the disk being asked
+  // anything about it, so a request can never make this reach out to wherever the path points (#345).
+  if (!pickedFiles.has(comparable(resolved)) && !own(resolved) && !inside(resolved)) return false
   // Reject symlinks that escape the allowed roots - resolve the real path
-  // first, so a link planted inside the cache dir can't point outward.
+  // next, so a link planted inside the cache dir can't point outward.
   let real = resolved
   try {
     real = fs.realpathSync(resolved)
   } catch {
     return false
   }
+  if (isRemotePath(real)) return false
   if (pickedFiles.has(comparable(resolved)) || pickedFiles.has(comparable(real))) return true
   // The app's own files - its bundled resources, a rail icon somebody chose -
   // are whatever they are; they never came from anybody else.
-  const own = (p: string): boolean => extraRoots.some((root) => underRoot(p + path.sep, root))
   if (own(resolved) && own(real)) return true
 
-  const roots = allowedRoots()
-  const inside = (p: string): boolean => roots.some((root) => underRoot(p + path.sep, root))
   // A link planted inside that points out is judged by where it points.
   if (!inside(resolved) || !inside(real)) return false
   // Directly inside a cache folder, never deeper: nothing the daemon writes
@@ -264,16 +272,19 @@ export function isAllowed(target: string): boolean {
  * drawn needs: the window still draws nothing but pictures, video and audio. Exported for tests.
  */
 export function isCachedFile(target: string): boolean {
+  if (isRemotePath(target)) return false
+  const roots = allowedRoots()
+  const inside = (p: string): boolean => roots.some((root) => underRoot(p + path.sep, root))
+  // By name before the disk, as in isAllowed.
+  if (!inside(path.resolve(target))) return false
   let real: string
   try {
     real = fs.realpathSync(path.resolve(target))
-    if (!fs.statSync(real).isFile()) return false
+    if (isRemotePath(real) || !fs.statSync(real).isFile()) return false
   } catch {
     return false
   }
-  const roots = allowedRoots()
-  const inside = (p: string): boolean => roots.some((root) => underRoot(p + path.sep, root))
-  if (!inside(path.resolve(target)) || !inside(real)) return false
+  if (!inside(real)) return false
   return roots.some((root) => comparable(path.dirname(real) + path.sep) === comparable(root))
 }
 
@@ -317,6 +328,7 @@ export function installMediaHandler(): void {
     // resolveMediaUrl for why the path component can't be trusted here.
     const filePath = new URL(request.url).searchParams.get('p')
     if (!filePath) return new Response('bad request', { status: 400 })
+    if (isRemotePath(filePath)) return new Response('forbidden', { status: 403 })
     // Missing is not refused. A cache sweep deletes files the window may still
     // name, and logging that as a request outside the roots made an ordinary
     // eviction read like an attack on the boundary. Only inside the roots,
