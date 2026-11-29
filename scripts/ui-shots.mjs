@@ -403,7 +403,7 @@ const MANY = `(() => {
     useTor: false, hasKeyBackup: false, status: 'online', state: 'connected' }
   const acc = (id, service, displayName, extra = {}) => ({ ...base, id, service, displayName, currentNick: displayName, ...extra })
   const made = [
-    acc('salastil@irc.libera.chat', 'irc', 'salastil', { autojoin: '#moho,#rust', saslEnabled: true, saslUsername: 'salastil' }),
+    acc('salastil@irc.libera.chat', 'irc', 'salastil', { autojoin: '#moho,#rust', saslEnabled: true, saslUsername: 'salastil', saslMechanism: 'external', hasSaslCertificate: true }),
     acc('sal@irc.rizon.net', 'irc', 'sal', { state: 'connecting' }),
     acc('salastil@irc.oftc.net', 'irc', 'salastil', { state: 'disconnected' }),
     acc('discord:shots', 'discord', 'Salastil'),
@@ -496,6 +496,18 @@ const downloads = async (page) => {
 const REWORK = [
   { name: 'rework-accounts', setup: async (p) => { await many(p); await p.evaluate(`window.__mohoShots.store.setActivePanel('accounts')`); await clearToasts(p) } },
   { name: 'rework-account-irc', setup: accountOpen('salastil@irc.libera.chat', 1) },
+  // Its Connection tab: the SASL block, with the client certificate chosen in a picker (#346).
+  {
+    name: 'rework-account-irc-connection',
+    setup: async (p) => {
+      await accountOpen('salastil@irc.libera.chat', 1)(p)
+      await sleep(300)
+      await p.evaluate(`(() => { const tab = [...document.querySelectorAll('[role="tab"], button')].find((b) => b.textContent.trim().endsWith('Connection')); tab?.click() })()`)
+      await sleep(300)
+      await p.evaluate(`document.querySelector('.sasl-block')?.scrollIntoView({ block: 'center' })`)
+      await sleep(200)
+    }
+  },
   { name: 'rework-account-matrix', setup: accountOpen('@salastil:poa.st', 4) },
   { name: 'rework-account-discord-failed', setup: accountOpen('discord:alt', 7) },
   {

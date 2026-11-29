@@ -24,6 +24,8 @@ export const IPC = {
   pickSavePath: 'moho:pickSavePath',
   saveAttachment: 'moho:saveAttachment',
   pickDirectory: 'moho:pickDirectory',
+  /** A file the person dropped on the window, told to main by the preload so the window may send it (see rpc-guard). */
+  droppedFile: 'moho:droppedFile',
   downloadMedia: 'moho:downloadMedia',
   copyImage: 'moho:copyImage',
   fileSize: 'moho:fileSize',

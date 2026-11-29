@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 vi.mock('electron', () => ({ net: {}, protocol: {} }))
 vi.mock('./log', () => ({ log: { warn: () => {}, info: () => {} } }))
 
-const { attachmentName, isAllowed, isCachedFile, isMediaBytes, isRemotePath } = await import('./media-protocol')
+const { allowPickedFile, attachmentName, isAllowed, isCachedFile, isInCacheFolder, isMediaBytes, isPickedFile, isRemotePath } = await import('./media-protocol')
 
 describe('the media scheme boundary', () => {
   let home: string
@@ -44,6 +44,28 @@ describe('the media scheme boundary', () => {
   })
 
   afterAll(() => fs.rmSync(home, { recursive: true, force: true }))
+
+  // #346: what the window may name to the daemon - a cached file, there or still to be fetched again; nothing nested,
+  // linked out, elsewhere, or on another machine.
+  it('knows a file in a cache folder by name, there or not', () => {
+    expect(isInCacheFolder(path.join(cache, 'a.png'))).toBe(true)
+    expect(isInCacheFolder(path.join(cache, 'not-yet.pdf'))).toBe(true)
+    expect(isInCacheFolder(path.join(cache, 'nested', 'b.png'))).toBe(false)
+    expect(isInCacheFolder(path.join(cache, 'link.png'))).toBe(false)
+    expect(isInCacheFolder(path.join(cache, '..', 'escape.png'))).toBe(false)
+    expect(isInCacheFolder(outside)).toBe(false)
+    expect(isInCacheFolder(path.join(home, 'config', 'nobilis', 'scrollback.png'))).toBe(false)
+    expect(isInCacheFolder('//evil/share/matrix-media/a.png')).toBe(false)
+  })
+
+  it('remembers a picked file, and only that file', () => {
+    const chosen = path.join(home, 'chosen.png')
+    expect(isPickedFile(chosen)).toBe(false)
+    allowPickedFile(chosen)
+    expect(isPickedFile(chosen)).toBe(true)
+    expect(isPickedFile(path.join(home, 'other.png'))).toBe(false)
+    expect(isPickedFile(home)).toBe(false)
+  })
 
   it("serves a picture inside the daemon's cache", () => {
     expect(isAllowed(path.join(cache, 'a.png'))).toBe(true)

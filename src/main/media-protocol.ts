@@ -62,6 +62,12 @@ export function allowPickedFile(filePath: string): void {
   pickedFiles.add(comparable(path.resolve(filePath)))
 }
 
+/** Whether the person picked, dropped or pasted this very file this session (see allowPickedFile). */
+export function isPickedFile(filePath: string): boolean {
+  if (isRemotePath(filePath)) return false
+  return pickedFiles.has(comparable(path.resolve(filePath)))
+}
+
 /**
  * Where nobilis keeps its cache and config, on whichever system this is.
  *
@@ -286,6 +292,36 @@ export function isCachedFile(target: string): boolean {
   }
   if (!inside(real)) return false
   return roots.some((root) => comparable(path.dirname(real) + path.sep) === comparable(root))
+}
+
+/**
+ * Whether a path names a file directly inside one of the daemon's cache folders, whether or not it is there yet: what
+ * the daemon fetched, or will fetch again, and what it wrote itself, such as a voice message before it is sent. Judged
+ * by name; where something is there, a link is judged by where it points, as in isCachedFile. For the window's calls
+ * to the daemon (rpc-guard), which name cached files to send on or fetch again. Exported for tests.
+ */
+export function isInCacheFolder(target: string): boolean {
+  if (isRemotePath(target)) return false
+  const roots = allowedRoots()
+  const directlyIn = (p: string): boolean => roots.some((root) => comparable(path.dirname(p) + path.sep) === comparable(root))
+  const resolved = path.resolve(target)
+  if (!directlyIn(resolved)) return false
+  let real: string
+  try {
+    real = fs.realpathSync(resolved)
+  } catch {
+    // Not there (yet): the name was all there was to judge.
+    return !fs.existsSync(resolved) && !isSymlink(resolved)
+  }
+  return !isRemotePath(real) && directlyIn(real)
+}
+
+function isSymlink(p: string): boolean {
+  try {
+    return fs.lstatSync(p).isSymbolicLink()
+  } catch {
+    return false
+  }
 }
 
 /**

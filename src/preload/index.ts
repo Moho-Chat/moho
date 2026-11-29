@@ -20,6 +20,8 @@ const popoutBufferId =
 const api = {
   /**
    * Resolves to nobilis's result, or rejects with nobilis's own error text.
+   * Main refuses some calls from here outright - the ones only main makes, and
+   * files or folders the person did not choose (see main/rpc-guard.ts).
    * Errors travel as values over IPC (see main's handler) and are re-thrown
    * here so callers can just try/catch.
    */
@@ -206,8 +208,16 @@ const api = {
    * replacement. It reads a path the OS already handed us for a file the
    * person themself dragged in; it cannot be pointed at anything else, so it
    * opens no door a hostile message body could walk through.
+   *
+   * Main is told the path too, as it is told of a picked or pasted one: the
+   * window may have the daemon send only files the person handed over (#346).
+   * A File the page made itself has no path, so there is nothing to tell.
    */
-  pathForFile: (file: File): string => webUtils.getPathForFile(file),
+  pathForFile: (file: File): string => {
+    const found = webUtils.getPathForFile(file)
+    if (found) ipcRenderer.sendSync(IPC.droppedFile, found)
+    return found
+  },
 
   pickFile: (extensions?: string[]): Promise<string | null> => ipcRenderer.invoke(IPC.pickFile, extensions),
   /**

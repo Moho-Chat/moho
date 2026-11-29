@@ -951,12 +951,26 @@ function IrcSasl({
               everything else ignores it, and a path field beside PLAIN would
               read as something that does nothing. */}
           {(account.saslMechanism === 'external' || account.hasSaslCertificate) && (
-            <LabeledInput
-              label="Client certificate"
-              defaultValue={account.hasSaslCertificate ? '(set)' : ''}
-              placeholder="/path/to/cert.pem on the daemon's machine"
-              onCommit={(value) => apply({ saslCertPath: value === '(set)' ? undefined : value })}
-            />
+            // Chosen in the system's picker rather than typed: the window may hand the daemon only a file the person
+            // chose (#346), and a typed path is not one.
+            <div className="field">
+              <span className="field-label">Client certificate</span>
+              <div className="field-row">
+                <span className="small muted">{account.hasSaslCertificate ? 'A certificate is set' : 'None chosen'}</span>
+                <button
+                  type="button"
+                  className="button subtle small"
+                  onClick={() => void window.moho.pickFile().then((path) => path && apply({ saslCertPath: path }))}
+                >
+                  {account.hasSaslCertificate ? 'Choose another…' : 'Choose…'}
+                </button>
+                {account.hasSaslCertificate && (
+                  <button type="button" className="button subtle small" onClick={() => apply({ saslCertPath: '' })}>
+                    Remove
+                  </button>
+                )}
+              </div>
+            </div>
           )}
 
           {/* SCRAM proves the password to the server without sending it, and

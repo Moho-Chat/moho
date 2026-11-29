@@ -38,9 +38,10 @@ import { EDIT_ACTIONS, IPC, POPOUT_FLAG, UI_SHOTS_FLAG, type EditAction, type Ed
 import { clearnetLinks } from '../shared/clearnet'
 import { readCapped, pictureNamedIn } from './imagepage'
 import { DEEP_LINK_SCHEMES, isDeepLink } from '../shared/deeplink'
-import { allowPickedFile, allowRoot, attachmentName, installMediaHandler, isCachedFile, isRemotePath, registerMediaScheme } from './media-protocol'
+import { allowPickedFile, allowRoot, attachmentName, installMediaHandler, isAllowed, isCachedFile, isInCacheFolder, isPickedFile, isRemotePath, registerMediaScheme } from './media-protocol'
+import { PathGrants, rendererRefusal, type PathRules } from './rpc-guard'
 import { installScreenShare } from './screenshare'
-import { defaultDownloadDir, readMedia, saveMedia, uniquePath } from './downloads'
+import { defaultDownloadDir, localPath, readMedia, saveMedia, uniquePath } from './downloads'
 import { isRemoteFileUrl } from './remote-path'
 import {
   Anonymizer,
@@ -169,6 +170,34 @@ const popouts = new Map<string, BrowserWindow>()
 
 let tray: Tray | null = null
 let prefs: Prefs
+
+/** Files and folders the person chose this session, for what the window may ask of the daemon (#346). */
+const pathGrants = new PathGrants()
+
+/** Where main saves downloads and log exports: the folder chosen in Settings, or the system's own. */
+function downloadsFolder(): string {
+  return String(prefs.get('downloads.directory', '') || defaultDownloadDir(app.getPath('downloads')))
+}
+
+const pathRules: PathRules = {
+  readable: (file) => isPickedFile(file) || isInCacheFolder(file),
+  savable: (file) => pathGrants.isSavePath(file),
+  writableFolder: (dir) => pathGrants.isFolder(dir) || pathGrants.same(dir, downloadsFolder())
+}
+
+/**
+ * Whether the window may have main read this media source: a link is fetched (and a moho-media one goes through
+ * the guarded scheme), but a local file only if the daemon cached it, the person chose it, or it is the app's own.
+ */
+function mayReadLocal(source: unknown): boolean {
+  if (typeof source !== 'string') return false
+  try {
+    const local = localPath(source)
+    return local === null || isAllowed(local) || isCachedFile(local)
+  } catch {
+    return false
+  }
+}
 let nobilis: NobilisProcess
 let client: NobilisClient
 let signalCalls: SignalCalls
@@ -947,6 +976,12 @@ function wireIpc(): void {
   })
   ipcMain.on(IPC.signalCallFrame, (_e, width: number, height: number, rgba: Uint8Array) => signalCalls.sendFrame(width, height, rgba))
   ipcMain.handle(IPC.rpc, async (_e, method: string, params: Record<string, unknown>) => {
+    // The window's calls, not main's own: those go to the client directly. See rpc-guard.
+    const refusal = rendererRefusal(method, params, pathRules)
+    if (refusal) {
+      log.warn(`rpc: refused the window's ${typeof method === 'string' ? method : 'call'}: ${refusal}`)
+      return { ok: false, error: refusal }
+    }
     try {
       return { ok: true, result: await client.request(method, params) }
     } catch (err) {
@@ -995,7 +1030,16 @@ function wireIpc(): void {
   })
 
   ipcMain.handle(IPC.prefsGetAll, () => prefs.all())
-  ipcMain.handle(IPC.prefsSet, (e, key: string, value: unknown) => applyPref(key, value, e.sender))
+  ipcMain.handle(IPC.prefsSet, (e, key: string, value: unknown) => {
+    // Where main itself saves downloads and log exports: a folder the person chose, or back to the default.
+    if (key === 'downloads.directory' && value !== '' && value !== undefined && value !== null) {
+      if (typeof value !== 'string' || !(pathGrants.isFolder(value) || pathGrants.same(value, String(prefs.get('downloads.directory', ''))))) {
+        log.warn('prefs: refused a downloads folder the window did not have chosen')
+        return
+      }
+    }
+    applyPref(key, value, e.sender)
+  })
 
   // The window says what status its accounts are at, for the tray's menu to check.
   ipcMain.on(IPC.trayStatus, (_e, statuses: Record<string, string>, offered: string[], shown: string | null, invisibleName: string) => {
@@ -1160,8 +1204,11 @@ function wireIpc(): void {
   ipcMain.handle(IPC.pickSavePath, async (e, suggested?: string) => {
     const parent = callerWindow(e) ?? mainWindow
     if (!parent) return null
-    const res = await dialog.showSaveDialog(parent, { defaultPath: suggested })
-    return res.canceled || !res.filePath ? null : res.filePath
+    const res = await dialog.showSaveDialog(parent, { defaultPath: typeof suggested === 'string' ? suggested : undefined })
+    if (res.canceled || !res.filePath) return null
+    // The one place the window may then have the daemon write to (an account or key backup, a contact list).
+    pathGrants.grantSavePath(res.filePath)
+    return res.filePath
   })
 
   // A file someone sent - a document, an archive, anything that is not drawn - saved where the person chooses. Saved,
@@ -1223,7 +1270,17 @@ function wireIpc(): void {
     const res = await dialog.showOpenDialog(parent, {
       properties: ['openDirectory', 'createDirectory']
     })
-    return res.canceled ? null : res.filePaths[0]
+    if (res.canceled || !res.filePaths[0]) return null
+    // Somewhere the window may then have files written: downloads, DCC transfers, an export.
+    pathGrants.grantFolder(res.filePaths[0])
+    return res.filePaths[0]
+  })
+
+  // A file dropped on a window, as the preload found it from the drop itself. Only the preload sends this, and only
+  // with a path the OS gave for a file the person dragged in: the page has no way to send on this channel.
+  ipcMain.on(IPC.droppedFile, (e, file: unknown) => {
+    if (typeof file === 'string' && file && path.isAbsolute(file) && !isRemotePath(file)) allowPickedFile(file)
+    e.returnValue = null
   })
 
   // Where downloads land when the user hasn't chosen somewhere. Electron
@@ -1232,11 +1289,12 @@ function wireIpc(): void {
   // defaultDownloadDir.
   ipcMain.handle(IPC.defaultDownloadDir, () => defaultDownloadDir(app.getPath('downloads')))
 
-  ipcMain.handle(IPC.downloadMedia, async (_e, source: string, filename?: string) =>
-    saveMedia(
-      source,
+  ipcMain.handle(IPC.downloadMedia, async (_e, source: string, filename?: string) => {
+    if (!mayReadLocal(source)) return { error: 'that file is not one moho fetched or you chose' }
+    return saveMedia(
+      String(source),
       filename,
-      String(prefs.get('downloads.directory', '') || defaultDownloadDir(app.getPath('downloads'))),
+      downloadsFolder(),
       // Electron's net rather than global fetch: it follows the app's own
       // proxy and certificate settings, which a plain fetch would not.
       async (url) => {
@@ -1248,7 +1306,7 @@ function wireIpc(): void {
         }
       }
     )
-  )
+  })
 
   /**
    * Picks an image and keeps a copy as a rail entry's icon.
@@ -1340,6 +1398,9 @@ function wireIpc(): void {
   // wherever the picture lives.
   ipcMain.handle(IPC.copyImage, async (_e, source: string, dataUrl?: string) => {
     try {
+      if (!(typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) && !mayReadLocal(source)) {
+        return { error: 'that file is not one moho fetched or you chose' }
+      }
       const img =
         typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')
           ? nativeImage.createFromDataURL(dataUrl)
@@ -1516,7 +1577,7 @@ function wireIpc(): void {
   ipcMain.handle(IPC.logsSave, async () => {
     try {
       const res = await collectLogs()
-      const dir = String(prefs.get('downloads.directory', '') || defaultDownloadDir(app.getPath('downloads')))
+      const dir = downloadsFolder()
       await fsp.mkdir(dir, { recursive: true })
       const target = uniquePath(path.join(dir, exportFilename()))
       await fsp.writeFile(target, res.text, 'utf8')
