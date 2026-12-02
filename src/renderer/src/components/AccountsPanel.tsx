@@ -7,6 +7,7 @@ import { SavedMark, useSavedFlash } from './settings/controls'
 import { MatrixAccountTools } from './MatrixAccountTools'
 import { RocketChatAccountTools } from './RocketChatAccountTools'
 import { GoogleChatAccountTools } from './GoogleChatAccountTools'
+import { SlackAccountTools } from './SlackAccountTools'
 import { StoatAccountTools } from './StoatAccountTools'
 import { TelegramAccountTools } from './TelegramAccountTools'
 import { SignalAccountTools } from './SignalAccountTools'
@@ -490,7 +491,8 @@ const SERVICE_TAB: Partial<Record<Account['service'], string>> = {
   twitch: 'Video, moderation and whispers',
   kick: 'The channels you follow',
   rocketchat: 'Server, E2EE keys, presence and Omnichannel',
-  googlechat: 'Status, DND, direct messages, Spaces and invitations'
+  googlechat: 'Status, DND, direct messages, Spaces and invitations',
+  slack: 'Your profile, status, paused notifications, and signing out'
 }
 
 /**
@@ -812,6 +814,7 @@ function AccountPage({ account, serviceName }: { account: Account; serviceName: 
               {account.service === 'mattermost' && <MattermostAccountTools account={account} />}
               {account.service === 'rocketchat' && <RocketChatAccountTools account={account} />}
               {account.service === 'googlechat' && <GoogleChatAccountTools account={account} />}
+              {account.service === 'slack' && <SlackAccountTools account={account} />}
             </div>
           </section>
         )}
