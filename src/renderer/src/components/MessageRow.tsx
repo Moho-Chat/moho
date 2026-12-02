@@ -495,7 +495,7 @@ function MessageRowBody({
   // Discord, Sneedchat and Matrix support editing and deleting your own
   // messages; IRC has no such concept.
   const canEditDelete =
-    !!message.isOwn && (service === 'discord' || service === 'sneedchat' || service === 'matrix' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'googlechat' || service === 'xmpp' || service === 'signal')
+    !!message.isOwn && (service === 'discord' || service === 'sneedchat' || service === 'matrix' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'googlechat' || service === 'slack' || service === 'xmpp' || service === 'signal')
   const beginEdit = (): void => {
     setDraft(message.body)
     setEditing(true)
@@ -504,7 +504,7 @@ function MessageRowBody({
   // server gave an id - a reaction names its message by that id.
   // Sneedchat where the room lets this account react (a guest or a muted member may not).
   const canReact =
-    service === 'discord' || service === 'matrix' || service === 'steam' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'googlechat' || service === 'xmpp' || service === 'signal' ||
+    service === 'discord' || service === 'matrix' || service === 'steam' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'googlechat' || service === 'slack' || service === 'xmpp' || service === 'signal' ||
     (service === 'sneedchat' && sneedchatMayReact) ||
     (service === 'irc' && ircReactions && !isLocalIrcId(message.id))
   // Steam's stickers, asked for when the reaction picker opens: it reacts with them too.
@@ -632,7 +632,7 @@ function MessageRowBody({
           isSneedchat,
           smilies: smilieIndex,
           channels,
-          markdownEscapes: service === 'discord' || service === 'fluxer' || service === 'mattermost',
+          markdownEscapes: service === 'discord' || service === 'fluxer' || service === 'mattermost' || service === 'slack',
           xmppStyling: service === 'xmpp',
           // Only IRC's own traffic is drawn with IRC's codes. Elsewhere they
           // are stripped, which is what the formatter does when not told.
@@ -779,13 +779,13 @@ function MessageRowBody({
             : [])
         ] as MenuEntry[])
       : []),
-    // Every answer on Mattermost is a thread: the post's own, opened beside the channel to read and answer there.
-    ...(service === 'mattermost' && !isSystem && !inThread && message.id
+    // Every answer on Mattermost and Slack is a thread: the message's own, opened beside the channel to read and answer there.
+    ...((service === 'mattermost' || service === 'slack') && !isSystem && !inThread && message.id
       ? ([
           {
             label: 'Reply in thread',
             icon: 'forum',
-            onClick: () => void store.openThreadPanel(bufferId, message.replyTo?.thread ? message.replyTo.id : message.id)
+            onClick: () => void store.openThreadPanel(bufferId, message.replyTo?.thread ? message.replyTo.id : (message.replyTo?.threadRoot ?? message.id))
           }
         ] as MenuEntry[])
       : []),

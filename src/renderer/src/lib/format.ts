@@ -679,6 +679,11 @@ export function formatMessage(text: string, opts: FormatOptions = {}): string {
     stow(`<img src="${src}" class="custom-emoji" alt=":${name}:">`)
   )
 
+  // Slack's own emoji (a workspace's), written the same way by the daemon; its names may hold `+`, `-` and `'`.
+  out = out.replace(/\[slack:emoji:([A-Za-z0-9_+'-]{1,64}):(file:\/\/(?:\/(?![\\/])|[A-Za-z]:[\\/])[^\]\s]*[\\/]slack-media[\\/][A-Za-z0-9._-]+)\]/g, (_m, name: string, src: string) =>
+    stow(`<img src="${src}" class="custom-emoji" alt=":${name}:">`)
+  )
+
   // Kick emotes, which arrive as `[emote:1082364:xqcAM]`. Like Discord's
   // above, no lookup is needed: the id is in the token and the picture is
   // public, so this draws every emote in a channel - including the

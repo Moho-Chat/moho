@@ -12,6 +12,7 @@ import mattermostSvg from '../assets/mattermost-mark.svg'
 import xmppSvg from '../assets/xmpp-mark.svg'
 import rocketchatSvg from '../assets/rocketchat-mark.svg'
 import googlechatSvg from '../assets/googlechat-mark.svg'
+import slackSvg from '../assets/slack-mark.svg'
 
 /**
  * Discord channel buffers are named "GuildName/#channel" internally - that's
@@ -70,7 +71,7 @@ export interface ServiceIcon {
  * the same menus, as "Whisper".
  */
 export function hasDirectMessages(service: string | undefined): boolean {
-  return service === 'irc' || service === 'discord' || service === 'matrix' || service === 'twitch' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'rocketchat' || service === 'googlechat' || service === 'xmpp' || service === 'signal'
+  return service === 'irc' || service === 'discord' || service === 'matrix' || service === 'twitch' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'rocketchat' || service === 'googlechat' || service === 'slack' || service === 'xmpp' || service === 'signal'
 }
 
 export function serviceIcon(service: string): ServiceIcon {
@@ -100,7 +101,7 @@ export function serviceIcon(service: string): ServiceIcon {
     case 'irc':
       return { glyph: 'tag' }
     case 'slack':
-      return { glyph: 'workspaces' }
+      return { mark: slackSvg }
     case 'xmpp':
       return { mark: xmppSvg }
     case 'jabber':

@@ -29,7 +29,7 @@ import { Prefs } from './prefs'
 import { Notifier } from './notifications'
 import { IdleWatcher } from './idle'
 import { NOTHING_WAITING, PAUSED_FOREVER, isPaused, pauseEnd, trayIconFile, trayMenu, trayTooltip, type TrayMode, type TrayState, type TrayStatus, type TrayWaiting } from './tray'
-import { browserLogin, LOGIN_FLOWS, mattermostFlow, rocketchatSsoLogin } from './browser-login'
+import { browserLogin, LOGIN_FLOWS, mattermostFlow, rocketchatSsoLogin, slackSignIn } from './browser-login'
 import { googleSignIn } from './google-signin'
 import { registerGoogleMeetBridge } from './google-meet'
 import { feedTwitchSignIn, twitchSignIn } from './twitch-signin'
@@ -1658,6 +1658,28 @@ function wireIpc(): void {
       } catch (e) {
         return { ok: false, error: (e as Error).message }
       }
+    }
+    // Slack: every workspace signed in to on Slack's page becomes an account (or signs an existing one in again). The
+    // sessions go from that window straight to the daemon; only how many worked comes back.
+    if (service === 'slack') {
+      const outcome = await slackSignIn((m) => log.info(`[slack-signin] ${m}`))
+      if (!outcome.ok || !outcome.sessions || !outcome.cookie) return { ok: false, error: outcome.error }
+      let added = 0
+      let error = ''
+      for (const s of outcome.sessions) {
+        try {
+          await client.request('addSlackAccount', {
+            token: s.token,
+            cookie: outcome.cookie,
+            ...(s.url ? { url: s.url } : {}),
+            ...(typeof options?.useTor === 'boolean' ? { useTor: options.useTor } : {})
+          })
+          added += 1
+        } catch (e) {
+          error = (e as Error).message
+        }
+      }
+      return added > 0 ? { ok: true, added } : { ok: false, error: error || 'Slack gave no workspace to add' }
     }
     // A Mattermost server is wherever the person says, so its flow is made for that server.
     const server = service === 'mattermost' && typeof options?.server === 'string' ? options.server : ''

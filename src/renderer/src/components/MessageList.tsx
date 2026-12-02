@@ -246,7 +246,8 @@ export function MessageList(): JSX.Element {
 
   const accountId = buffers.find((b) => b.id === bufferId)?.accountId || ''
   const strictRoute = useStrictRoute(accountId || undefined)
-  const collapsedThreads = useChat((s) => !!s.mattermostServers[accountId]?.collapsedOn)
+  // Slack always keeps a thread's replies in the thread; a reply also sent to the channel is not one of them here.
+  const collapsedThreads = useChat((s) => !!s.mattermostServers[accountId]?.collapsedOn) || accountId.startsWith('slack:')
   const syncing = !!buffers.find((b) => b.id === bufferId)?.syncing
   const all = messagesByBuffer[bufferId] || []
 
@@ -291,7 +292,7 @@ export function MessageList(): JSX.Element {
     return applyRemoved(
       all.filter((m) => {
         if (accountId && blockedNicks.includes(`${accountId}|${m.from}`)) return false
-        // A Mattermost account reading threads collapsed keeps replies out of the channel: they are in their thread.
+        // A Mattermost account reading threads collapsed keeps replies out of the channel: they are in their thread (and Slack always).
         if (collapsedThreads && m.replyTo?.thread) return false
         const kind = m.kind || 'chat'
         if (isChatKind(kind) || kind === 'system') return true

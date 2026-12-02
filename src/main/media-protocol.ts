@@ -140,6 +140,8 @@ const DAEMON_MEDIA_DIRS = [
   'fluxer-avatars',
   'mattermost-media',
   'mattermost-avatars',
+  'slack-media',
+  'slack-avatars',
   'googlechat-media',
   'signal-media',
   'signal-avatars',
