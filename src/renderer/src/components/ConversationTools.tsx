@@ -13,6 +13,7 @@ import { SearchPane } from './SearchPane'
 import { MattermostTools } from './MattermostTools'
 import { MattermostSettings } from './MattermostSettings'
 import { SlackSettings } from './SlackSettings'
+import { SlackTools } from './SlackTools'
 import { GoogleChatSpaceSettings } from './GoogleChatSpaceSettings'
 import { useChat, useStore } from '../state/hooks'
 import { classes, formatFullTime } from '../lib/util'
@@ -1115,6 +1116,7 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
           {(isMatrix || isDiscord || buffer.accountId.startsWith('telegram:') || isStoat || isMattermost || isSlack) && buffer.kind !== 'server' && <PinnedMessages buffer={buffer} />}
           {isMattermost && <MattermostTools buffer={buffer} />}
           {isMattermost && <MattermostSettings buffer={buffer} />}
+          {isSlack && (buffer.kind === 'channel' || buffer.kind === 'dm') && <SlackTools buffer={buffer} />}
           {isSlack && (buffer.kind === 'channel' || buffer.kind === 'dm') && <SlackSettings buffer={buffer} />}
           {buffer.accountId.startsWith('googlechat:') && (buffer.kind === 'channel' || buffer.kind === 'dm') && (
             <>

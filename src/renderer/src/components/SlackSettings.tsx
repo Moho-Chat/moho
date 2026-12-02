@@ -143,7 +143,7 @@ export function SlackSettings({ buffer }: { buffer: BufferEntry }): JSX.Element 
                         {info.shared ? ' · shared with another organisation' : ''}
                         {info.members != null ? ` · ${info.members} members` : ''}
                         {info.creator ? ` · made by ${info.creator}` : ''}
-                        {info.created ? ` ${formatFullTime(info.created * 1000)}` : ''}
+                        {info.created ? ` ${formatFullTime(info.created)}` : ''}
                         {info.archived ? ' · archived' : ''}
                         {info.general ? ' · the workspace’s general channel' : ''}
                       </div>

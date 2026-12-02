@@ -236,15 +236,15 @@ export function SlackAccountTools({ account }: { account: Account }): JSX.Elemen
             Clear it
           </button>
         )}
-        {profile.statusExpiration > 0 && <span className="small muted">Clears {formatFullTime(profile.statusExpiration * 1000)}</span>}
+        {profile.statusExpiration > 0 && <span className="small muted">Clears {formatFullTime(profile.statusExpiration)}</span>}
       </div>
 
       <div className="setting-row">
         <div className="setting-text">
           <div>Pause notifications</div>
           <div className="small muted">
-            {dndUntil ? `Paused until ${formatFullTime(dndUntil * 1000)}. ` : 'Not paused. '}
-            {profile.dnd.scheduled ? `Your schedule in Slack pauses them from ${formatFullTime(profile.dnd.start * 1000)} to ${formatFullTime(profile.dnd.end * 1000)}. ` : ''}
+            {dndUntil ? `Paused until ${formatFullTime(dndUntil)}. ` : 'Not paused. '}
+            {profile.dnd.scheduled ? `Your schedule in Slack pauses them from ${formatFullTime(profile.dnd.start)} to ${formatFullTime(profile.dnd.end)}. ` : ''}
             Choosing Do not disturb from moho&apos;s status menu pauses them for a day.
           </div>
         </div>
