@@ -1712,7 +1712,7 @@ function SlackForm({ onDone }: { onDone: () => void }): JSX.Element {
       >
         <label className="field grow">
           <span className="small muted">Or a user token (xoxp-) from a Slack app of your own</span>
-          <input type="password" autoComplete="off" spellCheck={false} value={token} placeholder="xoxp-…" onChange={(e) => setToken(e.target.value)} />
+          <input className="text-field" type="password" autoComplete="off" spellCheck={false} value={token} placeholder="xoxp-…" onChange={(e) => setToken(e.target.value)} />
         </label>
         <button type="submit" className="button" disabled={pasting || !token.trim()}>
           {pasting ? 'Checking…' : 'Add'}
