@@ -17,6 +17,12 @@ Each section has two parts:
   that made it, including dependency updates
   (`node scripts/changelog-deps.mjs <previous tag>` lists those).
 
+## [Unreleased]
+
+### Major features
+
+- **Slack** (Alpha): sign in on Slack's own page (email code, password, Google, single sign-on; every workspace signed in to becomes an account) or with a user token; the workspace on the rail with channels under your own sidebar sections, direct and group messages, unread state shared with Slack's other apps, mrkdwn both ways, threads (also sent to the channel), files, reactions and the workspace's emoji, Block Kit and app cards, presence, typing, do not disturb, custom status and profile, mutes kept on the account, pins, Later, search, bookmarks, scheduled messages, reminders, slash commands, canvases read only, channel administration and user groups; huddles shown and opened in Slack (issue #24).
+
 ## [1.6.1]
 
 ### Major features

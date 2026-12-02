@@ -16,7 +16,7 @@ Keeping the protocol work in a separate long-lived daemon means connections, Tor
 Matrix sync survive the UI being closed, restarted, or reloaded during development.
 
 ```
-nobilis/src/backend/    one module per protocol (irc, discord, sneedchat, matrix, kick, steam, twitch, telegram, stoat, fluxer, signal, xmpp, rocketchat)
+nobilis/src/backend/    one module per protocol (irc, discord, sneedchat, matrix, kick, steam, twitch, telegram, stoat, fluxer, signal, xmpp, rocketchat, slack)
 nobilis/src/rpc/        the Unix-socket JSON-RPC server
 nobilis/src/store.rs    SQLite-backed scrollback persistence
 nobilis/src/runtime.rs  protocol-agnostic connection/buffer/message state
@@ -288,6 +288,25 @@ called `subscribe` for that buffer.
   acknowledgements, scheduled posts, bookmarks, channel moderation, group calls) are offered where the server's licence
   has them. The code is `nobilis/src/backend/mattermost/`; the plan and what has been run is issue #25, against a local
   `mattermost-preview` server (`scripts/check-mattermost-ui.mjs`, `scripts/probe-mattermost-call.mjs`).
+
+- **Slack** (on the `protocol/slack` branch, not yet released) - the Web API and the real-time websocket Slack's own web
+  app uses, with the session its sign-in page gives a browser: the window opens `app.slack.com/signin` in a memory-only
+  window, and once signed in (any way Slack offers: email code, password, Google, the workspace's single sign-on) takes
+  each workspace's `xoxc-` token from the web app's local storage and the HttpOnly `d` cookie from the window's own jar,
+  straight to the daemon - or a pasted user token (`xoxp-`). An account is a person in one workspace
+  (`slack:<team id>:<user id>`). Every method is a form POST with the token in the body (never an address) and the cookie
+  as a header; `Retry-After` is kept to; the refusals that end a session halt the client so a dead one is never asked
+  again, and the connection (`rtm.connect`) stops rather than retrying. The workspace is a group on the rail with its
+  channels under the person's own sidebar sections (`users.channelSections.list`); what is unread is what Slack's other
+  apps say (`client.counts`), and reading here marks it there. mrkdwn both ways (people, channels, user groups and dates
+  as names), Block Kit and old attachments as cards whose buttons are named and never pressed, threads (replies kept in
+  their thread unless also sent to the channel), files up (`getUploadURLExternal`/`completeUploadExternal`) and down
+  with the session, reactions and the workspace's emoji, presence, typing, do not disturb, custom status, profiles,
+  conversation levels in `all_notifications_prefs`, pins, Later, search, bookmarks, scheduled messages and reminders
+  (as Slack's apps keep them now: scheduled drafts and Later's reminder items), slash commands run by Slack, canvases
+  read only, channel administration and user groups. Huddles are shown, not joined. The code is
+  `nobilis/src/backend/slack/`; the plan and what has been checked is issue #24, against a real workspace with two
+  accounts (`scripts/check-slack-ui.mjs`).
 
 - **XMPP** (on the `protocol/xmpp` branch, not yet released) - an account is an address on a server of its own choosing, over the
   xmpp-rs stack (`tokio-xmpp`, `xmpp-parsers`; MPL-2.0), which carries the stanza stream and stream management. What it does not do is
