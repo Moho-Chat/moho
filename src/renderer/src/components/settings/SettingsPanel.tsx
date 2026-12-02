@@ -134,6 +134,7 @@ const CATEGORIES: { id: string; label: string; group: string; icon?: string; ser
   { id: 'telegram', label: 'Telegram', group: 'Networks', service: 'telegram' },
   { id: 'stoat', label: 'Stoat', group: 'Networks', service: 'stoat' },
   { id: 'fluxer', label: 'Fluxer', group: 'Networks', service: 'fluxer' },
+  { id: 'slack', label: 'Slack', group: 'Networks', service: 'slack' },
   { id: 'debug', label: 'Debug', group: 'About', icon: 'bug_report' },
   { id: 'about', label: 'About', group: 'About', icon: 'info' }
 ]
@@ -262,6 +263,8 @@ function Page({ id }: { id: string }): JSX.Element | null {
       return <StoatSettings />
     case 'fluxer':
       return <FluxerSettings />
+    case 'slack':
+      return <SlackPage />
     case 'debug':
       return <DebugSettings />
     case 'about':
@@ -1483,6 +1486,109 @@ function StoatSettings(): JSX.Element {
       <SettingsSection
         title="What moho does not do"
         description="Making or deleting accounts, changing the email or password, bots and their invites, the server discovery list, web push, and Stoat's plugin API are not part of moho. Stoat has no stickers, so there is no sticker button."
+      />
+    </>
+  )
+}
+
+/** A Slack account's choices kept by the daemon (its `slack` `options`). */
+interface SlackOptions {
+  unfurl: boolean
+  dndMinutes: number
+  method: string
+  url: string
+  team: string
+  enterprise: string
+  username: string
+  routed: boolean
+}
+
+/** One Slack account's choices and what its session is. */
+function SlackAccountOptions({ account }: { account: Account }): JSX.Element {
+  const store = useStore()
+  const [o, setO] = useState<SlackOptions | null>(null)
+  useEffect(() => {
+    void window.moho
+      .rpc<SlackOptions>('slack', { action: 'options', accountId: account.id })
+      .then(setO)
+      .catch(() => setO(null))
+  }, [account.id])
+  if (!o) return <div className="small muted">Looking…</div>
+  const set = (change: Partial<{ unfurl: boolean; dndMinutes: number }>): void => {
+    void window.moho
+      .rpc<SlackOptions>('slack', { action: 'setOptions', accountId: account.id, ...change })
+      .then(setO)
+      .catch((e: Error) => store.toast('error', e.message))
+  }
+  return (
+    <>
+      <div className="setting-row">
+        <div className="setting-text">
+          <div>
+            {o.team || 'A workspace'} <span className="muted">as @{o.username}</span>
+          </div>
+          <div className="small muted">
+            {o.url} · {o.method === 'browser' ? "signed in on Slack's page (a browser session)" : 'a user token you made'}
+            {o.enterprise ? ` · part of Enterprise Grid organisation ${o.enterprise}` : ''}
+            {o.routed ? ' · through Tor or the proxy' : ''}
+          </div>
+        </div>
+      </div>
+      <div className="setting-row">
+        <div className="setting-text">
+          <div>Show previews of links I send</div>
+          <div className="small muted">Slack fetches the page and shows its card under the message, for everyone.</div>
+        </div>
+        <Switch checked={o.unfurl} onChange={(v) => set({ unfurl: v })} label="Show previews of links I send" />
+      </div>
+      <div className="setting-row">
+        <div className="setting-text">
+          <div>Do not disturb pauses notifications for</div>
+          <div className="small muted">Choosing Do not disturb in moho&apos;s status menu is Slack&apos;s snooze, for this long.</div>
+        </div>
+        <select className="text-field" value={o.dndMinutes || 1440} onChange={(e) => set({ dndMinutes: Number(e.target.value) })}>
+          <option value={60}>1 hour</option>
+          <option value={240}>4 hours</option>
+          <option value={480}>8 hours</option>
+          <option value={1440}>A day</option>
+          <option value={10080}>A week</option>
+        </select>
+      </div>
+    </>
+  )
+}
+
+function SlackPage(): JSX.Element {
+  const accounts = useChat((s) => s.accounts).filter((a) => a.service === 'slack')
+  return (
+    <>
+      <SettingsSection
+        title="Slack"
+        description="Each workspace you sign in to is an account, signed in on Slack's own page (email code, password, Google, the workspace's single sign-on) or with a user token from a Slack app of your own. moho keeps the session, never a password, in a file only you can read, and never in an address or a log. Add one from the Accounts pane."
+      />
+      {accounts.map((a) => (
+        <SettingsSection key={a.id} title={a.displayName}>
+          <SlackAccountOptions account={a} />
+        </SettingsSection>
+      ))}
+      <SettingsSection title="Typing" description="Slack's own apps tell the others when you are typing, and so does moho.">
+        <ToggleSetting settingKey="slack.sendTyping" label="Tell others when I am typing" defaultValue={true} />
+      </SettingsSection>
+      <SettingsSection
+        title="Notifications and muting"
+        description="A conversation's level from its menu is kept in your Slack account, so it holds on your phone too, and one you muted there is muted here. Slack has no 'mentions only' for a single channel: moho's Mentions is Slack's mute, which still tells you when somebody names you. Words you asked Slack to notify you about highlight here too."
+      />
+      <SettingsSection
+        title="Over Tor"
+        description="An account can go through Tor or the SOCKS5 proxy (Accounts, the account's network). Slack's abuse checks may challenge or end a session that appears from Tor's exits, and a sign-in over Tor may be refused; moho says what Slack said when that happens."
+      />
+      <SettingsSection
+        title="Huddles and calls"
+        description="Who is in a huddle shows beside its conversation, and a huddle's message opens it in Slack's web app. moho does not join huddles itself: they run on Slack's own media service. Calls made with other apps (Zoom, Meet, Teams) show as cards with their link."
+      />
+      <SettingsSection
+        title="What moho does not do"
+        description="Making workspaces or accounts, billing and plans, Workflow Builder, Lists, Slack AI, installing apps, and pressing an app's buttons (they run the app's own code; moho names them and leaves them to Slack)."
       />
     </>
   )

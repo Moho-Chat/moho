@@ -137,6 +137,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
   const [discordTyping] = usePref<boolean>('discord.sendTyping', false)
   const [stoatTyping] = usePref<boolean>('stoat.sendTyping', true)
   const [fluxerTyping] = usePref<boolean>('fluxer.sendTyping', true)
+  const [slackTyping] = usePref<boolean>('slack.sendTyping', true)
   /**
    * What to do with files dropped on the window: they land in the tray, to be
    * looked over and sent with the next message rather than going out on the
@@ -519,6 +520,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
     if (service === 'discord' && !discordTyping) return
     if (service === 'stoat' && !stoatTyping) return
     if (service === 'fluxer' && !fluxerTyping) return
+    if (service === 'slack' && !slackTyping) return
     const now = Date.now()
     if (now - typingSentAt.current < TYPING_REPEAT_MS) return
     typingSentAt.current = now
