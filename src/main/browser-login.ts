@@ -604,13 +604,28 @@ export async function slackSignIn(
     try {
       const u = new URL(url)
       trace?.(`the window is at ${u.host}${u.pathname.split('/').slice(0, 2).join('/')}`)
+      // Once signed in, Slack stops on a page offering its desktop app ("Launching <workspace>"). The web app is where
+      // the sessions are kept, so the window goes on there by itself rather than waiting for "use Slack in your browser".
+      if (u.hostname.endsWith('.slack.com') && u.pathname.startsWith('/ssb/redirect')) {
+        trace?.('signed in; going on to the web app')
+        void win.loadURL('https://app.slack.com/client')
+      }
     } catch {
       /* not a URL */
     }
   })
   win.webContents.on('did-navigate-in-page', retitle)
-  // Slack offers to open its desktop app (`slack://`); that is not this window's to follow.
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  // Slack opens some of its own pages as new windows ("use Slack in your browser"): those are followed in this window.
+  // Anything else - the desktop app's `slack://`, another site - is not this window's to open.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const u = new URL(url)
+      if (u.protocol === 'https:' && (u.hostname === 'slack.com' || u.hostname.endsWith('.slack.com'))) void win.loadURL(url)
+    } catch {
+      /* not a URL */
+    }
+    return { action: 'deny' }
+  })
   win.webContents.on('will-navigate', (e, url) => {
     if (!/^https:\/\//i.test(url)) e.preventDefault()
   })

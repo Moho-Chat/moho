@@ -1686,8 +1686,7 @@ function SlackForm({ onDone }: { onDone: () => void }): JSX.Element {
       <p className="small muted">
         This opens Slack&apos;s own sign-in page in a window of its own. Your password, code and second factor go into
         Slack&apos;s page and never pass through moho. Sign in to as many workspaces as you like there: each becomes an
-        account. &quot;Sign in with Google&quot; will not work in it (Google refuses sign-ins inside apps) - use the
-        emailed code instead. If Slack offers to open its desktop app, choose to use Slack in the browser.
+        account. Once you are in, the window goes on to Slack&apos;s web app by itself, takes the session and closes.
       </p>
       {useTor && <p className="small warn-text">Slack&apos;s abuse checks may challenge or refuse a sign-in over Tor.</p>}
       <form
