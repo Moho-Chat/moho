@@ -23,6 +23,16 @@ interface OwnProfile {
   workspace: { name: string; url: string; plan: string; role?: string | null; enterprise?: { id: string; name: string } | null }
 }
 
+/** One of the workspace's user groups (`@designers`). */
+interface Group {
+  id: string
+  name: string
+  handle: string
+  description: string
+  disabled: boolean
+  people: { id: string; name: string }[]
+}
+
 /** How long a custom status lasts: until cleared, or for a while. */
 const DURATIONS: { label: string; hours: number }[] = [
   { label: "Don't clear", hours: 0 },
@@ -53,6 +63,9 @@ export function SlackAccountTools({ account }: { account: Account }): JSX.Elemen
   const [status, setStatus] = useState({ emoji: '', text: '', hours: 0 })
   const [snooze, setSnooze] = useState(60)
   const [busy, setBusy] = useState(false)
+  const [groups, setGroups] = useState<Group[] | null>(null)
+  const [newGroup, setNewGroup] = useState({ name: '', handle: '' })
+  const [people, setPeople] = useState<Record<string, string>>({})
   const call = <T,>(action: string, params: Record<string, unknown> = {}): Promise<T> => window.moho.rpc<T>('slack', { action, accountId: account.id, ...params })
 
   const take = (p: OwnProfile): void => {
@@ -63,6 +76,19 @@ export function SlackAccountTools({ account }: { account: Account }): JSX.Elemen
   const load = (): void => {
     if (account.state !== 'connected') return
     void call<OwnProfile>('profile').then(take).catch(() => setProfile(null))
+    void call<{ groups: Group[] }>('groups')
+      .then((g) => setGroups(g.groups))
+      .catch(() => setGroups(null))
+  }
+  const group = (what: string, groupId: string, fields: Record<string, unknown>, words: string): void => {
+    setBusy(true)
+    void call<{ groups: Group[] }>('changeGroup', { do: what, groupId, ...fields })
+      .then((g) => {
+        setGroups(g.groups)
+        store.toast('info', words)
+      })
+      .catch((e: Error) => store.toast('error', e.message))
+      .finally(() => setBusy(false))
   }
   useEffect(load, [account.id, account.state])
 
@@ -254,6 +280,55 @@ export function SlackAccountTools({ account }: { account: Account }): JSX.Elemen
           </button>
         )}
       </div>
+      {groups && (
+        <>
+          <div className="setting-row">
+            <div className="setting-text">
+              <div>User groups</div>
+              <div className="small muted">Groups anybody can name at once (@designers). Whether you may make or change them is the workspace&apos;s call.</div>
+            </div>
+          </div>
+          {groups.map((g) => (
+            <div key={g.id} className="device-row">
+              <Icon name="group" size={18} />
+              <div className="setting-text">
+                <div>
+                  @{g.handle} <span className="small muted">· {g.name}{g.disabled ? ' · turned off' : ''}</span>
+                </div>
+                <input
+                  className="text-field"
+                  value={people[g.id] ?? g.people.map((p) => p.name).join(', ')}
+                  disabled={busy || g.disabled}
+                  onChange={(e) => setPeople({ ...people, [g.id]: e.target.value })}
+                />
+              </div>
+              {people[g.id] !== undefined && (
+                <button type="button" className="button subtle" disabled={busy} onClick={() => group('people', g.id, { people: people[g.id] }, 'Group changed')}>
+                  Save people
+                </button>
+              )}
+              <button type="button" className="button subtle" disabled={busy} onClick={() => group(g.disabled ? 'enable' : 'disable', g.id, {}, g.disabled ? 'Group turned on' : 'Group turned off')}>
+                {g.disabled ? 'Turn on' : 'Turn off'}
+              </button>
+            </div>
+          ))}
+          <div className="field-row">
+            <input className="text-field" placeholder="Group name" value={newGroup.name} disabled={busy} onChange={(e) => setNewGroup({ ...newGroup, name: e.target.value })} />
+            <input className="text-field" placeholder="handle (no @)" value={newGroup.handle} disabled={busy} onChange={(e) => setNewGroup({ ...newGroup, handle: e.target.value })} />
+            <button
+              type="button"
+              className="button"
+              disabled={busy || !newGroup.name.trim()}
+              onClick={() => {
+                group('create', '', newGroup, 'Group made')
+                setNewGroup({ name: '', handle: '' })
+              }}
+            >
+              Make a group
+            </button>
+          </div>
+        </>
+      )}
       {signOut}
     </div>
   )

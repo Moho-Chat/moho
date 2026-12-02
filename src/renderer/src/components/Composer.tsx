@@ -376,19 +376,19 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
     }
   }, [thread])
 
-  // Mattermost's own completion: the server is asked who matches what is typed after "@", so somebody not in the loaded
+  // Mattermost's and Slack's own completion (Slack's from the workspace's people and user groups the daemon knows): asked who matches what is typed after "@", so somebody not in the loaded
   // list of people can be named too.
   const [serverPeople, setServerPeople] = useState<MentionTarget[]>([])
   const typedMention = mention?.query ?? null
   useEffect(() => {
-    if (service !== 'mattermost' || !buffer || typedMention === null || typedMention.length < 1) {
+    if ((service !== 'mattermost' && service !== 'slack') || !buffer || typedMention === null || typedMention.length < 1) {
       setServerPeople([])
       return
     }
     let live = true
     const timer = setTimeout(() => {
       void window.moho
-        .rpc<{ username: string; id: string; name: string; avatarUrl?: string }[]>('mattermost', { action: 'autocomplete', bufferId: buffer.id, teamId: (buffer.groupId ?? '').split('|team:')[1] ?? '', query: typedMention })
+        .rpc<{ username: string; id: string; name: string; avatarUrl?: string }[]>(service, { action: 'autocomplete', bufferId: buffer.id, accountId: buffer.accountId, teamId: (buffer.groupId ?? '').split('|team:')[1] ?? '', query: typedMention })
         .then((list) => live && setServerPeople(list.map((u) => ({ name: u.username, ...(u.name ? { detail: u.name } : {}), kind: 'member' as const, userId: u.id, avatarUrl: u.avatarUrl }))))
         .catch(() => live && setServerPeople([]))
     }, 200)
@@ -407,8 +407,8 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
     const members: MentionTarget[] = (roster ?? []).map((m) => {
       const username = (m as { username?: string }).username
       return {
-        name: service === 'mattermost' && username ? username : m.nick,
-        ...(service === 'mattermost' && username && username !== m.nick ? { detail: m.nick } : {}),
+        name: (service === 'mattermost' || service === 'slack') && username ? username : m.nick,
+        ...((service === 'mattermost' || service === 'slack') && username && username !== m.nick ? { detail: m.nick } : {}),
         kind: 'member' as const,
         userId: m.userId,
         avatarUrl: m.avatarUrl
