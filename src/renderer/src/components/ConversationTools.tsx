@@ -680,6 +680,7 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
   const isTelegram = buffer.accountId.startsWith('telegram:')
   const isStoat = buffer.accountId.startsWith('stoat:') || buffer.accountId.startsWith('fluxer:')
   const isMattermost = buffer.accountId.startsWith('mattermost:')
+  const isSlack = buffer.accountId.startsWith('slack:')
   const isSteam = buffer.accountId.startsWith('steam:')
   const stream = useChat((s) => s.kickStreams)[buffer.id]
   // Whether this window is the one playing this channel. Per window rather
@@ -754,11 +755,11 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
                 if (filtered) setResults([])
               })
           }
-          if (!isMatrix && !isTelegram && !isStoat && !isMattermost) return
+          if (!isMatrix && !isTelegram && !isStoat && !isMattermost && !isSlack) return
           // Then the server, which has what this client never downloaded
           // - including everything said before this account joined.
           return window.moho
-            .rpc<MatrixSearch>(isTelegram ? 'searchTelegramMessages' : isStoat ? 'searchStoatMessages' : isMattermost ? 'searchMattermostMessages' : 'searchMatrixMessages', {
+            .rpc<MatrixSearch>(isTelegram ? 'searchTelegramMessages' : isStoat ? 'searchStoatMessages' : isMattermost ? 'searchMattermostMessages' : isSlack ? 'searchSlackMessages' : 'searchMatrixMessages', {
               bufferId: buffer.id,
               query: text,
               scope,
@@ -783,7 +784,7 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
         .finally(() => setSearching(false))
     }, 250)
     return () => clearTimeout(timer)
-  }, [query, buffer.id, store, isMatrix, isTelegram, isStoat, isMattermost, isDiscord, scope])
+  }, [query, buffer.id, store, isMatrix, isTelegram, isStoat, isMattermost, isSlack, isDiscord, scope])
 
   // A viewer count that never moves is worse than none, and Kick pushes a
   // stream starting and stopping but never the count. The followed channels
@@ -1110,7 +1111,7 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
 
           {isMatrix && buffer.kind !== 'server' && <ThreadList buffer={buffer} />}
           {(isDiscord || buffer.accountId.startsWith('fluxer:')) && buffer.kind === 'channel' && !buffer.forum && <DiscordThreads buffer={buffer} />}
-          {(isMatrix || isDiscord || buffer.accountId.startsWith('telegram:') || isStoat || isMattermost) && buffer.kind !== 'server' && <PinnedMessages buffer={buffer} />}
+          {(isMatrix || isDiscord || buffer.accountId.startsWith('telegram:') || isStoat || isMattermost || isSlack) && buffer.kind !== 'server' && <PinnedMessages buffer={buffer} />}
           {isMattermost && <MattermostTools buffer={buffer} />}
           {isMattermost && <MattermostSettings buffer={buffer} />}
           {buffer.accountId.startsWith('googlechat:') && (buffer.kind === 'channel' || buffer.kind === 'dm') && (
@@ -1246,7 +1247,7 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
           {/* Where to look. Only on Matrix, because it is the only protocol
               here whose server will answer the question - and the room is
               often exactly what somebody searching has forgotten. */}
-          {(isMatrix || isTelegram || isMattermost) && (
+          {(isMatrix || isTelegram || isMattermost || isSlack) && (
             <div className="search-scope small">
               <button
                 type="button"

@@ -666,6 +666,8 @@ export interface ChatState {
   mattermostServers: Record<string, MattermostServer>
   /** The posts each Mattermost account has saved, by account id. */
   mattermostSaved: Record<string, string[]>
+  /** The messages each Slack account has saved for later, by account id. */
+  slackSaved: Record<string, string[]>
   /**
    * The pinned messages themselves, once somebody has asked for them. The ids
    * above say that something is pinned; these say what, for the banner over
@@ -944,6 +946,7 @@ const INITIAL: ChatState = {
   threadCounts: {},
   mattermostServers: {},
   mattermostSaved: {},
+  slackSaved: {},
   pinnedRows: {},
   forumPages: {},
   discordFriends: {},
@@ -1725,6 +1728,12 @@ export class ChatStore {
         void window.moho
           .rpc<{ ids: string[] }>('mattermost', { action: 'saved', accountId: a.id })
           .then((saved) => this.set({ mattermostSaved: { ...this.state.mattermostSaved, [a.id]: saved.ids } }))
+          .catch(() => {})
+      }
+      for (const a of this.state.accounts.filter((x) => x.service === 'slack' && x.state === 'connected')) {
+        void window.moho
+          .rpc<{ ids: string[] }>('slack', { action: 'saved', accountId: a.id })
+          .then((saved) => this.set({ slackSaved: { ...this.state.slackSaved, [a.id]: saved.ids } }))
           .catch(() => {})
       }
       if (this.state.accounts.some((a) => a.service === 'fluxer')) {
@@ -5085,6 +5094,12 @@ export class ChatStore {
       case 'messageModerated':
         this.mapMessage(data.bufferId, data.id, (m) => ({ ...m, moderated: data.moderated ?? {} }))
         break
+
+      case 'slackSaved': {
+        const d = data as unknown as { accountId: string; ids: string[] }
+        this.set({ slackSaved: { ...this.state.slackSaved, [d.accountId]: d.ids } })
+        break
+      }
 
       case 'mattermostSaved': {
         const d = data as unknown as { accountId: string; ids: string[] }

@@ -397,6 +397,7 @@ function MessageRowBody({
     )
   }
   const mattermostSaved = useChat((s) => (s.mattermostSaved[bufferId.split('|')[0]] ?? []).includes(message.id))
+  const slackSaved = useChat((s) => (s.slackSaved[bufferId.split('|')[0]] ?? []).includes(message.id))
   const { menu, open, close } = useContextMenu()
   // Which picture or video the right click was on, if it was on one: the menu then offers to hide it.
   const mediaClicked = useRef<string | null>(null)
@@ -779,6 +780,30 @@ function MessageRowBody({
             : [])
         ] as MenuEntry[])
       : []),
+    // Slack's "Later", and the message's own link in Slack (to share, or to open in Slack).
+    ...(service === 'slack' && !isSystem && message.id
+      ? ([
+          {
+            label: slackSaved ? 'Remove from Later' : 'Save for later',
+            icon: slackSaved ? 'bookmark_remove' : 'bookmark_add',
+            onClick: () =>
+              void window.moho
+                .rpc('slack', { action: 'setSaved', bufferId, messageId: message.id, saved: !slackSaved })
+                .then(() => store.toast('info', slackSaved ? 'Removed from Later' : 'Saved for later'))
+                .catch((e: Error) => store.toast('error', e.message))
+          },
+          {
+            label: 'Copy link to message',
+            icon: 'link',
+            onClick: () =>
+              void window.moho
+                .rpc<{ url: string }>('slack', { action: 'permalink', bufferId, messageId: message.id })
+                .then((r) => navigator.clipboard.writeText(r.url))
+                .then(() => store.toast('info', 'Link copied'))
+                .catch((e: Error) => store.toast('error', e.message))
+          }
+        ] as MenuEntry[])
+      : []),
     // Every answer on Mattermost and Slack is a thread: the message's own, opened beside the channel to read and answer there.
     ...((service === 'mattermost' || service === 'slack') && !isSystem && !inThread && message.id
       ? ([
@@ -819,7 +844,7 @@ function MessageRowBody({
     // rather than gated on a power level read here: the server decides, and
     // it refuses in words worth showing - hiding the action from somebody who
     // could have used it is the worse mistake.
-    ...((service === 'matrix' || service === 'discord' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost') && !isSystem
+    ...((service === 'matrix' || service === 'discord' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'slack') && !isSystem
       ? ([
           {
             label: pinned ? 'Unpin from this conversation' : 'Pin to this conversation',
