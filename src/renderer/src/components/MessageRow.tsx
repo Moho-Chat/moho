@@ -110,6 +110,8 @@ const ROLE_WORDS: Record<string, string> = ((): Record<string, string> => {
     'shared-chat': 'SHARED',
     // A cheer: bits sent with the message.
     cheer: 'BITS',
+    // Slack Connect's: somebody of another organisation.
+    external: 'EXTERNAL',
     // Discord's mark on a bot or application, and on one Discord has verified.
     app: 'BOT',
     // What Discord's own account sends, so a message that claims to be from Discord can be told from one that is.
