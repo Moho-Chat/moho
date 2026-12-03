@@ -3641,7 +3641,7 @@ export class ChatStore {
   }
 
   /** Says something into a thread, rather than into the room around it. */
-  async sendToThread(body: string, attachment?: string | string[], spoilers?: string[]): Promise<void> {
+  async sendToThread(body: string, attachment?: string | string[], spoilers?: string[], toChannel = false): Promise<void> {
     const open = this.state.openThread
     if (!open || (!body.trim() && !attachment)) return
     const root = open.messages.find((m) => m.id === open.rootId)
@@ -3659,7 +3659,8 @@ export class ChatStore {
             id: open.rootId,
             from: root?.from ?? '',
             body: root?.body ?? '',
-            thread: true
+            thread: true,
+            toChannel
           },
       attachment,
       spoilers
@@ -5942,6 +5943,8 @@ export class ChatStore {
                 favourite: data.favourite ?? false,
                 lowPriority: data.lowPriority ?? false,
                 readOnly: data.readOnly,
+                nameIcon: data.nameIcon,
+                slowmodeSecs: data.slowmodeSecs,
                 forum: data.forum ?? false,
                 ageRestricted: data.ageRestricted ?? false,
                 ...seededCount(b, data, this.state.activeBufferId)
@@ -6699,7 +6702,7 @@ export class ChatStore {
   private async dispatchSend(
     bufferId: string,
     body: string,
-    reply: { id: string; from: string; body: string; thread?: boolean; ping?: boolean } | null,
+    reply: { id: string; from: string; body: string; thread?: boolean; ping?: boolean; toChannel?: boolean } | null,
     attachment?: string | string[],
     spoilers?: string[],
     silent?: boolean
@@ -6789,6 +6792,7 @@ export class ChatStore {
           ...(replyToId ? { replyToId } : {}),
           ...(reply?.ping === false ? { replyPing: false } : {}),
           ...(reply?.thread ? { thread: true } : {}),
+          ...(reply?.toChannel ? { alsoToChannel: true } : {}),
           ...(silent ? { silent: true } : {})
         })
         const still = this.pendingSends.get(clientId)

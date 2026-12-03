@@ -747,10 +747,10 @@ function MessageRowBody({
         ] as MenuEntry[])
       : []),
     // Sending somebody else's message on. Only where the service has a real
-    // forward: Discord's and Telegram's carry the original itself, and
+    // forward: Discord's, Slack's and Telegram's carry the original itself, and
     // Matrix's sends its content again, the same upload and formatting.
     // Anywhere else it would be a copy posted as you, which is not a forward.
-    ...((service === 'discord' || service === 'matrix' || service === 'telegram') && !isSystem && message.id
+    ...((service === 'discord' || service === 'matrix' || service === 'telegram' || service === 'slack') && !isSystem && message.id
       ? ([{ label: 'Forward…', icon: 'forward', onClick: () => setForwarding(true) }] as MenuEntry[])
       : []),
     // A post kept for later on the account (Mattermost's Saved), and acknowledging one whose sender asked for it.

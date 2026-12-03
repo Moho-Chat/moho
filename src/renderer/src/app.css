@@ -12400,6 +12400,11 @@ html[data-reduce-motion] *::after {
   flex: none;
 }
 
+/* Under a Slack thread's box: the reply said in the channel too. */
+.composer-also {
+  padding: 6px var(--spacing-m) var(--spacing-s);
+}
+
 /* OMEMO: this device's verification code, and its link (selectable, so it can be copied). */
 .omemo-qr {
   display: flex;

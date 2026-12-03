@@ -1,10 +1,19 @@
 import { useState } from 'react'
 import { Icon, IconButton } from './Icon'
 import { Asking } from './AccountList'
+import { ConfirmButton } from './ConfirmButton'
 import { Modal } from './Modal'
 import { useChat, useStore } from '../state/hooks'
 import { classes, formatFullTime } from '../lib/util'
 import type { BufferEntry } from '../state/store'
+
+/** Who may post: everybody (`ra`), everybody but guests, or admins - and people named beside them, kept as they are. */
+interface Posting {
+  who: 'ra' | 'regular' | 'admin'
+  people: string[]
+  threads: boolean
+  mentions: boolean
+}
 
 /** A Slack conversation's settings, as the daemon reads them (backend/slack/manage.rs). */
 interface Settings {
@@ -19,7 +28,8 @@ interface Settings {
   members?: number
   creator?: string
   created?: number
-  powers: { rename?: boolean; topic?: boolean; archive?: boolean; invite?: boolean; remove?: boolean }
+  posting: Posting
+  powers: { convert?: boolean; posting?: boolean; rename?: boolean; topic?: boolean; archive?: boolean; invite?: boolean; remove?: boolean }
 }
 
 type Tab = 'channel' | 'members'
@@ -147,6 +157,37 @@ export function SlackSettings({ buffer }: { buffer: BufferEntry }): JSX.Element 
                         {info.archived ? ' · archived' : ''}
                         {info.general ? ' · the workspace’s general channel' : ''}
                       </div>
+                      {p.posting && (
+                        <>
+                          <label className="field">
+                            <span className="field-label">Who can post</span>
+                            <select className="text-field" value={info.posting.who} disabled={busy} onChange={(e) => change('posting', JSON.stringify({ ...info.posting, who: e.target.value }), 'Posting changed')}>
+                              <option value="ra">Everyone</option>
+                              <option value="regular">Everyone but guests</option>
+                              <option value="admin">Admins only</option>
+                            </select>
+                          </label>
+                          {info.posting.who !== 'ra' && (
+                            <label className="check-row small">
+                              <input type="checkbox" checked={info.posting.threads} disabled={busy} onChange={(e) => change('posting', JSON.stringify({ ...info.posting, threads: e.target.checked }), 'Posting changed')} />
+                              Everyone can reply in threads
+                            </label>
+                          )}
+                          <label className="check-row small">
+                            <input type="checkbox" checked={info.posting.mentions} disabled={busy} onChange={(e) => change('posting', JSON.stringify({ ...info.posting, mentions: e.target.checked }), 'Posting changed')} />
+                            @channel and @here can be used
+                          </label>
+                          <div className="small muted">Who can post is set on Slack&apos;s paid plans.</div>
+                        </>
+                      )}
+                      {p.convert && (
+                        <ConfirmButton
+                          label={info.kind === 'private' ? 'Make the channel public' : 'Make the channel private'}
+                          question={info.kind === 'private' ? 'Everyone in the workspace will be able to read all of it.' : 'Only its members will find and read it.'}
+                          confirmLabel={info.kind === 'private' ? 'Make public' : 'Make private'}
+                          onConfirm={() => change(info.kind === 'private' ? 'public' : 'private', '', info.kind === 'private' ? 'The channel is public' : 'The channel is private')}
+                        />
+                      )}
                       {p.archive && !info.archived && (
                         <button type="button" className="button danger" disabled={busy} onClick={() => change('archive', '', 'Channel archived', () => setOpen(false))}>
                           <Icon name="inventory_2" size={16} /> Archive the channel

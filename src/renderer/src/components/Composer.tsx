@@ -243,22 +243,22 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
   const service = account?.service
   const tunnelAll = useChat((s) => s.tunnelAll)
 
-  // Mattermost keeps unsent words on the account, for its other apps: what is typed here is kept there a moment after
+  // Mattermost and Slack keep unsent words on the account, for its other apps: what is typed here is kept there a moment after
   // typing stops (and taken off when it is sent or cleared), and words left in another app fill an empty box here.
   const threadRootId = useChat((s) => (thread ? s.openThread?.rootId : undefined))
   const draftSent = useRef('')
   useEffect(() => {
-    if (service !== 'mattermost' || !buffer) return
+    if ((service !== 'mattermost' && service !== 'slack') || !buffer) return
     const words = text.trim()
     if (words === draftSent.current) return
     const timer = setTimeout(() => {
       draftSent.current = words
-      void window.moho.rpc('mattermost', { action: 'saveDraft', bufferId: buffer.id, rootId: threadRootId ?? '', text: words }).catch(() => {})
+      void window.moho.rpc(service, { action: 'saveDraft', bufferId: buffer.id, rootId: threadRootId ?? '', text: words }).catch(() => {})
     }, 2000)
     return () => clearTimeout(timer)
   }, [text, service, buffer?.id, threadRootId])
   useEffect(() => {
-    if (service !== 'mattermost' || !buffer) return
+    if ((service !== 'mattermost' && service !== 'slack') || !buffer) return
     return window.moho.onEvent((e) => {
       if (e.event !== 'serviceDraft') return
       const d = e.data as { bufferId?: string; rootId?: string; text?: string }
@@ -270,6 +270,35 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
       setText(d.text)
     })
   }, [service, buffer?.id, threadRootId])
+  // A Slack conversation has its own unsent words: they are put in the box on coming to it, and kept on leaving - never
+  // carried along into the next conversation, where they were not meant.
+  const typed = useRef('')
+  typed.current = text
+  useEffect(() => {
+    if (service !== 'slack' || !buffer) return
+    const place = { bufferId: buffer.id, rootId: threadRootId ?? '' }
+    let here = true
+    void window.moho
+      .rpc<{ text: string }>('slack', { action: 'draft', ...place })
+      .then((d) => {
+        const el = inputRef.current
+        if (!here || !d.text || !el || (el.textContent ?? '').trim() !== '') return
+        el.textContent = d.text
+        draftSent.current = d.text.trim()
+        setText(d.text)
+      })
+      .catch(() => {})
+    return () => {
+      here = false
+      const words = typed.current.trim()
+      if (words !== draftSent.current) void window.moho.rpc('slack', { action: 'saveDraft', ...place, text: words }).catch(() => {})
+      draftSent.current = ''
+      inputRef.current?.replaceChildren()
+      setText('')
+    }
+  }, [service, buffer?.id, threadRootId])
+  /** A thread's reply also said in the channel (Slack). */
+  const [toChannel, setToChannel] = useState(false)
   const route = useChat((s) => s.route)
   const routed = tunnelAll || !!account?.useTor
   const media = useMediaUrl(account?.id)
@@ -630,7 +659,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
 
   /** Sends to where this box answers: the room, or the thread it is the panel's. */
   const post = (body: string, attachment?: string | string[], spoilers?: string[]): Promise<void> =>
-    thread ? store.sendToThread(body, attachment, spoilers) : store.sendMessage(buffer.id, body, attachment, spoilers, silent)
+    thread ? store.sendToThread(body, attachment, spoilers, toChannel && !attachment) : store.sendMessage(buffer.id, body, attachment, spoilers, silent)
 
   const submit = (): void => {
     // The text as this service will read it: formatting in the box becomes
@@ -720,6 +749,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
     if (inputRef.current) inputRef.current.replaceChildren()
     setText('')
     if (silent) setSilent(false)
+    if (toChannel) setToChannel(false)
     // Sending is the clearest possible "no longer writing". Matrix can say
     // so; Discord only expires, and ignores the false.
     typingSentAt.current = 0
@@ -1007,7 +1037,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
   // no permission to send to, or Discord's own notices. A box that every send
   // is refused from is a worse answer than saying so where it would be.
   // A channel's comments are written to its discussion group, which the channel's own lock says nothing about.
-  if (buffer.readOnly && !(thread && service === 'telegram')) {
+  if (buffer.readOnly && !(thread && (service === 'telegram' || (service === 'slack' && buffer.readOnly.includes('reply in threads'))))) {
     const official = buffer.readOnly.includes('official Discord')
     // Discord's first-word lock: the daemon opens it by itself once the account has spoken there.
     const firstWord = buffer.readOnly.includes("Discord's own app")
@@ -1526,6 +1556,13 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
         )}
        </div>
       </div>
+
+      {thread && service === 'slack' && buffer.kind === 'channel' && !buffer.readOnly && (
+        <label className="check-row small muted composer-also">
+          <input type="checkbox" checked={toChannel} disabled={staged.length > 0} onChange={(e) => setToChannel(e.target.checked)} />
+          Also send to #{bufferDisplayName(buffer.name)}
+        </label>
+      )}
 
       {!thread && buffer.slowmodeSecs && buffer.slowmodeSecs > 0 && (
         <SlowmodeBar bufferId={buffer.id} seconds={buffer.slowmodeSecs} />

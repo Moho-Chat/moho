@@ -12,6 +12,8 @@ interface OwnProfile {
   pronouns: string
   /** Whether the workspace keeps pronouns at all. */
   pronounsKept?: boolean
+  /** The workspace's other profile fields, as the account fills them in. */
+  details?: { id: string; label: string; kind: 'text' | 'date' | 'link'; value: string }[]
   phone: string
   email?: string
   avatarUrl?: string | null
@@ -60,6 +62,7 @@ export function SlackAccountTools({ account }: { account: Account }): JSX.Elemen
   const store = useStore()
   const [profile, setProfile] = useState<OwnProfile | null>(null)
   const [form, setForm] = useState({ displayName: '', realName: '', title: '', pronouns: '' })
+  const [details, setDetails] = useState<Record<string, string>>({})
   const [status, setStatus] = useState({ emoji: '', text: '', hours: 0 })
   const [snooze, setSnooze] = useState(60)
   const [busy, setBusy] = useState(false)
@@ -71,6 +74,7 @@ export function SlackAccountTools({ account }: { account: Account }): JSX.Elemen
   const take = (p: OwnProfile): void => {
     setProfile(p)
     setForm({ displayName: p.displayName ?? '', realName: p.realName ?? '', title: p.title ?? '', pronouns: p.pronouns ?? '' })
+    setDetails(Object.fromEntries((p.details ?? []).map((d) => [d.id, d.value])))
     setStatus({ emoji: (p.statusEmoji ?? '').replace(/^:|:$/g, ''), text: p.statusText ?? '', hours: 0 })
   }
   const load = (): void => {
@@ -119,6 +123,7 @@ export function SlackAccountTools({ account }: { account: Account }): JSX.Elemen
   if (account.state === 'auth_failed') return <p className="small muted">Slack has signed this session out. Sign in again, above, to see your profile and status here.</p>
   if (!profile) return <div className="account-tools">{signOut}</div>
   const changed = (Object.keys(form) as (keyof typeof form)[]).filter((k) => form[k].trim() !== (profile[k] ?? '').trim())
+  const filled = (profile.details ?? []).filter((d) => (details[d.id] ?? '').trim() !== d.value.trim())
   const run = (p: Promise<unknown>, words: string): void => {
     setBusy(true)
     void p
@@ -191,12 +196,30 @@ export function SlackAccountTools({ account }: { account: Account }): JSX.Elemen
         {field('title', 'Title', 'What you do')}
         {profile.pronounsKept && field('pronouns', 'Pronouns')}
       </div>
+      {(profile.details ?? []).length > 0 && (
+        <div className="field-row">
+          {profile.details?.map((d) => (
+            <label key={d.id} className="field">
+              <span className="small muted">{d.label}</span>
+              <input className="text-field" type={d.kind === 'date' ? 'date' : 'text'} value={details[d.id] ?? ''} disabled={busy} onChange={(e) => setDetails({ ...details, [d.id]: e.target.value })} />
+            </label>
+          ))}
+        </div>
+      )}
       <div className="field-row">
         <button
           type="button"
           className="button primary"
-          disabled={busy || changed.length === 0}
-          onClick={() => run(call('setProfile', Object.fromEntries(changed.map((k) => [k, form[k].trim()]))), 'Profile changed')}
+          disabled={busy || changed.length + filled.length === 0}
+          onClick={() =>
+            run(
+              call('setProfile', {
+                ...Object.fromEntries(changed.map((k) => [k, form[k].trim()])),
+                ...(filled.length > 0 ? { details: Object.fromEntries(filled.map((d) => [d.id, (details[d.id] ?? '').trim()])) } : {})
+              }),
+              'Profile changed'
+            )
+          }
         >
           Save
         </button>

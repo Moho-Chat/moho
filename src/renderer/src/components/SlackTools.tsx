@@ -9,11 +9,14 @@ import type { BufferEntry } from '../state/store'
 import type { Message } from '../../../shared/wire'
 
 /**
- * What a Slack account keeps beside its conversations, from a conversation's header: Later (messages saved), its
+ * What a Slack account keeps beside its conversations, from a conversation's header: the threads it follows, Later (messages saved), its
  * reminders, the messages it has scheduled, this conversation's bookmarks, and its canvas, read only. Each list is asked
  * for when its tab is opened; a row goes to what it names.
  */
-type Tab = 'later' | 'reminders' | 'scheduled' | 'bookmarks'
+type Tab = 'threads' | 'later' | 'reminders' | 'scheduled' | 'bookmarks'
+
+/** A thread the account follows: its first message, and what is new in it. */
+type Followed = Message & { where?: string; replies?: number; unread: number; latest?: number }
 
 interface Reminder {
   id: string
@@ -45,7 +48,7 @@ interface Bookmark {
   type: string
 }
 
-const LABELS: Record<Tab, string> = { later: 'Later', reminders: 'Reminders', scheduled: 'Scheduled', bookmarks: 'Bookmarks' }
+const LABELS: Record<Tab, string> = { threads: 'Threads', later: 'Later', reminders: 'Reminders', scheduled: 'Scheduled', bookmarks: 'Bookmarks' }
 
 /** A message's first line as plain words for a row. */
 function firstLine(body: string | undefined): string {
@@ -57,7 +60,7 @@ export function SlackTools({ buffer }: { buffer: BufferEntry }): JSX.Element | n
   const store = useStore()
   const buffers = useChat((s) => s.buffers)
   const [open, setOpen] = useState(false)
-  const [tab, setTab] = useState<Tab>('later')
+  const [tab, setTab] = useState<Tab>('threads')
   const [rows, setRows] = useState<unknown[] | null>(null)
   const [text, setText] = useState('')
   const [when, setWhen] = useState('')
@@ -79,6 +82,7 @@ export function SlackTools({ buffer }: { buffer: BufferEntry }): JSX.Element | n
       failed(e)
       setRows([])
     }
+    if (which === 'threads') void call<{ threads: Followed[] }>('threads').then((a) => done(a.threads)).catch(fail)
     if (which === 'later') void call<{ posts: Message[] }>('saved').then((a) => done(a.posts)).catch(fail)
     if (which === 'reminders') void call<{ reminders: Reminder[] }>('reminders').then((a) => done(a.reminders)).catch(fail)
     if (which === 'scheduled') void call<{ scheduled: Scheduled[] }>('scheduled').then((a) => done(a.scheduled)).catch(fail)
@@ -101,7 +105,7 @@ export function SlackTools({ buffer }: { buffer: BufferEntry }): JSX.Element | n
       <span ref={anchor} className="header-anchor">
         <IconButton
           name="dashboard"
-          title="Later, reminders, scheduled messages and bookmarks"
+          title="Threads, Later, reminders, scheduled messages and bookmarks"
           className={open ? 'active' : undefined}
           onClick={() => {
             if (open) setOpen(false)
@@ -145,6 +149,29 @@ export function SlackTools({ buffer }: { buffer: BufferEntry }): JSX.Element | n
             </div>
             {rows === null && <div className="small muted">Looking…</div>}
             {rows?.length === 0 && <div className="small muted">Nothing here.</div>}
+
+            {tab === 'threads' &&
+              (rows as Followed[] | null)?.map((t) => (
+                <button
+                  key={t.bufferId + t.id}
+                  type="button"
+                  className="history-row"
+                  onClick={() => {
+                    setOpen(false)
+                    void store.selectBuffer(t.bufferId).then(() => store.openThreadPanel(t.bufferId, t.id))
+                  }}
+                >
+                  <span className="small">
+                    <span className="search-result-from">{t.from}</span>{' '}
+                    <span className="muted">
+                      in {t.where} · {t.replies === 1 ? '1 reply' : `${t.replies ?? 0} replies`}
+                      {t.latest ? `, the last ${formatFullTime(t.latest)}` : ''}
+                    </span>
+                    {t.unread > 0 && <b> · {t.unread} new</b>}
+                  </span>
+                  <span className="small ellipsis">{firstLine(t.body)}</span>
+                </button>
+              ))}
 
             {tab === 'later' &&
               (rows as Message[] | null)?.map((m) => (
