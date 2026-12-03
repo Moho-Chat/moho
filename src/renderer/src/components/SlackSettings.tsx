@@ -30,7 +30,13 @@ interface Settings {
   creator?: string
   created?: number
   posting: Posting
-  powers: { convert?: boolean; posting?: boolean; share?: boolean; rename?: boolean; topic?: boolean; archive?: boolean; invite?: boolean; remove?: boolean }
+  /** Who looks after the channel beside the admins. */
+  managers: string[]
+  /** How long messages are kept: as the workspace does (0), or for some days (1). Absent where the plan or the account has no say. */
+  retention?: { type: number; days: number } | null
+  /** Whether huddles can be held here; absent where the account has no say. */
+  huddles?: boolean | null
+  powers: { convert?: boolean; posting?: boolean; share?: boolean; managers?: boolean; inviteNew?: boolean; inviteGuests?: boolean; rename?: boolean; topic?: boolean; archive?: boolean; invite?: boolean; remove?: boolean }
 }
 
 type Tab = 'channel' | 'members'
@@ -48,6 +54,9 @@ export function SlackSettings({ buffer }: { buffer: BufferEntry }): JSX.Element 
   const [form, setForm] = useState({ name: '', topic: '', purpose: '' })
   const [adding, setAdding] = useState('')
   const [busy, setBusy] = useState(false)
+  /** How many days of messages to keep, asked about before it deletes any. */
+  const [keeping, setKeeping] = useState<number | null>(null)
+  const [newcomer, setNewcomer] = useState({ email: '', as: 'member' })
   /** The link that shares this channel (Slack Connect), once made. */
   const [link, setLink] = useState<{ id: string; url: string } | null>(null)
   const members = useChat((s) => s.presenceByBuffer[buffer.id])
@@ -182,8 +191,57 @@ export function SlackSettings({ buffer }: { buffer: BufferEntry }): JSX.Element 
                             <input type="checkbox" checked={info.posting.mentions} disabled={busy} onChange={(e) => change('posting', JSON.stringify({ ...info.posting, mentions: e.target.checked }), 'Posting changed')} />
                             @channel and @here can be used
                           </label>
-                          <div className="small muted">Who can post is set on Slack&apos;s paid plans.</div>
                         </>
+                      )}
+                      {info.huddles != null && (
+                        <label className="check-row small">
+                          <input type="checkbox" checked={info.huddles} disabled={busy} onChange={(e) => change('huddles', String(e.target.checked), 'Huddles changed')} />
+                          Huddles can be held here
+                        </label>
+                      )}
+                      {info.retention && (
+                        <label className="field">
+                          <span className="field-label">Keep messages</span>
+                          <select
+                            className="text-field"
+                            value={info.retention.type === 1 ? `1:${info.retention.days}` : String(info.retention.type)}
+                            disabled={busy}
+                            onChange={(e) => {
+                              const [type, days] = e.target.value.split(':').map(Number)
+                              // Shorter than now deletes what is already said: asked first.
+                              if (type === 1) setKeeping(days)
+                              else change('retention', JSON.stringify({ type }), 'Changed how long messages are kept')
+                            }}
+                          >
+                            <option value="0">As the workspace does</option>
+                            {[...new Set([30, 90, 180, 365, 730, ...(info.retention.type === 1 ? [info.retention.days] : [])])]
+                              .sort((a, b) => a - b)
+                              .map((d) => (
+                                <option key={d} value={`1:${d}`}>
+                                  For {d} days
+                                </option>
+                              ))}
+                          </select>
+                        </label>
+                      )}
+                      {keeping !== null && (
+                        <div className="confirm-button" role="alertdialog" aria-label="Delete older messages?">
+                          <span className="small">Slack will delete everything here older than {keeping} days, for everybody and for good.</span>
+                          <button
+                            type="button"
+                            className="button danger"
+                            disabled={busy}
+                            onClick={() => {
+                              change('retention', JSON.stringify({ type: 1, days: keeping }), 'Changed how long messages are kept')
+                              setKeeping(null)
+                            }}
+                          >
+                            Delete them
+                          </button>
+                          <button type="button" className="button subtle" onClick={() => setKeeping(null)}>
+                            Cancel
+                          </button>
+                        </div>
                       )}
                       {p.share &&
                         (link ? (
@@ -248,9 +306,23 @@ export function SlackSettings({ buffer }: { buffer: BufferEntry }): JSX.Element 
                           <div className="setting-text">
                             <div>{m.nick}</div>
                             <div className="small muted">
-                              {m.roles?.length ? m.roles.join(', ') : ''}
+                              {[...(m.roles ?? []), ...(m.userId && info.managers.includes(m.userId) ? ['Channel manager'] : [])].join(', ')}
                             </div>
                           </div>
+                          {p.managers && m.userId && (
+                            <button
+                              type="button"
+                              className="button subtle"
+                              disabled={busy}
+                              onClick={() =>
+                                info.managers.includes(m.userId ?? '')
+                                  ? change('notManager', m.userId ?? '', 'No longer a manager of the channel')
+                                  : change('manager', m.userId ?? '', 'Now a manager of the channel')
+                              }
+                            >
+                              {info.managers.includes(m.userId) ? 'Not a manager' : 'Make a manager'}
+                            </button>
+                          )}
                           {p.remove && m.userId && (
                             <button type="button" className="button subtle" disabled={busy} onClick={() => change('remove', m.userId ?? '', 'Removed from the channel', () => void window.moho.rpc('requestMemberList', { bufferId: buffer.id }))}>
                               Remove
@@ -275,6 +347,36 @@ export function SlackSettings({ buffer }: { buffer: BufferEntry }): JSX.Element 
                             Add
                           </button>
                         </div>
+                      )}
+                      {p.inviteNew && (
+                        <>
+                          <div className="small muted">Invite somebody who is not in the workspace yet. Slack emails them.</div>
+                          <div className="field-row">
+                            <input className="text-field" type="email" placeholder="email address" value={newcomer.email} onChange={(e) => setNewcomer({ ...newcomer, email: e.target.value })} />
+                            {p.inviteGuests && (
+                              <select className="text-field" value={newcomer.as} onChange={(e) => setNewcomer({ ...newcomer, as: e.target.value })}>
+                                <option value="member">As a member</option>
+                                <option value="guest">As a guest</option>
+                                <option value="here">As a guest of this channel only</option>
+                              </select>
+                            )}
+                            <button
+                              type="button"
+                              className="button"
+                              disabled={busy || !/^\S+@\S+$/.test(newcomer.email.trim())}
+                              onClick={() =>
+                                void call('inviteNew', { email: newcomer.email.trim(), as: newcomer.as })
+                                  .then(() => {
+                                    store.toast('info', `Invited ${newcomer.email.trim()}`)
+                                    setNewcomer({ ...newcomer, email: '' })
+                                  })
+                                  .catch(failed)
+                              }
+                            >
+                              Invite
+                            </button>
+                          </div>
+                        </>
                       )}
                     </div>
                   </section>

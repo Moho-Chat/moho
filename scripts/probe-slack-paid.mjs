@@ -41,7 +41,7 @@ const slack = async (method, args = {}) => {
   const r = await fetch(`${a.url}/api/${method}`, { method: 'POST', body: new URLSearchParams({ token: a.token, ...args }), headers: { Cookie: a.cookie } })
   return r.json()
 }
-for (a of kept) if ((await slack('auth.test')).ok) break
+for (a of kept) if ((await slack('users.info', { user: a.user_id })).user?.is_admin) break
 
 const { page, stop } = await launchApp({ env: { MOHO_UI_SHOTS: '1' } })
 const ev = (code) => Promise.race([page.evaluate(code), sleep(20000).then(() => Promise.reject(new Error(`no answer: ${code.slice(0, 80)}`)))])

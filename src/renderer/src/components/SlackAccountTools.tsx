@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Icon } from './Icon'
-import { useStore } from '../state/hooks'
+import { useChat, useStore } from '../state/hooks'
 import { formatFullTime, resolveMediaUrl } from '../lib/util'
 import type { Account } from '../../../shared/wire'
 
@@ -68,6 +68,8 @@ export function SlackAccountTools({ account }: { account: Account }): JSX.Elemen
   const [busy, setBusy] = useState(false)
   const [groups, setGroups] = useState<Group[] | null>(null)
   const [newGroup, setNewGroup] = useState({ name: '', handle: '' })
+  const can = useChat((s) => s.slackWorkspaces[account.id]?.can)
+  const [dmLink, setDmLink] = useState<{ id: string; url: string } | null>(null)
   const [people, setPeople] = useState<Record<string, string>>({})
   const call = <T,>(action: string, params: Record<string, unknown> = {}): Promise<T> => window.moho.rpc<T>('slack', { action, accountId: account.id, ...params })
 
@@ -304,7 +306,41 @@ export function SlackAccountTools({ account }: { account: Account }): JSX.Elemen
           </button>
         )}
       </div>
-      {groups && (
+      {can?.shareDms && (
+        <>
+          <div className="setting-row">
+            <div className="setting-text">
+              <div>Messages from outside the workspace</div>
+              <div className="small muted">A link with which somebody in another Slack workspace can write to you here.</div>
+            </div>
+            {!dmLink && (
+              <button type="button" className="button subtle" disabled={busy} onClick={() => void call<{ id: string; url: string }>('shareDm').then(setDmLink).catch(failed)}>
+                Make a link
+              </button>
+            )}
+          </div>
+          {dmLink && (
+            <div className="field-row">
+              <input className="text-field" readOnly value={dmLink.url} onFocus={(e) => e.target.select()} />
+              <button type="button" className="button" onClick={() => void window.moho.copyText(dmLink.url)}>
+                Copy
+              </button>
+              <button
+                type="button"
+                className="button subtle"
+                onClick={() =>
+                  void call('unshare', { id: dmLink.id, direct: true })
+                    .then(() => setDmLink(null))
+                    .catch(failed)
+                }
+              >
+                Take it back
+              </button>
+            </div>
+          )}
+        </>
+      )}
+      {groups && can?.groups !== false && (
         <>
           <div className="setting-row">
             <div className="setting-text">
