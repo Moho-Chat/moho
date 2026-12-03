@@ -5171,6 +5171,11 @@ export class ChatStore {
         this.mapMessage(data.bufferId, data.id, (m) => ({ ...m, moderated: data.moderated ?? {} }))
         break
 
+      // Accounts came or went without this window asking.
+      case 'accountsChanged':
+        void Promise.all([this.refreshAccounts(), this.refreshBuffers(), this.refreshGroups()])
+        break
+
       case 'slackWorkspace': {
         const w = data as unknown as SlackWorkspace
         this.set({ slackWorkspaces: { ...this.state.slackWorkspaces, [w.accountId]: w } })

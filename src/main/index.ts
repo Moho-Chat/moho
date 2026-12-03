@@ -1682,6 +1682,7 @@ function wireIpc(): void {
           await client.request('addSlackAccount', {
             token: s.token,
             cookie: outcome.cookie,
+            jar: outcome.jar ?? '',
             ...(s.url ? { url: s.url } : {}),
             ...(typeof options?.useTor === 'boolean' ? { useTor: options.useTor } : {})
           })

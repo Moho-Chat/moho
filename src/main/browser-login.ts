@@ -568,7 +568,7 @@ export function slackSessionsIn(raw: string | null): SlackSession[] {
  */
 export async function slackSignIn(
   trace?: (message: string) => void
-): Promise<{ ok: boolean; sessions?: SlackSession[]; cookie?: string; error?: string }> {
+): Promise<{ ok: boolean; sessions?: SlackSession[]; cookie?: string; jar?: string; error?: string }> {
   if (openWindow && !openWindow.isDestroyed()) {
     openWindow.focus()
     return { ok: false, error: 'A sign-in window is already open' }
@@ -632,7 +632,7 @@ export async function slackSignIn(
 
   return await new Promise((resolve) => {
     let settled = false
-    const finish = (out: { ok: boolean; sessions?: SlackSession[]; cookie?: string; error?: string }): void => {
+    const finish = (out: { ok: boolean; sessions?: SlackSession[]; cookie?: string; jar?: string; error?: string }): void => {
       if (settled) return
       settled = true
       clearInterval(timer)
@@ -659,12 +659,14 @@ export async function slackSignIn(
         )) as string | null
         const sessions = slackSessionsIn(raw)
         if (sessions.length === 0) return
-        const cookies = await ses.cookies.get({ domain: '.slack.com' })
+        const cookies = await ses.cookies.get({ domain: 'slack.com' })
         const d = cookies.find((c) => c.name === 'd')?.value
         if (!d) return
         const ds = cookies.find((c) => c.name === 'd-s')?.value
-        trace?.(`signed in to ${sessions.length} workspace(s)`)
-        finish({ ok: true, sessions, cookie: ds ? `d=${d}; d-s=${ds}` : `d=${d}` })
+        // The rest of Slack's cookies say which email was confirmed, which is how its other workspaces are found later.
+        const own = cookies.filter((c) => c.domain === '.slack.com' || c.domain === 'slack.com')
+        trace?.(`signed in to ${sessions.length} workspace(s); cookies: ${own.map((c) => c.name).join(' ')}`)
+        finish({ ok: true, sessions, cookie: ds ? `d=${d}; d-s=${ds}` : `d=${d}`, jar: own.map((c) => `${c.name}=${c.value}`).join('; ') })
       } catch {
         /* the page is mid-navigation; the next poll will ask again */
       }

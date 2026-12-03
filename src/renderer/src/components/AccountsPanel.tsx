@@ -1690,8 +1690,8 @@ function SlackForm({ onDone }: { onDone: () => void }): JSX.Element {
       </div>
       <p className="small muted">
         This opens Slack&apos;s own sign-in page in a window of its own. Your password, code and second factor go into
-        Slack&apos;s page and never pass through moho. Sign in to as many workspaces as you like there: each becomes an
-        account. Once you are in, the window goes on to Slack&apos;s web app by itself, takes the session and closes.
+        Slack&apos;s page and never pass through moho. Every workspace your email
+        belongs to becomes an account. One you join later is added by itself, and one you are no longer in is removed. Once you are in, the window goes on to Slack&apos;s web app by itself, takes the session and closes.
       </p>
       {useTor && <p className="small warn-text">Slack&apos;s abuse checks may challenge or refuse a sign-in over Tor.</p>}
       <details className="tool-details">
