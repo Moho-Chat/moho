@@ -72,3 +72,13 @@ describe("Kiwi Farms' reactions", () => {
     expect(sneedchatReactionOf('[sneedchat:reaction:reaction_2:Agree:https://evil.example/a.png]')).toBeNull()
   })
 })
+
+describe('serviceEmojiOf', () => {
+  it("reads a server's own emoji, from that service's cache on this machine and nowhere else", async () => {
+    const { serviceEmojiOf } = await import('./reactions')
+    expect(serviceEmojiOf('[slack:emoji:moho_probe:file:///home/a/.cache/nobilis/slack-media/b5.png]')).toEqual({ name: 'moho_probe', path: 'file:///home/a/.cache/nobilis/slack-media/b5.png' })
+    expect(serviceEmojiOf('[mattermost:emoji:party-1:file://C:\\x\\mattermost-media\\a.png]')?.name).toBe('party-1')
+    expect(serviceEmojiOf('[slack:emoji:x:file:////evil/share/slack-media/a.png]')).toBeNull()
+    expect(serviceEmojiOf('[slack:emoji:x:file:///home/a/stoat-media/a.png]')).toBeNull()
+  })
+})

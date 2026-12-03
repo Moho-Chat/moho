@@ -28,7 +28,8 @@ export function StoatVoiceWho({
 
   useEffect(() => {
     setPowers({})
-    if (members.length === 0) return
+    // A Slack huddle is looked at here and held in Slack: nothing about it is this window's to do.
+    if (members.length === 0 || accountId.startsWith('slack:')) return
     let alive = true
     void window.moho
       .rpc<VoiceModPowers>('getStoatPowers', { bufferId })
@@ -92,7 +93,7 @@ export function StoatVoiceWho({
                 : undefined
             }
             onWatchStream={
-              m.screen && !isSelf
+              m.screen && !isSelf && service !== 'slack'
                 ? () => {
                     if (inChannel) void store.selectBuffer(bufferId, false)
                     else void store.joinStoatCall(bufferId, false)

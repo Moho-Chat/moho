@@ -179,7 +179,8 @@ export function sourcePick(service: string, e: { id: string; name?: string; anim
   // as its picture - and which Nitro lets any server take.
   if ((service === 'discord' || service === 'fluxer') && /^\d+$/.test(e.id)) return `<${e.animated ? 'a' : ''}:${e.name || 'emoji'}:${e.id}>`
   // Stoat's is typed by name between colons; the daemon turns it into the id Stoat reads as it goes out.
-  if (service === 'stoat') return `:${e.name || e.id}:`
+  // Mattermost's and Slack's are typed by name too.
+  if (service === 'stoat' || service === 'mattermost' || service === 'slack') return `:${e.name || e.id}:`
   return e.id
 }
 
