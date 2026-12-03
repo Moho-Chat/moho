@@ -61,7 +61,7 @@ export function CallStage({ mode = 'inline' }: { mode?: 'inline' | 'pip' | 'wind
   useEffect(() => {
     if (!call) return
     const attach = (): void => {
-      const current = store.callTiles()
+      const current = store.callTiles().filter((t) => !t.soundOnly)
       setTiles((was) =>
         was.length === current.length &&
         was.every(
@@ -391,8 +391,9 @@ export function StoatCallBar({ bufferId }: { bufferId: string }): JSX.Element | 
   const buffer = useChat((s) => s.buffers).find((b) => b.id === bufferId)
   const members = useChat((s) => s.stoatVoice[bufferId]) ?? []
   const activeCall = useChat((s) => s.activeCall)
-  if (!buffer?.accountId.startsWith('stoat:') && !buffer?.accountId.startsWith('fluxer:')) return null
-  const callable = buffer.nameIcon === 'volume_up' || buffer.kind === 'dm' || buffer.category === 'Groups'
+  if (!buffer?.accountId.startsWith('stoat:') && !buffer?.accountId.startsWith('fluxer:') && !buffer?.accountId.startsWith('slack:')) return null
+  // Any Slack conversation can hold a huddle.
+  const callable = buffer.nameIcon === 'volume_up' || buffer.kind === 'dm' || buffer.category === 'Groups' || buffer.accountId.startsWith('slack:')
   if (!callable) return null
   const inIt = activeCall?.bufferId === bufferId
   // A conversation nobody is calling in has no bar: a direct message is called from its header, and a voice room has

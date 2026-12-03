@@ -42,7 +42,7 @@ stream's chat going past at forty lines a minute you're able to be part of the c
 | **XMPP** | ✅ | ✅ | ✅ | ✅ | ✅* | ✅* | ✅ | ✅ |
 | **Rocket.Chat** | ✅ | ✅ | ✅ | ✅ | ✅* | ✅* | ✅ | ✅ |
 | **Google Chat** | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | - | ✅ |
-| **Slack** | ✅ | ✅ | ✅ | ✅ | ❌* | ❌* | - | ✅* |
+| **Slack** | ✅ | ✅ | ✅ | ✅ | ✅* | ✅* | - | ✅* |
 
 ✅ supported in moho  ·  ❌ the service has it and moho does not yet  ·  `-` the service has nothing of the kind
 
@@ -56,7 +56,7 @@ stream's chat going past at forty lines a minute you're able to be part of the c
 - **Fluxer** voice and video work in a community's voice channels and in direct messages; peer-to-peer calls are refused.
 - **XMPP** calls are refused on an account routed through Tor, since their media would go around it.
 - **Mattermost** calls are the Calls plugin's, where the server runs it: voice and screen sharing, no camera. An unlicensed server holds them in direct messages only.
-- **Slack** huddles are shown (who is in one, cameras and screens) and open in Slack's web app; moho does not join them, since they run on Slack's own media service. Slack's abuse checks may challenge a session used over Tor.
+- **Slack** huddles are joined in moho, with camera and screen sharing; everybody's voice comes as one sound, so one person's volume cannot be set, and a huddle is refused on an account routed through Tor, since its media would go around it. Calls made with another app open in it. Slack's abuse checks may challenge a session used over Tor.
 - **Rocket.Chat** supports pure-Rust RSA-OAEP + AES-CBC/AES-GCM E2EE (with local scrollback search fallback for encrypted rooms), video-conference provider capabilities (Jitsi/BigBlueButton/Meet/Pexip) and native 1:1 WebRTC signaling.
 
 Every protocol gets the same window, mentions inbox, search and per-account Tor or SOCKS5 routing.

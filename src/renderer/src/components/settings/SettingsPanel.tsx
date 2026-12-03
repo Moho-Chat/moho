@@ -1586,7 +1586,7 @@ function SlackPage(): JSX.Element {
       />
       <SettingsSection
         title="Huddles and calls"
-        description="Who is in a huddle shows beside its conversation, and a huddle's message opens it in Slack's web app. moho does not join huddles itself: they run on Slack's own media service. Calls made with other apps (Zoom, Meet, Teams) show as cards with their link."
+        description="Start or join a huddle from a conversation's header: voice, camera and a shared screen, with who is in one listed beside its conversation. Slack sends everybody's voices mixed together, so one person's volume cannot be set on its own. Calls made with other apps (Zoom, Meet, Teams) show as cards with their link."
       />
       <SettingsSection
         title="What moho does not do"

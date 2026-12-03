@@ -116,6 +116,7 @@ export function SlackAccountTools({ account }: { account: Account }): JSX.Elemen
       </button>
     </div>
   )
+  if (account.state === 'auth_failed') return <p className="small muted">Slack has signed this session out. Sign in again, above, to see your profile and status here.</p>
   if (!profile) return <div className="account-tools">{signOut}</div>
   const changed = (Object.keys(form) as (keyof typeof form)[]).filter((k) => form[k].trim() !== (profile[k] ?? '').trim())
   const run = (p: Promise<unknown>, words: string): void => {

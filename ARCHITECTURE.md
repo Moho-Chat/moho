@@ -304,9 +304,11 @@ called `subscribe` for that buffer.
   with the session, reactions and the workspace's emoji, presence, typing, do not disturb, custom status, profiles,
   conversation levels in `all_notifications_prefs`, pins, Later, search, bookmarks, scheduled messages and reminders
   (as Slack's apps keep them now: scheduled drafts and Later's reminder items), slash commands run by Slack, canvases
-  read only, channel administration and user groups. Huddles are shown, not joined. The code is
+  read only, channel administration and user groups. Huddles are Amazon Chime
+  meetings: `rooms.join` gives the meeting and the window joins it (`lib/slackhuddle.ts`, `amazon-chime-sdk-js`, loaded
+  only then; its telemetry off). The code is
   `nobilis/src/backend/slack/`; the plan and what has been checked is issue #24, against a real workspace with two
-  accounts (`scripts/check-slack-ui.mjs`).
+  accounts (`scripts/check-slack-ui.mjs`, `scripts/probe-slack-huddle.mjs`).
 
 - **XMPP** (on the `protocol/xmpp` branch, not yet released) - an account is an address on a server of its own choosing, over the
   xmpp-rs stack (`tokio-xmpp`, `xmpp-parsers`; MPL-2.0), which carries the stanza stream and stream management. What it does not do is

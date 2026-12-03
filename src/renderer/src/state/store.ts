@@ -1,4 +1,5 @@
 import { MattermostCall } from '../lib/mattermostcall'
+import { SlackHuddle } from '../lib/slackhuddle'
 import { GoogleMeetCall } from '../lib/googlemeetcall'
 import type {
   SignalCallState,
@@ -45,7 +46,7 @@ import { listInvitations, type Invitation, type FileOffer } from '../lib/invitat
 import { ircNetworkFor } from '../lib/networks'
 import { parseDeepLink, type DeepLink, type IrcLink } from '../../../shared/deeplink'
 import { MatrixCalls, type CallMember, type MatrixCallEvent, type RingingCall } from '../lib/matrixcall'
-import { SfuCall, type SfuParticipant } from '../lib/livekit'
+import { SfuCall, type SfuHandlers, type SfuParticipant } from '../lib/livekit'
 import type { CallPhase } from '../lib/webrtc'
 import { Levels } from '../lib/levels'
 import { firstFrame, SCREEN_CHOICE_MS } from '../lib/capture'
@@ -122,6 +123,8 @@ export interface CallTile {
   self?: boolean
   muted?: boolean
   speaking?: boolean
+  /** Heard and not drawn (see SfuParticipant). */
+  soundOnly?: boolean
 }
 
 export interface ChatMessage extends Message {
@@ -1298,7 +1301,7 @@ export class ChatStore {
   /** Who is talking in a call this window is holding. */
   private levels = new Levels()
   /** The Stoat call this window is in, which is held on a media server like Element's. */
-  private stoatCall: { sfu: SfuCall | MattermostCall | GoogleMeetCall; bufferId: string; people: SfuParticipant[]; local: MediaStream | null } | null = null
+  private stoatCall: { sfu: SfuCall | MattermostCall | GoogleMeetCall | SlackHuddle; bufferId: string; people: SfuParticipant[]; local: MediaStream | null } | null = null
   /**
    * The Discord screen share, while one is running.
    *
@@ -2620,6 +2623,8 @@ export class ChatStore {
   async declineCall(bufferId: string): Promise<void> {
     const call = this.callFor(bufferId)
     this.setRinging({ ...call, ringing: false })
+    // A huddle is not turned down, only not joined: it stops ringing here.
+    if (bufferId.startsWith('slack:')) return
     // A Signal call: turned down with RingRTC where it has the call, else only silenced here (answered on the phone).
     if (call.answerElsewhere) {
       if (this.state.signalCall?.callId === call.callId) void window.moho.signalCall('decline').catch(() => {})
@@ -4177,8 +4182,8 @@ export class ChatStore {
    */
   async joinStoatCall(bufferId: string, video: boolean): Promise<void> {
     const account = this.accountFor(bufferId)
-    if (account?.service === 'mattermost') {
-      await this.joinMattermostCall(bufferId)
+    if (account?.service === 'mattermost' || account?.service === 'slack') {
+      await this.joinOwnCall(bufferId, video)
       return
     }
     if (!account || (account.service !== 'stoat' && account.service !== 'fluxer')) return
@@ -4236,11 +4241,11 @@ export class ChatStore {
   }
 
   /**
-   * Joins (or starts) a Mattermost call: the Calls plugin's media server, reached by this window's own connection with
-   * the daemon carrying the signalling (lib/mattermostcall.ts). The call bar, tiles, mute and hang-up are the same as for
-   * Stoat's and Fluxer's calls.
+   * Joins (or starts) a Mattermost call - the Calls plugin's media server, reached by this window's own connection with
+   * the daemon carrying the signalling (lib/mattermostcall.ts) - or a Slack huddle (lib/slackhuddle.ts). The call bar,
+   * tiles, mute and hang-up are the same as for Stoat's and Fluxer's calls.
    */
-  async joinMattermostCall(bufferId: string): Promise<void> {
+  async joinOwnCall(bufferId: string, video: boolean): Promise<void> {
     const account = this.accountFor(bufferId)
     if (!account) return
     if (this.state.activeCall || this.stoatCall) {
@@ -4251,34 +4256,40 @@ export class ChatStore {
       callMinimized: false,
       activeCall: { accountId: account.id, bufferId, phase: 'connecting', video: false, muted: this.voiceSilenced(), sharingScreen: false, cameraOn: false, onServer: true }
     })
-    let wasConnected = false
-    const call = new MattermostCall(
-      bufferId,
-      {
-        onParticipants: (people) => {
-          if (this.stoatCall) this.stoatCall.people = people
-          this.set({})
-        },
-        onConnected: (connected) => {
-          if (!this.stoatCall) return
-          if (connected) wasConnected = true
-          if (!connected && wasConnected && this.state.activeCall?.bufferId === bufferId) {
-            void this.stoatCall.sfu.leave().catch(() => {})
-            this.stoatCall = null
-            this.levels.dispose()
-            this.set({ activeCall: null })
-            return
-          }
-          if (this.state.activeCall) this.set({ activeCall: { ...this.state.activeCall, phase: connected ? 'connected' : 'connecting' } })
-        },
-        onError: (message) => this.toast('error', message)
+    // A huddle says it stopped once and for good, connected or not.
+    let wasConnected = account.service === 'slack'
+    const handlers: SfuHandlers = {
+      onParticipants: (people) => {
+        if (this.stoatCall) this.stoatCall.people = people
+        this.set({})
       },
-      () => Object.fromEntries((this.state.stoatVoice[bufferId] ?? []).map((m) => [(m as StoatVoiceMember & { sessionId?: string }).sessionId ?? '', m.userId]))
-    )
+      onConnected: (connected) => {
+        if (!this.stoatCall) return
+        if (connected) wasConnected = true
+        if (!connected && wasConnected && this.state.activeCall?.bufferId === bufferId) {
+          void this.stoatCall.sfu.leave().catch(() => {})
+          this.stoatCall = null
+          this.levels.dispose()
+          this.set({ activeCall: null })
+          return
+        }
+        if (this.state.activeCall) this.set({ activeCall: { ...this.state.activeCall, phase: connected ? 'connected' : 'connecting' } })
+      },
+      onError: (message) => this.toast('error', message)
+    }
+    const call =
+      account.service === 'slack'
+        ? new SlackHuddle(bufferId, handlers)
+        : new MattermostCall(bufferId, handlers, () =>
+            Object.fromEntries((this.state.stoatVoice[bufferId] ?? []).map((m) => [(m as StoatVoiceMember & { sessionId?: string }).sessionId ?? '', m.userId]))
+          )
     this.stoatCall = { sfu: call, bufferId, people: [], local: null }
     try {
-      await call.join(this.voiceSilenced())
+      if (call instanceof SlackHuddle) await call.join(this.voiceSilenced(), video)
+      else await call.join(this.voiceSilenced())
       if (this.stoatCall?.sfu === call) this.stoatCall.local = call.local
+      const current = this.state.activeCall as ChatState['activeCall']
+      if (current) this.set({ activeCall: { ...current, cameraOn: call.cameraOn } })
     } catch (e) {
       void call.leave().catch(() => {})
       this.stoatCall = null
@@ -4420,7 +4431,7 @@ export class ChatStore {
   /** Whether a conversation's calls are held on a media server the window joins. */
   private onMediaServer(bufferId: string): boolean {
     const account = this.state.buffers.find((b) => b.id === bufferId)?.accountId ?? ''
-    return account.startsWith('stoat:') || account.startsWith('fluxer:') || account.startsWith('mattermost:') || account.startsWith('googlechat:')
+    return account.startsWith('stoat:') || account.startsWith('fluxer:') || account.startsWith('mattermost:') || account.startsWith('googlechat:') || account.startsWith('slack:')
   }
 
   /** Tells Fluxer the camera and screen as they are, so the others' apps show them (the daemon adds the voice buttons). */
@@ -4584,14 +4595,15 @@ export class ChatStore {
         }
       ]
       for (const person of stoat.people) {
-        this.levels.watch(person.key, person.stream)
+        if (person.speaking === undefined && !person.soundOnly) this.levels.watch(person.key, person.stream)
         tiles.push({
           id: person.key,
           userId: person.userId,
           label: this.stoatCallName(stoat.bufferId, person.userId),
           stream: person.stream,
           hasVideo: person.hasVideo,
-          speaking: this.levels.speaking(person.key)
+          soundOnly: person.soundOnly,
+          speaking: person.speaking ?? this.levels.speaking(person.key)
         })
       }
       return tiles

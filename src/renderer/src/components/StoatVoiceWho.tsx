@@ -28,7 +28,7 @@ export function StoatVoiceWho({
 
   useEffect(() => {
     setPowers({})
-    // A Slack huddle is looked at here and held in Slack: nothing about it is this window's to do.
+    // Nobody is moderated out of a Slack huddle from here.
     if (members.length === 0 || accountId.startsWith('slack:')) return
     let alive = true
     void window.moho
@@ -80,7 +80,7 @@ export function StoatVoiceWho({
             channelName={channelName}
             inChannel={inChannel}
             profileBufferId={bufferId}
-            supportsUserVolume
+            supportsUserVolume={service !== 'slack'}
             liveVideoStream={tile?.stream ?? null}
             streamPreviewKey={service === 'fluxer' && m.screen ? `${bufferId}|${m.userId}` : undefined}
             fetchStreamPreview={
@@ -93,7 +93,7 @@ export function StoatVoiceWho({
                 : undefined
             }
             onWatchStream={
-              m.screen && !isSelf && service !== 'slack'
+              m.screen && !isSelf
                 ? () => {
                     if (inChannel) void store.selectBuffer(bufferId, false)
                     else void store.joinStoatCall(bufferId, false)
