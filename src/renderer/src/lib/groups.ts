@@ -821,9 +821,17 @@ export function fileNewServers(
 ): RailFolder[] | null {
   const known = new Set(layout.order)
   for (const f of [...layout.folders, ...synced]) for (const m of f.members) known.add(m)
+  // A Slack account is in one workspace, so the workspace is the tile: a badge to open first would only hide it.
+  const single = (id?: string): boolean => /^(account:)?slack:/.test(id ?? '')
   let folders = layout.folders
+  if (folders.some((f) => f.head && single(f.head))) {
+    // Taken out of the badges an earlier version filed them under.
+    folders = folders.filter((f) => !f.head || !single(f.head))
+    const gone = new Set(layout.folders.filter((f) => !folders.includes(f)).map((f) => folderRef(f.id)))
+    folders = folders.map((f) => (f.members.some((m) => gone.has(m)) ? { ...f, members: f.members.filter((m) => !gone.has(m)) } : f))
+  }
   for (const g of groups) {
-    if (g.kind !== 'guild' && g.kind !== 'space') continue
+    if ((g.kind !== 'guild' && g.kind !== 'space') || single(g.accountId)) continue
     const head = groups.find((h) => h.kind === 'account' && h.accountId === g.accountId)
     if (!head) continue
     // Every account with servers has its badge, even when all of them were

@@ -665,7 +665,7 @@ export async function slackSignIn(
         const ds = cookies.find((c) => c.name === 'd-s')?.value
         // The rest of Slack's cookies say which email was confirmed, which is how its other workspaces are found later.
         const own = cookies.filter((c) => c.domain === '.slack.com' || c.domain === 'slack.com')
-        trace?.(`signed in to ${sessions.length} workspace(s); cookies: ${own.map((c) => c.name).join(' ')}`)
+        trace?.(`signed in to ${sessions.length} workspace(s)`)
         finish({ ok: true, sessions, cookie: ds ? `d=${d}; d-s=${ds}` : `d=${d}`, jar: own.map((c) => `${c.name}=${c.value}`).join('; ') })
       } catch {
         /* the page is mid-navigation; the next poll will ask again */

@@ -217,6 +217,17 @@ describe('protocol badges as folders', () => {
     expect(outline(railEntries(groups, filed))).toEqual(['a', 'account:stoat:badge:account:stoat[s2]', 's1'])
   })
 
+  it('shows a Slack workspace itself, and takes it out of a badge it was filed under', () => {
+    const slack = (id: string, kind: string) => ({ ...group(id, kind), accountId: 'slack:T1:U1' }) as RailGroup
+    const both = [slack('account:slack:T1:U1', 'account'), slack('slack:T1:U1|team:T1', 'guild')]
+    expect(fileNewServers(both, { order: [], folders: [] })).toBeNull()
+    const old: RailFolder[] = [
+      { id: 'badge:account:slack:T1:U1', name: 'x', members: ['slack:T1:U1|team:T1'], head: 'account:slack:T1:U1' },
+      { id: 'mine', name: 'Mine', members: ['a', folderRef('badge:account:slack:T1:U1')] }
+    ]
+    expect(fileNewServers(both, { order: [], folders: old })).toEqual([{ id: 'mine', name: 'Mine', members: ['a'] }])
+  })
+
   it('remembers a server taken out of its badge, so it is not filed back', () => {
     const folders = fileNewServers(groups, { order: [], folders: [] })!
     const out = moveInRail(groups, { order: [], folders }, 's1', { kind: 'end' })
