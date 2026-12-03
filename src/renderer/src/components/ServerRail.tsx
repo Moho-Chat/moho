@@ -26,6 +26,7 @@ import {
   dissolveFolder,
   fileNewServers,
   withBadgeFolder,
+  organisationFolders,
   withSynced,
   badgesShown,
   normalizedFolders,
@@ -475,16 +476,19 @@ export function ServerRail(): JSX.Element | null {
   const [mutedGroups, setMutedGroups] = usePref<string[]>('mutedGroups', [])
   const [folders, setFolders] = usePref<RailFolder[]>('railFolders', [])
   const fluxerFolders = useChat((s) => s.fluxerFolders)
-  // What a service keeps for the account - Fluxer's guild_folders. Local folders the user made in moho always win
+  const slackWorkspaces = useChat((s) => s.slackWorkspaces)
+  // What a service keeps for the account - Fluxer's guild_folders, and a Slack organisation's workspaces. Local folders the user made in moho always win
   // over these: they only get what nothing local has claimed.
   const synced = useMemo(
-    () =>
-      Object.entries(fluxerFolders)
+    () => [
+      ...Object.entries(fluxerFolders)
         .filter(([accountId]) => !disconnected.has(accountId))
         .flatMap(([, list]) =>
           list.map((f): RailFolder => ({ id: f.id, name: f.name, colour: f.colour, members: f.members }))
         ),
-    [fluxerFolders, disconnected]
+      ...organisationFolders(Object.values(slackWorkspaces).filter((w) => !disconnected.has(w.accountId)))
+    ],
+    [fluxerFolders, slackWorkspaces, disconnected]
   )
   const effectiveFolders = normalizedFolders(withSynced(folders, synced))
   // Which folders are showing their contents - as many as the user has opened,

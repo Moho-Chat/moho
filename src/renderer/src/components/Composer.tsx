@@ -7,6 +7,7 @@ import { Icon, IconButton, MaskIcon } from './Icon'
 import { ContextMenu, type MenuEntry } from './ContextMenu'
 import torMark from '../assets/tor.svg'
 import { PollComposer } from './PollComposer'
+import { VideoClip } from './VideoClip'
 import { StoryComposer } from './StoryComposer'
 import { ContactCardComposer } from './ContactCardComposer'
 import { Avatar } from './Avatar'
@@ -297,6 +298,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
       setText('')
     }
   }, [service, buffer?.id, threadRootId])
+  const [filming, setFilming] = useState(false)
   /** A thread's reply also said in the channel (Slack). */
   const [toChannel, setToChannel] = useState(false)
   const route = useChat((s) => s.route)
@@ -641,6 +643,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
     ...(service === 'signal' && !thread && buffer.remoteId === 'stories'
       ? ([{ label: 'Post a story', icon: 'auto_stories', onClick: () => setStorying(true) }] as MenuEntry[])
       : []),
+    ...(service === 'slack' ? ([{ label: 'Record a video message', icon: 'videocam', onClick: () => setFilming(true) }] as MenuEntry[]) : []),
     ...(service === 'matrix' && !thread
       ? ([
           {
@@ -1585,6 +1588,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
         />
       )}
 
+      {filming && <VideoClip onTake={stage} onClose={() => setFilming(false)} />}
       {polling && <PollComposer bufferId={buffer.id} onClose={() => setPolling(false)} />}
       {storying && <StoryComposer bufferId={buffer.id} onClose={() => setStorying(false)} />}
       {sharingContact && <ContactCardComposer bufferId={buffer.id} onClose={() => setSharingContact(false)} />}

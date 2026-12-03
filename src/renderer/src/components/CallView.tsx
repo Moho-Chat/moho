@@ -581,7 +581,7 @@ function volumeBadge(volume: number | undefined): string | undefined {
  * A small panel above a stage button, closed by Escape or a press anywhere
  * else - except on the stage's buttons, which open and close it themselves.
  */
-function StagePanel({ onClose, label, children }: { onClose: () => void; label: string; children: React.ReactNode }): JSX.Element {
+export function StagePanel({ onClose, label, children }: { onClose: () => void; label: string; children: React.ReactNode }): JSX.Element {
   const box = useRef<HTMLDivElement>(null)
   useEscapeLayer(onClose)
   useEffect(() => {

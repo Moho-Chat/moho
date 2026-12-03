@@ -1384,6 +1384,17 @@ function wireIpc(): void {
     return null
   })
 
+  // A video recorded in the window. The name and the place are chosen here: the page only says what is in it.
+  ipcMain.handle(IPC.saveVideoClip, async (_e, webm: ArrayBuffer) => {
+    if (!(webm instanceof ArrayBuffer) || webm.byteLength === 0) throw new Error('nothing was recorded')
+    const dir = path.join(os.tmpdir(), 'moho-paste')
+    fs.mkdirSync(dir, { recursive: true })
+    const file = path.join(dir, `video_message-${Date.now()}.webm`)
+    await fsp.writeFile(file, Buffer.from(webm))
+    allowPickedFile(file)
+    return file
+  })
+
   // Putting something on the clipboard from here rather than through the
   // page's own `navigator.clipboard`, which wants a secure context and a
   // permission this app has no way to grant itself. Text only: the renderer

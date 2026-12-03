@@ -309,7 +309,8 @@ called `subscribe` for that buffer.
   meetings: `rooms.join` gives the meeting and the window joins it (`lib/slackhuddle.ts`, `amazon-chime-sdk-js`, loaded
   only then; its telemetry off). The code is
   `nobilis/src/backend/slack/`; the plan and what has been checked is issue #24, against a real workspace with two
-  accounts (`scripts/check-slack-ui.mjs`, `scripts/probe-slack-huddle.mjs`).
+  accounts (`scripts/check-slack-ui.mjs`, `scripts/probe-slack-huddle.mjs`,
+  `scripts/probe-slack-paid.mjs`, `scripts/probe-slack-rest.mjs`).
 
 - **XMPP** (on the `protocol/xmpp` branch, not yet released) - an account is an address on a server of its own choosing, over the
   xmpp-rs stack (`tokio-xmpp`, `xmpp-parsers`; MPL-2.0), which carries the stanza stream and stream management. What it does not do is

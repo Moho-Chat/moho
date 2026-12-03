@@ -256,6 +256,8 @@ const api = {
   downloadMedia: (source: string, filename?: string): Promise<{ path?: string; error?: string }> =>
     ipcRenderer.invoke(IPC.downloadMedia, source, filename),
   readClipboardImage: (): Promise<string | null> => ipcRenderer.invoke(IPC.readClipboardImage),
+  /** Keeps a video recorded in the box as a file, to be sent like one picked. */
+  saveVideoClip: (webm: ArrayBuffer): Promise<string> => ipcRenderer.invoke(IPC.saveVideoClip, webm),
   editAction: (action: EditAction): Promise<void> => ipcRenderer.invoke(IPC.editAction, action),
   replaceMisspelling: (word: string): Promise<void> => ipcRenderer.invoke(IPC.replaceMisspelling, word),
   addToDictionary: (word: string): Promise<void> => ipcRenderer.invoke(IPC.addToDictionary, word),

@@ -117,7 +117,8 @@ export function Stage({
   buttons,
   where,
   onPopOut,
-  onBringBack
+  onBringBack,
+  overlay
 }: {
   title: string
   subtitle?: string
@@ -131,6 +132,8 @@ export function Stage({
   where: 'inline' | 'window'
   onPopOut?: () => void
   onBringBack?: () => void
+  /** Drawn over the pictures: reactions, captions. */
+  overlay?: ReactNode
 }): JSX.Element {
   const root = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLDivElement>(null)
@@ -359,6 +362,7 @@ export function Stage({
           </div>
         )}
       </div>
+      {overlay}
       <div className="stage-controls">
         {buttons.map((b) => (
           <ControlButton key={b.label} button={b} />

@@ -16,7 +16,8 @@ import { launchApp, sleep } from './lib/harness.mjs'
 const out = process.argv[2] ?? '.'
 const where = process.argv[3] ?? 'new-channel'
 fs.mkdirSync(out, { recursive: true })
-const FAKE = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
+// SPEECH=<wav file>: the made-up microphones say it, so captions have something to write.
+const FAKE = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...(process.env.SPEECH ? [`--use-file-for-fake-audio-capture=${process.env.SPEECH}`] : [])]
 const results = []
 const check = (what, ok, detail = '') => {
   results.push(!!ok)
@@ -99,6 +100,20 @@ try {
   check('the first hears the second', await until(() => a.ev(loud(a)), 20000), await a.why())
   check('the second hears the first', await until(() => b.ev(loud(b)), 20000), await b.why())
   check('who is in it is listed', await until(async () => ((await a.rpc('listStoatVoice', { accountId: a.buffer.accountId }))[a.buffer.id] ?? []).length > 0))
+  await b.ev('window.__mohoShots.store.reactInCall("tada")')
+  check('a reaction is seen', await until(() => a.ev('window.__mohoShots.state().callReactions.some((r) => r.emoji === "🎉" && r.name !== "You")')))
+  if (process.env.SPEECH) {
+    await a.ev('window.__mohoShots.store.toggleCallCaptions()')
+    const said = await until(() => a.ev('window.__mohoShots.state().callCaptions.map((c) => c.name + ": " + c.text).join(" | ")'), 45000)
+    check('captions are written', said, await a.why())
+    console.log('      ', said)
+    await b.ev('window.__mohoShots.store.reactInCall("clap")')
+    await sleep(3000)
+    await b.ev('window.__mohoShots.store.reactInCall("heart")')
+    await sleep(700)
+    await a.shot('slack-huddle-captions.png')
+    await a.ev('window.__mohoShots.store.toggleCallCaptions()')
+  }
   await b.ev('window.__mohoShots.store.toggleCamera()')
   await check('a camera is seen', await until(() => a.ev(seeing(a, false)), 25000), tiles)
   await sleep(1500)
@@ -113,6 +128,20 @@ try {
   check('leaving takes them out', await until(() => a.ev(`${a.call}.people.filter((p) => !p.soundOnly).length === 0`)))
   await a.ev('window.__mohoShots.store.hangUpMatrixCall()')
   check('and the huddle ends', await until(async () => !((await a.rpc('listStoatVoice', { accountId: a.buffer.accountId }))[a.buffer.id] ?? []).length, 60000))
+  if (first !== second) {
+    // A huddle in a direct message rings.
+    const dms = async (w) => (await w.rpc('listBuffers')).filter((x) => x.accountId.startsWith('slack:') && x.kind === 'dm' && x.remoteId)
+    const theirs = await dms(b)
+    // The one both have: Slack gives a direct message the same id at both ends.
+    const da = (await dms(a)).find((x) => theirs.some((y) => y.remoteId === x.remoteId))
+    const db = theirs.find((x) => x.remoteId === da.remoteId)
+    await b.ev(`window.__mohoShots.store.joinStoatCall(${JSON.stringify(db.id)}, false)`)
+    check('a direct message’s huddle rings', await until(async () => (await a.rpc('getIncomingCalls')).some?.((c) => c.bufferId === da.id), 20000), JSON.stringify([da.id, await a.rpc('getIncomingCalls')]))
+    await sleep(1000)
+    await a.shot('slack-huddle-rings.png')
+    await b.ev('window.__mohoShots.store.hangUpMatrixCall()')
+    check('and stops when they hang up', await until(async () => !(await a.rpc('getIncomingCalls')).length, 20000))
+  }
   console.log('errors:', await a.why(), await b.why())
 } catch (e) {
   console.log('probe stopped:', e.stack)

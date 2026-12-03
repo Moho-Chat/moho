@@ -25,11 +25,12 @@ interface Settings {
   archived: boolean
   general: boolean
   shared: boolean
+  orgWide?: boolean
   members?: number
   creator?: string
   created?: number
   posting: Posting
-  powers: { convert?: boolean; posting?: boolean; rename?: boolean; topic?: boolean; archive?: boolean; invite?: boolean; remove?: boolean }
+  powers: { convert?: boolean; posting?: boolean; share?: boolean; rename?: boolean; topic?: boolean; archive?: boolean; invite?: boolean; remove?: boolean }
 }
 
 type Tab = 'channel' | 'members'
@@ -47,6 +48,8 @@ export function SlackSettings({ buffer }: { buffer: BufferEntry }): JSX.Element 
   const [form, setForm] = useState({ name: '', topic: '', purpose: '' })
   const [adding, setAdding] = useState('')
   const [busy, setBusy] = useState(false)
+  /** The link that shares this channel (Slack Connect), once made. */
+  const [link, setLink] = useState<{ id: string; url: string } | null>(null)
   const members = useChat((s) => s.presenceByBuffer[buffer.id])
   const call = <T,>(action: string, params: Record<string, unknown> = {}): Promise<T> => window.moho.rpc<T>('slack', { action, bufferId: buffer.id, ...params })
   const failed = (e: Error): void => store.toast('error', e.message)
@@ -90,6 +93,7 @@ export function SlackSettings({ buffer }: { buffer: BufferEntry }): JSX.Element 
             else {
               setOpen(true)
               setInfo(null)
+              setLink(null)
               setTab('channel')
               load()
             }
@@ -151,6 +155,7 @@ export function SlackSettings({ buffer }: { buffer: BufferEntry }): JSX.Element 
                       <div className="small muted">
                         {info.kind === 'private' ? 'Private' : info.kind === 'public' ? 'Public to the workspace' : 'A conversation'}
                         {info.shared ? ' · shared with another organisation' : ''}
+                        {info.orgWide ? ' · shared across the organisation’s workspaces' : ''}
                         {info.members != null ? ` · ${info.members} members` : ''}
                         {info.creator ? ` · made by ${info.creator}` : ''}
                         {info.created ? ` ${formatFullTime(info.created)}` : ''}
@@ -180,6 +185,37 @@ export function SlackSettings({ buffer }: { buffer: BufferEntry }): JSX.Element 
                           <div className="small muted">Who can post is set on Slack&apos;s paid plans.</div>
                         </>
                       )}
+                      {p.share &&
+                        (link ? (
+                          <div className="field-row">
+                            <input className="text-field" readOnly value={link.url} onFocus={(e) => e.target.select()} />
+                            <button type="button" className="button" onClick={() => void window.moho.copyText(link.url)}>
+                              Copy
+                            </button>
+                            <button
+                              type="button"
+                              className="button subtle"
+                              onClick={() =>
+                                void call('unshare', { id: link.id })
+                                  .then(() => setLink(null))
+                                  .catch(failed)
+                              }
+                            >
+                              Take it back
+                            </button>
+                          </div>
+                        ) : (
+                          <ConfirmButton
+                            label="Share with another organisation"
+                            question="Somebody in another Slack workspace who has the link can join this channel."
+                            confirmLabel="Make a link"
+                            onConfirm={() =>
+                              void call<{ id: string; url: string }>('share')
+                                .then(setLink)
+                                .catch(failed)
+                            }
+                          />
+                        ))}
                       {p.convert && (
                         <ConfirmButton
                           label={info.kind === 'private' ? 'Make the channel public' : 'Make the channel private'}

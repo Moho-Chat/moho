@@ -397,6 +397,26 @@ export function toggleOpenFolder(folders: RailFolder[], open: string[], id: stri
   return open.filter((f) => f !== id && !ancestorsOf(folders, folderRef(f)).includes(id))
 }
 
+/** A Slack account's workspace, as the daemon says it: where it is on the rail, and the organisation it is part of. */
+export interface SlackWorkspace {
+  accountId: string
+  teamId: string
+  enterprise?: { id: string; name: string } | null
+}
+
+/** A folder for each Enterprise Grid organisation with more than one of its workspaces here, as Slack groups them. */
+export function organisationFolders(workspaces: SlackWorkspace[]): RailFolder[] {
+  const folders = new Map<string, RailFolder>()
+  for (const w of [...workspaces].sort((a, b) => a.accountId.localeCompare(b.accountId))) {
+    if (!w.enterprise?.id) continue
+    const id = `slack-org:${w.enterprise.id}`
+    const folder = folders.get(id) ?? { id, name: w.enterprise.name || 'Organisation', members: [] }
+    folder.members.push(`${w.accountId}|team:${w.teamId}`)
+    folders.set(id, folder)
+  }
+  return [...folders.values()].filter((f) => f.members.length > 1)
+}
+
 /**
  * The local folders plus whatever a service keeps for the account (Fluxer's
  * guild folders), which only get what nothing local has claimed.

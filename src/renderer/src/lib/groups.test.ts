@@ -13,6 +13,7 @@ import {
   foldTogether,
   moveInRail,
   orderedGroups,
+  organisationFolders,
   railEntries,
   resolveGapDrop,
   toggleOpenFolder,
@@ -26,6 +27,19 @@ import {
 
 const group = (id: string, kind = 'guild', position = 0, name = id): RailGroup =>
   ({ id, kind, position, name }) as RailGroup
+
+describe('a Slack organisation', () => {
+  it('has a folder for its workspaces where there is more than one here', () => {
+    const org = { id: 'E1', name: 'Acme' }
+    const folders = organisationFolders([
+      { accountId: 'slack:T2:U1', teamId: 'T2', enterprise: org },
+      { accountId: 'slack:T1:U1', teamId: 'T1', enterprise: org },
+      { accountId: 'slack:T3:U9', teamId: 'T3', enterprise: null },
+      { accountId: 'slack:T4:U9', teamId: 'T4', enterprise: { id: 'E2', name: 'Alone' } }
+    ])
+    expect(folders).toEqual([{ id: 'slack-org:E1', name: 'Acme', members: ['slack:T1:U1|team:T1', 'slack:T2:U1|team:T2'] }])
+  })
+})
 
 describe('the server rail', () => {
   const groups = [group('b', 'guild', 2), group('pin', 'pinned'), group('a', 'guild', 1), group('dm', 'dms'), group('c', 'guild', 3)]

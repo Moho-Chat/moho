@@ -1,5 +1,6 @@
 import { MattermostCall } from '../lib/mattermostcall'
 import { SlackHuddle } from '../lib/slackhuddle'
+import type { SlackWorkspace } from '../lib/groups'
 import { GoogleMeetCall } from '../lib/googlemeetcall'
 import type {
   SignalCallState,
@@ -671,6 +672,8 @@ export interface ChatState {
   mattermostSaved: Record<string, string[]>
   /** The messages each Slack account has saved for later, by account id. */
   slackSaved: Record<string, string[]>
+  /** Each Slack account's workspace, and the organisation it is part of. */
+  slackWorkspaces: Record<string, SlackWorkspace>
   /**
    * The pinned messages themselves, once somebody has asked for them. The ids
    * above say that something is pinned; these say what, for the banner over
@@ -704,6 +707,10 @@ export interface ChatState {
   signalGroupRings: SignalGroupRing[]
   /** The call put away without being hung up. */
   callMinimized: boolean
+  /** Reactions just made in the call, and what is being said in it where captions are on. */
+  callReactions: { key: number; name: string; emoji: string }[]
+  callCaptions: { id: string; name: string; text: string }[]
+  callCaptionsOn: boolean
   /** The call is drawn in a window of its own rather than over the conversation. */
   callPoppedOut: boolean
   /** The stream being watched is in a window of its own. */
@@ -950,6 +957,10 @@ const INITIAL: ChatState = {
   mattermostServers: {},
   mattermostSaved: {},
   slackSaved: {},
+  slackWorkspaces: {},
+  callReactions: [],
+  callCaptions: [],
+  callCaptionsOn: false,
   pinnedRows: {},
   forumPages: {},
   discordFriends: {},
@@ -1738,6 +1749,10 @@ export class ChatStore {
           .rpc<{ ids: string[] }>('slack', { action: 'saved', accountId: a.id })
           .then((saved) => this.set({ slackSaved: { ...this.state.slackSaved, [a.id]: saved.ids } }))
           .catch(() => {})
+        void window.moho
+          .rpc<SlackWorkspace>('slack', { action: 'workspace', accountId: a.id })
+          .then((w) => this.set({ slackWorkspaces: { ...this.state.slackWorkspaces, [a.id]: w } }))
+          .catch(() => {})
       }
       if (this.state.accounts.some((a) => a.service === 'fluxer')) {
         void window.moho
@@ -1825,6 +1840,13 @@ export class ChatStore {
       } catch {
         // Not connected yet: the daemon's own push fills it in.
       }
+    }
+    // Slack's are channels and direct messages another organisation would share.
+    for (const account of this.state.accounts.filter((a) => a.service === 'slack' && a.state === 'connected')) {
+      await window.moho
+        .rpc<{ invites: MatrixInvite[] }>('slack', { action: 'invites', accountId: account.id })
+        .then((r) => this.set({ matrixInvites: { ...this.state.matrixInvites, [account.id]: r.invites } }))
+        .catch(() => {})
     }
     // Google Chat pending Space invitations & active Huddles.
     for (const account of this.state.accounts.filter((a) => a.service === 'googlechat' && a.state === 'connected')) {
@@ -1973,6 +1995,8 @@ export class ChatStore {
         await window.moho.rpc('answerTelegramSecretChat', { accountId, chatId: id, accept })
       } else if (invitation.service === 'signal') {
         await window.moho.rpc('signalAnswerRequest', { accountId, id, answer: accept ? 'accept' : 'delete' })
+      } else if (invitation.service === 'slack') {
+        await window.moho.rpc('slack', { action: 'answerInvite', accountId, id, accept })
       } else if (invitation.service === 'googlechat') {
         await window.moho.rpc('googlechat', { action: accept ? 'acceptInvite' : 'declineInvite', accountId, spaceId: id })
       } else if (invitation.service === 'steam') {
@@ -4276,8 +4300,17 @@ export class ChatStore {
         }
         if (this.state.activeCall) this.set({ activeCall: { ...this.state.activeCall, phase: connected ? 'connected' : 'connecting' } })
       },
-      onError: (message) => this.toast('error', message)
+      onError: (message) => this.toast('error', message),
+      onReaction: (userId, emoji) => void this.showReaction(bufferId, this.stoatCallName(bufferId, userId), emoji),
+      onCaption: (id, userId, text, done) => {
+        const said = { id, name: this.stoatCallName(bufferId, userId), text }
+        const rest = this.state.callCaptions.filter((c) => c.id !== id)
+        this.set({ callCaptionsOn: true, callCaptions: [...rest, said].slice(-3) })
+        // Read, and gone: a line left up after it is said reads as being said now.
+        if (done) setTimeout(() => this.set({ callCaptions: this.state.callCaptions.filter((c) => c !== said) }), 8000)
+      }
     }
+    this.set({ callReactions: [], callCaptions: [], callCaptionsOn: false })
     const call =
       account.service === 'slack'
         ? new SlackHuddle(bufferId, handlers)
@@ -4469,6 +4502,36 @@ export class ChatStore {
       return
     }
     this.matrixCalls.end()
+  }
+
+  /** Whether the call is one people can react and have captions in (a Slack huddle). */
+  get callTalks(): boolean {
+    return this.stoatCall?.sfu instanceof SlackHuddle
+  }
+
+  /** Reacts in the call, by the emoji's name at Slack. */
+  reactInCall(emoji: string): void {
+    const call = this.stoatCall
+    if (!(call?.sfu instanceof SlackHuddle)) return
+    call.sfu.react(emoji)
+    void this.showReaction(call.bufferId, 'You', emoji)
+  }
+
+  private async showReaction(bufferId: string, name: string, emoji: string): Promise<void> {
+    const shown = await window.moho.rpc<{ shown: string }>('slack', { action: 'emoji', bufferId, name: emoji }).then((r) => r.shown, () => `:${emoji}:`)
+    const one = { key: Date.now() + Math.random(), name, emoji: shown }
+    this.set({ callReactions: [...this.state.callReactions, one].slice(-6) })
+    setTimeout(() => this.set({ callReactions: this.state.callReactions.filter((r) => r !== one) }), 5000)
+  }
+
+  async toggleCallCaptions(): Promise<void> {
+    const call = this.stoatCall
+    if (!(call?.sfu instanceof SlackHuddle)) return
+    const on = !this.state.callCaptionsOn
+    await call.sfu
+      .setCaptions(on)
+      .then(() => this.set({ callCaptionsOn: on, ...(on ? {} : { callCaptions: [] }) }))
+      .catch((e: Error) => this.toast('error', `Captions: ${e.message}`))
   }
 
   /**
@@ -5107,6 +5170,12 @@ export class ChatStore {
       case 'messageModerated':
         this.mapMessage(data.bufferId, data.id, (m) => ({ ...m, moderated: data.moderated ?? {} }))
         break
+
+      case 'slackWorkspace': {
+        const w = data as unknown as SlackWorkspace
+        this.set({ slackWorkspaces: { ...this.state.slackWorkspaces, [w.accountId]: w } })
+        break
+      }
 
       case 'slackSaved': {
         const d = data as unknown as { accountId: string; ids: string[] }

@@ -32,6 +32,7 @@ export const IPC = {
   importGroupIcon: 'moho:importGroupIcon',
   defaultDownloadDir: 'moho:defaultDownloadDir',
   readClipboardImage: 'moho:readClipboardImage',
+  saveVideoClip: 'moho:saveVideoClip',
   /** Undo, cut, paste... on whatever has focus - see main's editAction. */
   editAction: 'moho:editAction',
   replaceMisspelling: 'moho:replaceMisspelling',

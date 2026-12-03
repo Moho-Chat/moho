@@ -10,6 +10,7 @@
  * It answers to the same calls as the LiveKit client (`SfuCall`), so the call bar, the tiles, mute, camera, screen
  * sharing and hang-up are the window's own for this call too.
  */
+import { decodeReaction, encodeReaction } from './peermessage'
 import type { SfuHandlers, SfuParticipant } from './livekit'
 import type { AudioVideoObserver, DefaultMeetingSession, VideoTileState } from 'amazon-chime-sdk-js'
 
@@ -38,6 +39,9 @@ export function stopped(code: number): string {
 export const MIX = 'huddle-sound'
 
 const CONTENT = '#content'
+
+/** The part of the call's data channel Slack's apps talk to each other on. */
+const TALK = 'data-channel'
 
 export class SlackHuddle {
   private session: DefaultMeetingSession | null = null
@@ -143,6 +147,19 @@ export class SlackHuddle {
       }
       this.tell()
     })
+    av.realtimeSubscribeToReceiveDataMessage(TALK, (message) => {
+      if (message.senderAttendeeId === this.attendeeId) return
+      const emoji = decodeReaction(message.data)
+      if (emoji) this.handlers.onReaction?.(slackUserOf(message.senderExternalUserId), emoji)
+    })
+    av.transcriptionController?.subscribeToTranscriptEvent((event) => {
+      if (!('results' in event)) return
+      for (const r of event.results) {
+        const said = r.alternatives[0]
+        const who = said?.items.find((i) => i.attendee)?.attendee.externalUserId ?? ''
+        if (said?.transcript) this.handlers.onCaption?.(r.resultId, slackUserOf(who), said.transcript, !r.isPartial)
+      }
+    })
     this.muted = true
     if (!muted) await this.setMuted(false)
     av.start()
@@ -169,6 +186,16 @@ export class SlackHuddle {
   private rebuildLocal(): void {
     const tracks = [...(this.muted ? [] : (this.mic?.getTracks() ?? [])), ...((this.screen ?? this.cam)?.getVideoTracks() ?? [])]
     this.local = tracks.length > 0 ? new MediaStream(tracks) : null
+  }
+
+  /** Reacts with an emoji, by its name at Slack, for everybody in the huddle to see. */
+  react(emoji: string): void {
+    this.session?.audioVideo.realtimeSendDataMessage(TALK, encodeReaction(emoji, this.attendeeId))
+  }
+
+  /** Captions on or off, for everybody in the huddle. */
+  async setCaptions(on: boolean): Promise<void> {
+    await window.moho.rpc('slack', { action: 'huddleCaptions', bufferId: this.bufferId, roomId: this.roomId, on })
   }
 
   async toggleMute(): Promise<boolean> {
