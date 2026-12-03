@@ -27,6 +27,9 @@ import {
   fileNewServers,
   withBadgeFolder,
   organisationFolders,
+  SLACK_BADGE_ID,
+  badgeFolderId,
+  withSharedBadges,
   withSynced,
   badgesShown,
   normalizedFolders,
@@ -463,7 +466,7 @@ export function ServerRail(): JSX.Element | null {
   const activeBufferId = useChat((s) => s.activeBufferId)
   const buffers = useChat((s) => s.buffers)
   const disconnected = useMemo(() => disconnectedAccountIds(accounts), [accounts])
-  const activeGroups = useMemo(() => groups.filter((g) => !disconnected.has(g.accountId)), [groups, disconnected])
+  const activeGroups = useMemo(() => withSharedBadges(groups.filter((g) => !disconnected.has(g.accountId))), [groups, disconnected])
   const activeBuffers = useMemo(
     () => (buffers as BufferEntry[]).filter((b) => !disconnected.has(b.accountId)),
     [buffers, disconnected]
@@ -518,7 +521,12 @@ export function ServerRail(): JSX.Element | null {
   useEffect(() => {
     if (!prefsReady) return
     const filed = fileNewServers(activeGroups, { order: railOrder, folders }, synced)
-    if (filed) setFolders(filed)
+    if (!filed) return
+    setFolders(filed)
+    // Slack's badge starts open, so a first sign-in's workspaces are seen to have arrived.
+    const slack = badgeFolderId(SLACK_BADGE_ID)
+    if (filed.some((f) => f.id === slack) && !folders.some((f) => f.id === slack)) setOpenFolders([...openFolders, slack])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- which folders are open is only added to
   }, [prefsReady, activeGroups, railOrder, folders, synced, setFolders])
 
   // The authoritative dragged id lives in a ref, not in state: dragstart and

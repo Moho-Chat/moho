@@ -36,7 +36,7 @@ const kept = fs
   .split(/^\[\[slack_account\]\]$/m)
   .slice(1)
   .map((b) => Object.fromEntries([...b.split(/^\[\[/m)[0].matchAll(/^(\w+) = "((?:[^"\\]|\\.)*)"$/gm)].map((m) => [m[1], m[2]])))
-const first = kept.find((a) => a.jar && kept.some((b) => b !== a && b.cookie === a.cookie))
+const first = kept.find((a) => a.cookie && kept.some((b) => b !== a && b.cookie === a.cookie))
 if (!first) throw new Error('no sign-in with two workspaces is kept')
 const second = kept.find((b) => b !== first && b.cookie === first.cookie)
 
@@ -47,9 +47,9 @@ const shot = async (n) => {
   await sleep(1500)
   fs.writeFileSync(path.join(out, n), Buffer.from((await app.page.call('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
 }
-const add = (a) => rpc('addSlackAccount', { token: a.token, cookie: a.cookie, url: a.url, jar: a.jar })
+const add = (a) => rpc('addSlackAccount', { token: a.token, cookie: a.cookie, url: a.url, jar: a.jar ?? '' })
 const names = [first, second].map((a) => a.team_name)
-// The tiles themselves, not inside a folder somebody has to open.
+// The tiles, under the Slack badge (which starts open).
 const rail = () => ev(`[...document.querySelectorAll('.rail-tile')].map((b) => (b.title || b.getAttribute('aria-label') || '').split(',')[0]).filter((t) => ${JSON.stringify(names)}.includes(t))`)
 try {
   await sleep(2500)
