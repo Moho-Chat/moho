@@ -661,8 +661,8 @@ export class Anonymizer {
     s = s.replace(/\b(PASS|AUTHENTICATE)\s+\S+/g, '$1 [removed]')
     // Known token prefixes (Matrix syt_, Discord mfa., GitHub ghp_/gho_, JWTs)
     s = s.replace(/\b(?:syt_[A-Za-z0-9_=-]{6,}|mfa\.[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,})\b/g, '[removed]')
-    // Slack's tokens (xoxc- a browser session's, xoxp- a user's, xoxb- a bot's...) and its d cookie (xoxd-).
-    s = s.replace(/\bxox[a-z]-[A-Za-z0-9%._-]{6,}/g, '[removed]')
+    // Slack's tokens (xoxc- a browser session's, xoxp- a user's, xoxb- a bot's, xapp- an app's...) and its d cookie (xoxd-).
+    s = s.replace(/\bx(?:ox[a-z]|app)-[A-Za-z0-9%._-]{6,}/g, '[removed]')
     s = s.replace(/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[removed]')
 
     // Truncated onion tails printed by Tor/Arti: `[…]cyd.onion` -> `[scrubbed].onion`

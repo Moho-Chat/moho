@@ -397,6 +397,7 @@ function MessageRowBody({
     )
   }
   const mattermostSaved = useChat((s) => (s.mattermostSaved[bufferId.split('|')[0]] ?? []).includes(message.id))
+  const slackOwnApps = useChat((s) => s.slackWorkspaces[bufferId.split('|')[0]]?.can?.ownApps !== false)
   const slackSaved = useChat((s) => (s.slackSaved[bufferId.split('|')[0]] ?? []).includes(message.id))
   const { menu, open, close } = useContextMenu()
   // Which picture or video the right click was on, if it was on one: the menu then offers to hide it.
@@ -750,7 +751,7 @@ function MessageRowBody({
     // forward: Discord's, Slack's and Telegram's carry the original itself, and
     // Matrix's sends its content again, the same upload and formatting.
     // Anywhere else it would be a copy posted as you, which is not a forward.
-    ...((service === 'discord' || service === 'matrix' || service === 'telegram' || service === 'slack') && !isSystem && message.id
+    ...((service === 'discord' || service === 'matrix' || service === 'telegram' || (service === 'slack' && slackOwnApps)) && !isSystem && message.id
       ? ([{ label: 'Forward…', icon: 'forward', onClick: () => setForwarding(true) }] as MenuEntry[])
       : []),
     // A post kept for later on the account (Mattermost's Saved), and acknowledging one whose sender asked for it.

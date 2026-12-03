@@ -14087,6 +14087,11 @@ span.tone-bad {
   font-weight: var(--weight-medium);
 }
 
+.slack-tokens {
+  margin-top: var(--spacing-m);
+  align-items: flex-end;
+}
+
 .tool-details .plain-list {
   margin-top: var(--spacing-s);
   color: var(--text-muted);

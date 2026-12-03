@@ -474,6 +474,8 @@ export function StoatCallBar({ bufferId }: { bufferId: string }): JSX.Element | 
   const buffer = useChat((s) => s.buffers).find((b) => b.id === bufferId)
   const members = useChat((s) => s.stoatVoice[bufferId]) ?? []
   const activeCall = useChat((s) => s.activeCall)
+  // Slack lets its own apps alone into huddles, not an account connected through a Slack app.
+  const joinable = useChat((s) => s.slackWorkspaces[bufferId.split('|')[0]]?.can?.ownApps !== false)
   if (!buffer?.accountId.startsWith('stoat:') && !buffer?.accountId.startsWith('fluxer:') && !buffer?.accountId.startsWith('slack:')) return null
   // Any Slack conversation can hold a huddle.
   const callable = buffer.nameIcon === 'volume_up' || buffer.kind === 'dm' || buffer.category === 'Groups' || buffer.accountId.startsWith('slack:')
@@ -492,7 +494,7 @@ export function StoatCallBar({ bufferId }: { bufferId: string }): JSX.Element | 
     <div className="room-call-bar">
       <Icon name={members.some((m) => m.camera || m.screen) ? 'videocam' : 'volume_up'} size={16} />
       <span className="small ellipsis">{who}</span>
-      {!inIt && (
+      {!inIt && joinable && (
         <>
           <button type="button" className="button" onClick={() => void store.joinStoatCall(bufferId, false)}>
             Join voice

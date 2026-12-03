@@ -690,6 +690,8 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
   // picture, and the one in the main window keeps playing there.
   const watching = useChat((s) => s.watching?.bufferId === buffer.id)
   const matrixCall = useChat((s) => s.activeCall)
+  // Slack lets its own apps alone into huddles, not an account connected through a Slack app.
+  const slackCalls = useChat((s) => s.slackWorkspaces[buffer.accountId]?.can?.ownApps !== false)
   const signalCall = useChat((s) => s.signalCall)
   const signalCallsAvailable = useChat((s) => s.signalCallsAvailable)
   const signalGroupCall = useChat((s) => s.signalGroupCall)
@@ -1067,7 +1069,7 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
 
       {/* Stoat's calls are held on a media server and drawn by the same stage as Matrix's: a direct message, a group or a
           voice room is joined, with the camera as a second choice. */}
-      {(((buffer.accountId.startsWith('stoat:') || buffer.accountId.startsWith('fluxer:')) && (buffer.kind === 'dm' || buffer.category === 'Groups' || buffer.nameIcon === 'volume_up')) || buffer.accountId.startsWith('slack:')) && matrixCall?.bufferId !== buffer.id && !matrixCall && (
+      {(((buffer.accountId.startsWith('stoat:') || buffer.accountId.startsWith('fluxer:')) && (buffer.kind === 'dm' || buffer.category === 'Groups' || buffer.nameIcon === 'volume_up')) || (isSlack && slackCalls)) && matrixCall?.bufferId !== buffer.id && !matrixCall && (
         <>
           <IconButton name="call" title={callsOff ?? 'Join the call'} disabled={!!callsOff} onClick={() => void store.joinStoatCall(buffer.id, false)} />
           <IconButton name="videocam" title={callsOff ?? 'Join the call with video'} disabled={!!callsOff} onClick={() => void store.joinStoatCall(buffer.id, true)} />

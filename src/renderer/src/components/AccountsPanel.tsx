@@ -19,6 +19,7 @@ import { IgnoreList } from './IgnoreList'
 import { BlockedList } from './BlockedList'
 import { TunnelAllSwitch } from './settings/Tunnel'
 import { useChat, useConnectionDetail, usePref, useStore } from '../state/hooks'
+import { slackAppUrl } from '../lib/slackapp'
 import { bufferDisplayName, classes, resolveMediaUrl, serviceIcon, serviceLabel } from '../lib/util'
 import { IRC_NETWORKS, ircNetworkFor } from '../lib/networks'
 import type { Account } from '../../../shared/wire'
@@ -1645,14 +1646,15 @@ function GoogleChatForm({ onDone }: { onDone: () => void }): JSX.Element {
 
 /**
  * Slack: signing in on Slack's own page in a window of its own - email and code, password, the workspace's single
- * sign-on, two-factor - after which every workspace signed in to there becomes an account. Or a user token (`xoxp-`)
- * from a Slack app of the person's own, pasted.
+ * sign-on, two-factor - after which every workspace signed in to there becomes an account. Or the tokens of
+ * a Slack app of the person's own, pasted.
  */
 function SlackForm({ onDone }: { onDone: () => void }): JSX.Element {
   const store = useStore()
   const [busy, setBusy] = useState(false)
   const [useTor, setUseTor] = useState(false)
   const [token, setToken] = useState('')
+  const [appToken, setAppToken] = useState('')
   const [pasting, setPasting] = useState(false)
   return (
     <div className="add-form">
@@ -1692,35 +1694,56 @@ function SlackForm({ onDone }: { onDone: () => void }): JSX.Element {
         account. Once you are in, the window goes on to Slack&apos;s web app by itself, takes the session and closes.
       </p>
       {useTor && <p className="small warn-text">Slack&apos;s abuse checks may challenge or refuse a sign-in over Tor.</p>}
-      <form
-        className="field-row"
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (!token.trim()) return
-          setPasting(true)
-          void window.moho
-            .rpc('addSlackAccount', { token: token.trim(), useTor })
-            .then(() => {
-              setPasting(false)
-              setToken('')
-              store.toast('info', 'Slack account added.')
-              store.refreshAccounts()
-              onDone()
-            })
-            .catch((err: Error) => {
-              setPasting(false)
-              store.toast('error', err.message)
-            })
-        }}
-      >
-        <label className="field grow">
-          <span className="small muted">Or a user token (xoxp-) from a Slack app of your own</span>
-          <input className="text-field" type="password" autoComplete="off" spellCheck={false} value={token} placeholder="xoxp-…" onChange={(e) => setToken(e.target.value)} />
-        </label>
-        <button type="submit" className="button" disabled={pasting || !token.trim()}>
-          {pasting ? 'Checking…' : 'Add'}
-        </button>
-      </form>
+      <details className="tool-details">
+        <summary>Use a Slack app&apos;s tokens instead</summary>
+        <ol className="small muted">
+          <li>
+            <button type="button" className="link-button" onClick={() => void window.moho.openExternal(slackAppUrl())}>
+              Make the Slack app
+            </button>{' '}
+            (its settings are filled in) and install it to your workspace.
+          </li>
+          <li>Under Install App, copy the user token (xoxp-).</li>
+          <li>Under Basic Information, generate an app-level token (xapp-) with connections:write.</li>
+        </ol>
+        <p className="small muted">
+          Slack allows an app less: no huddles, scheduled messages, reminders or typing, and what you read elsewhere stays unread here.
+        </p>
+        <form
+          className="field-row slack-tokens"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!token.trim()) return
+            setPasting(true)
+            void window.moho
+              .rpc('addSlackAccount', { token: token.trim(), appToken: appToken.trim(), useTor })
+              .then(() => {
+                setPasting(false)
+                setToken('')
+                setAppToken('')
+                store.toast('info', 'Slack account added.')
+                store.refreshAccounts()
+                onDone()
+              })
+              .catch((err: Error) => {
+                setPasting(false)
+                store.toast('error', err.message)
+              })
+          }}
+        >
+          <label className="field grow">
+            <span className="small muted">User token</span>
+            <input className="text-field" type="password" autoComplete="off" spellCheck={false} value={token} placeholder="xoxp-…" onChange={(e) => setToken(e.target.value)} />
+          </label>
+          <label className="field grow">
+            <span className="small muted">App-level token</span>
+            <input className="text-field" type="password" autoComplete="off" spellCheck={false} value={appToken} placeholder="xapp-…" onChange={(e) => setAppToken(e.target.value)} />
+          </label>
+          <button type="submit" className="button" disabled={pasting || !token.trim()}>
+            {pasting ? 'Checking…' : 'Add'}
+          </button>
+        </form>
+      </details>
     </div>
   )
 }

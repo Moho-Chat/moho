@@ -60,7 +60,11 @@ export function SlackTools({ buffer }: { buffer: BufferEntry }): JSX.Element | n
   const store = useStore()
   const buffers = useChat((s) => s.buffers)
   const [open, setOpen] = useState(false)
-  const [tab, setTab] = useState<Tab>('threads')
+  // Slack keeps the rest for its own apps: an account connected through a Slack app has these.
+  const ownApps = useChat((s) => s.slackWorkspaces[buffer.accountId]?.can?.ownApps !== false)
+  const tabs = (Object.keys(LABELS) as Tab[]).filter((t) => ownApps || t === 'later' || t === 'bookmarks')
+  const [chosen, setTab] = useState<Tab>('threads')
+  const tab = tabs.includes(chosen) ? chosen : tabs[0]
   const [rows, setRows] = useState<unknown[] | null>(null)
   const [text, setText] = useState('')
   const [when, setWhen] = useState('')
@@ -105,7 +109,7 @@ export function SlackTools({ buffer }: { buffer: BufferEntry }): JSX.Element | n
       <span ref={anchor} className="header-anchor">
         <IconButton
           name="dashboard"
-          title="Threads, Later, reminders, scheduled messages and bookmarks"
+          title={ownApps ? 'Threads, Later, reminders, scheduled messages and bookmarks' : 'Later and bookmarks'}
           className={open ? 'active' : undefined}
           onClick={() => {
             if (open) setOpen(false)
@@ -141,7 +145,7 @@ export function SlackTools({ buffer }: { buffer: BufferEntry }): JSX.Element | n
         <HeaderPopover anchor={anchor.current} width={440} onClose={() => setOpen(false)}>
           <div className="mattermost-tools">
             <div className="search-scope small">
-              {(Object.keys(LABELS) as Tab[]).map((t) => (
+              {tabs.map((t) => (
                 <button key={t} type="button" className={classes('link-button', tab === t && 'active')} onClick={() => load(t)}>
                   {LABELS[t]}
                 </button>

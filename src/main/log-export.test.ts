@@ -38,8 +38,8 @@ describe('Anonymizer', () => {
     const line = a.line('slack[slack:T024BE7LD:U012AB3CD]: connected')
     expect(line).not.toContain('T024BE7LD')
     expect(line).not.toContain('U012AB3CD')
-    const secrets = a.line('slack: kept xoxc-1234567890-1234567890-abcdefabcdef and xoxp-11-22-33-abc with d=xoxd-ab%2Fcd%3D%3D; and xoxb-99-88-zz')
-    for (const s of ['xoxc-1234567890', 'xoxp-11-22', 'xoxd-ab', 'xoxb-99']) expect(secrets).not.toContain(s)
+    const secrets = a.line('slack: kept xoxc-1234567890-1234567890-abcdefabcdef and xoxp-11-22-33-abc with d=xoxd-ab%2Fcd%3D%3D; and xoxb-99-88-zz and xapp-1-A0B-77-cafe')
+    for (const s of ['xoxc-1234567890', 'xoxp-11-22', 'xoxd-ab', 'xoxb-99', 'xapp-1-A0B']) expect(secrets).not.toContain(s)
     expect(a.line('Cookie: d=xoxd-secretvalue; d-s=1700000000')).not.toContain('secretvalue')
   })
 

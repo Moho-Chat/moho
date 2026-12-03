@@ -403,7 +403,7 @@ export interface SlackWorkspace {
   teamId: string
   enterprise?: { id: string; name: string } | null
   /** What the workspace's plan lets it do (backend/slack/features.rs): what is off is not offered. */
-  can?: Record<'groups' | 'shareDms' | 'shareChannels' | 'posting' | 'retention' | 'guests' | 'pairsOnly', boolean>
+  can?: Record<'groups' | 'shareDms' | 'shareChannels' | 'posting' | 'retention' | 'guests' | 'pairsOnly' | 'ownApps', boolean>
 }
 
 /** A folder for each Enterprise Grid organisation with more than one of its workspaces here, as Slack groups them. */
