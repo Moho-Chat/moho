@@ -4,7 +4,7 @@ import { HeaderPopover } from './HeaderPopover'
 import { Modal } from './Modal'
 import { RichText } from '../lib/richtext'
 import { useChat, useStore } from '../state/hooks'
-import { classes, formatFullTime } from '../lib/util'
+import { classes, formatFullTime, resolveMediaUrl } from '../lib/util'
 import type { BufferEntry } from '../state/store'
 import type { Message } from '../../../shared/wire'
 
@@ -29,6 +29,13 @@ interface Scheduled {
   where?: string
   text: string
   at?: number
+}
+
+/** A canvas, cut at its pictures (backend/slack/later.rs): markup to clean and draw, and pictures the daemon cached. */
+interface Canvas {
+  title: string
+  parts: { html?: string; image?: string; name?: string }[]
+  updated?: number
 }
 
 interface Bookmark {
@@ -56,7 +63,7 @@ export function SlackTools({ buffer }: { buffer: BufferEntry }): JSX.Element | n
   const [when, setWhen] = useState('')
   const [linkName, setLinkName] = useState('')
   const [linkUrl, setLinkUrl] = useState('')
-  const [canvas, setCanvas] = useState<{ title: string; html: string; updated?: number } | null>(null)
+  const [canvas, setCanvas] = useState<Canvas | null>(null)
   const anchor = useRef<HTMLSpanElement>(null)
   const call = <T,>(action: string, params: Record<string, unknown> = {}): Promise<T> =>
     window.moho.rpc<T>('slack', { action, accountId: buffer.accountId, bufferId: buffer.id, ...params })
@@ -110,7 +117,7 @@ export function SlackTools({ buffer }: { buffer: BufferEntry }): JSX.Element | n
           name="article"
           title="This channel's canvas"
           onClick={() =>
-            void call<{ title: string; html: string; updated?: number }>('canvas')
+            void call<Canvas>('canvas')
               .then(setCanvas)
               .catch(failed)
           }
@@ -120,7 +127,9 @@ export function SlackTools({ buffer }: { buffer: BufferEntry }): JSX.Element | n
         <Modal title={canvas.title} icon="article" className="room-settings" onClose={() => setCanvas(null)}>
           <div className="room-settings-body selectable">
             {canvas.updated ? <div className="small muted">Changed {formatFullTime(canvas.updated)} · read only</div> : null}
-            <RichText html={canvas.html} />
+            {canvas.parts.map((p, i) =>
+              p.image ? <img key={i} src={resolveMediaUrl(p.image)} alt={p.name ?? ''} style={{ maxWidth: '100%', display: 'block' }} /> : <RichText key={i} html={p.html ?? ''} />
+            )}
           </div>
         </Modal>
       )}
