@@ -114,6 +114,39 @@ try {
     await shot('slack-dm.png')
   } else ok = false
 
+  // Rounds 4-9: the conversation's tools (Later, scheduled), the channel settings dialog, the account tab, Settings.
+  const later = await rpc('slack', { action: 'schedule', bufferId: buffer.id, text: 'Standup notes go out at nine', at: Math.floor(Date.now() / 1000) + 3 * 3600 })
+  await rpc('slack', { action: 'setSaved', bufferId: buffer.id, messageId: root.ts, saved: true })
+  await ev(`window.__mohoShots.store.selectBuffer(${JSON.stringify(buffer.id)})`)
+  await sleep(800)
+  const click = (title) => ev(`document.querySelector('[title=${JSON.stringify(title)}]')?.click()`)
+  await click('Later, reminders, scheduled messages and bookmarks')
+  await shot('slack-later.png')
+  await ev(`[...document.querySelectorAll('.search-scope button')].find((x) => x.textContent === 'Scheduled')?.click()`)
+  await shot('slack-scheduled.png')
+  await page.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await sleep(300)
+  await click('Channel settings')
+  await shot('slack-settings.png')
+  await page.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await ev(`window.__mohoShots.store.setActivePanel('settings')`)
+  await sleep(600)
+  await ev(`[...document.querySelectorAll('button, a, [role=button]')].find((x) => x.textContent.trim() === 'Slack')?.click()`)
+  await shot('slack-settings-page.png')
+  // The account's own page, as the join page's Account button opens it, then its Slack tab (the last button saying Slack).
+  await ev(`window.__mohoShots.store.setActivePanel('join', ${JSON.stringify(account.id)})`)
+  await sleep(800)
+  await ev(`[...document.querySelectorAll('button')].find((x) => x.textContent.trim().endsWith('Account'))?.click()`)
+  await sleep(1000)
+  await ev(`[...document.querySelectorAll('button, [role=tab]')].filter((x) => x.textContent.trim().endsWith('Slack')).pop()?.click()`)
+  await sleep(1500)
+  await shot('slack-account.png')
+  if (later?.id) {
+    const list = await rpc('slack', { action: 'scheduled', accountId: account.id })
+    for (const s of list.scheduled ?? []) await rpc('slack', { action: 'unschedule', accountId: account.id, id: s.id, version: s.version })
+  }
+  await rpc('slack', { action: 'setSaved', bufferId: buffer.id, messageId: root.ts, saved: false })
+
   // The join page.
   await ev(`window.__mohoShots.store.setActivePanel('join', ${JSON.stringify(account.id)})`)
   await shot('slack-join.png')

@@ -1546,13 +1546,15 @@ function SlackAccountOptions({ account }: { account: Account }): JSX.Element {
           <div>Do not disturb pauses notifications for</div>
           <div className="small muted">Choosing Do not disturb in moho&apos;s status menu is Slack&apos;s snooze, for this long.</div>
         </div>
-        <select className="text-field" value={o.dndMinutes || 1440} onChange={(e) => set({ dndMinutes: Number(e.target.value) })}>
-          <option value={60}>1 hour</option>
-          <option value={240}>4 hours</option>
-          <option value={480}>8 hours</option>
-          <option value={1440}>A day</option>
-          <option value={10080}>A week</option>
-        </select>
+        <div className="setting-actions">
+          <select className="text-field" value={o.dndMinutes || 1440} aria-label="Do not disturb pauses notifications for" onChange={(e) => set({ dndMinutes: Number(e.target.value) })}>
+            <option value={60}>1 hour</option>
+            <option value={240}>4 hours</option>
+            <option value={480}>8 hours</option>
+            <option value={1440}>A day</option>
+            <option value={10080}>A week</option>
+          </select>
+        </div>
       </div>
     </>
   )
