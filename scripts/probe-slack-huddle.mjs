@@ -128,6 +128,7 @@ try {
   check('leaving takes them out', await until(() => a.ev(`${a.call}.people.filter((p) => !p.soundOnly).length === 0`)))
   await a.ev('window.__mohoShots.store.hangUpMatrixCall()')
   check('and the huddle ends', await until(async () => !((await a.rpc('listStoatVoice', { accountId: a.buffer.accountId }))[a.buffer.id] ?? []).length, 60000))
+  check('and its message says so', await until(() => a.ev('[...document.querySelectorAll(".message-embed, .embed, .call-card, .message-row")].length && document.body.innerText.includes("Huddle ended") && !document.body.innerText.includes("Huddle going on")')), await a.ev('document.body.innerText.slice(-300)'))
   if (first !== second) {
     // A huddle in a direct message rings.
     const dms = async (w) => (await w.rpc('listBuffers')).filter((x) => x.accountId.startsWith('slack:') && x.kind === 'dm' && x.remoteId)
