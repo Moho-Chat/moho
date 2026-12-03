@@ -22,6 +22,7 @@ import { fileKind } from '../lib/filekind'
 import { bufferDisplayName, classes, fileNameOf, isImageFile } from '../lib/util'
 import { completeNick, cyclePrefix, type Completion } from '../lib/completion'
 import {
+  channelQuery,
   mentionInsert,
   mentionKeywords,
   mentionQuery,
@@ -198,7 +199,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
    */
   const cycle = useRef<{ last: Completion; attempt: number } | null>(null)
   /** The "@..." being typed, and which suggestion is selected. */
-  const [mention, setMention] = useState<{ query: string; index: number } | null>(null)
+  const [mention, setMention] = useState<{ query: string; index: number; channels?: boolean } | null>(null)
   /** The ":..." being typed, the same way. */
   const [shortcode, setShortcode] = useState<{ query: string; index: number } | null>(null)
   /**
@@ -381,23 +382,31 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
   // list of people can be named too.
   const [serverPeople, setServerPeople] = useState<MentionTarget[]>([])
   const typedMention = mention?.query ?? null
+  const typedChannels = !!mention?.channels
   useEffect(() => {
-    if ((service !== 'mattermost' && service !== 'slack') || !buffer || typedMention === null || typedMention.length < 1) {
+    if ((service !== 'mattermost' && service !== 'slack') || !buffer || typedMention === null || (typedMention.length < 1 && !typedChannels)) {
       setServerPeople([])
       return
     }
     let live = true
     const timer = setTimeout(() => {
       void window.moho
-        .rpc<{ username: string; id: string; name: string; avatarUrl?: string }[]>(service, { action: 'autocomplete', bufferId: buffer.id, accountId: buffer.accountId, teamId: (buffer.groupId ?? '').split('|team:')[1] ?? '', query: typedMention })
-        .then((list) => live && setServerPeople(list.map((u) => ({ name: u.username, ...(u.name ? { detail: u.name } : {}), kind: 'member' as const, userId: u.id, avatarUrl: u.avatarUrl }))))
+        .rpc<{ username: string; id: string; name: string; avatarUrl?: string }[]>(service, { action: 'autocomplete', bufferId: buffer.id, accountId: buffer.accountId, teamId: (buffer.groupId ?? '').split('|team:')[1] ?? '', query: typedMention, channels: typedChannels })
+        .then((list) =>
+          live &&
+          setServerPeople(
+            typedChannels
+              ? list.map((c) => ({ name: c.name, detail: 'Channel', kind: 'channel' as const }))
+              : list.map((u) => ({ name: u.username, ...(u.name ? { detail: u.name } : {}), kind: 'member' as const, userId: u.id, avatarUrl: u.avatarUrl }))
+          )
+        )
         .catch(() => live && setServerPeople([]))
     }, 200)
     return () => {
       live = false
       clearTimeout(timer)
     }
-  }, [service, buffer?.id, typedMention])
+  }, [service, buffer?.id, typedMention, typedChannels])
 
   /**
    * Everything that can be tagged here: the people in the conversation, the
@@ -432,8 +441,8 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
   }, [roster, roles, service, serverPeople])
 
   const suggestions = useMemo(
-    () => (mention ? rankMentions(mentionTargets, mention.query) : []),
-    [mention, mentionTargets]
+    () => (mention ? rankMentions(mention.channels ? serverPeople.filter((t) => t.kind === 'channel') : mentionTargets, mention.query) : []),
+    [mention, mentionTargets, serverPeople]
   )
 
   /**
@@ -869,7 +878,9 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
     }
     const before = (node.textContent ?? '').slice(0, selection.anchorOffset)
     const query = mentionQuery(before)
-    setMention(query === null ? null : { query, index: 0 })
+    // Slack links a channel typed as "#name": the workspace's channels are offered for it.
+    const channel = query === null && service === 'slack' ? channelQuery(before) : null
+    setMention(query !== null ? { query, index: 0 } : channel !== null ? { query: channel, index: 0, channels: true } : null)
     const code = shortcodeQuery(before)
     setShortcode(code === null ? null : { query: code, index: 0 })
   }
@@ -894,7 +905,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
     // A keyword is the service's own word and is always written with the "@",
     // even on IRC's own convention - though no IRC service offers one.
     const insert =
-      target.kind === 'keyword' ? `@${target.name} ` : mentionInsert(service, target.name, atLineStart)
+      target.kind === 'channel' ? `#${target.name} ` : target.kind === 'keyword' ? `@${target.name} ` : mentionInsert(service, target.name, atLineStart)
 
     const range = document.createRange()
     range.setStart(node, start)
@@ -1105,11 +1116,11 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
                 <Avatar name={target.name} url={target.avatarUrl} size={24} accountId={account?.id} />
               ) : (
                 <span className="mention-glyph" style={target.colour ? { color: target.colour } : undefined}>
-                  <Icon name={target.kind === 'role' ? 'group' : 'campaign'} size={16} />
+                  <Icon name={target.kind === 'role' ? 'group' : target.kind === 'channel' ? 'tag' : 'campaign'} size={16} />
                 </span>
               )}
               <span className="ellipsis" style={target.colour ? { color: target.colour } : undefined}>
-                {target.kind === 'keyword' ? `@${target.name}` : target.name}
+                {target.kind === 'keyword' ? `@${target.name}` : target.kind === 'channel' ? `#${target.name}` : target.name}
               </span>
               {target.detail && <span className="small muted ellipsis mention-detail">{target.detail}</span>}
             </button>
