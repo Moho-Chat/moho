@@ -19,6 +19,7 @@ export function Modal({
   onClose,
   className,
   header,
+  mustAnswer,
   children
 }: {
   title: string
@@ -32,11 +33,13 @@ export function Modal({
    * title is still what a screen reader calls the dialog.
    */
   header?: React.ReactNode
+  /** Stays until closed on purpose: a click beside it does nothing. */
+  mustAnswer?: boolean
   children: React.ReactNode
 }): JSX.Element {
   useEscapeLayer(onClose)
   return createPortal(
-    <div className="modal-scrim" onClick={onClose}>
+    <div className="modal-scrim" onClick={mustAnswer ? undefined : onClose}>
       <div
         className={`dialog${className ? ` ${className}` : ''}`}
         role="dialog"

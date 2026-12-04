@@ -824,6 +824,8 @@ export interface ChatState {
   activeInvitationKey: string
   /** A question asked about a Steam friend, waiting on an answer in a dialog. */
   steamDialog: { what: 'nickname' | 'remove' | 'block'; bufferId: string } | null
+  /** A Slack sign-in was just added, and its notice is not closed yet. */
+  slackSignedIn: boolean
   /**
    * The profile being shown, or null.
    *
@@ -1002,6 +1004,7 @@ const INITIAL: ChatState = {
   signalGroupLink: '',
   activeInvitationKey: '',
   steamDialog: null,
+  slackSignedIn: false,
   profile: null,
   profileAnchor: null,
   profileHover: false,
@@ -2112,6 +2115,10 @@ export class ChatStore {
   /** Asks what to do about a Steam friend, in a dialog. */
   askSteamFriend(what: 'nickname' | 'remove' | 'block', bufferId: string): void {
     this.set({ steamDialog: { what, bufferId } })
+  }
+
+  setSlackSignedIn(open: boolean): void {
+    this.set({ slackSignedIn: open })
   }
 
   closeSteamDialog(): void {
