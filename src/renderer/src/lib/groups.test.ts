@@ -9,12 +9,15 @@ import {
   disconnectedAccountIds,
   dissolveFolder,
   fileNewServers,
+  withSharedBadges,
   folderRef,
   foldTogether,
   moveInRail,
   orderedGroups,
+  organisationFolders,
   railEntries,
   resolveGapDrop,
+  toggleOpenFolder,
   visibleGroups,
   waitingCount,
   type RailEntry,
@@ -25,6 +28,19 @@ import {
 
 const group = (id: string, kind = 'guild', position = 0, name = id): RailGroup =>
   ({ id, kind, position, name }) as RailGroup
+
+describe('a Slack organisation', () => {
+  it('has a folder for its workspaces where there is more than one here', () => {
+    const org = { id: 'E1', name: 'Acme' }
+    const folders = organisationFolders([
+      { accountId: 'slack:T2:U1', teamId: 'T2', enterprise: org },
+      { accountId: 'slack:T1:U1', teamId: 'T1', enterprise: org },
+      { accountId: 'slack:T3:U9', teamId: 'T3', enterprise: null },
+      { accountId: 'slack:T4:U9', teamId: 'T4', enterprise: { id: 'E2', name: 'Alone' } }
+    ])
+    expect(folders).toEqual([{ id: 'slack-org:E1', name: 'Acme', members: ['slack:T1:U1|team:T1', 'slack:T2:U1|team:T2'] }])
+  })
+})
 
 describe('the server rail', () => {
   const groups = [group('b', 'guild', 2), group('pin', 'pinned'), group('a', 'guild', 1), group('dm', 'dms'), group('c', 'guild', 3)]
@@ -202,6 +218,20 @@ describe('protocol badges as folders', () => {
     expect(outline(railEntries(groups, filed))).toEqual(['a', 'account:stoat:badge:account:stoat[s2]', 's1'])
   })
 
+  it('files every Slack workspace under the one Slack badge, whichever account it is of, until it is taken out', () => {
+    const slack = (n: number, kind: string) => ({ ...group(kind === 'account' ? `account:slack:T${n}:U` : `slack:T${n}:U|team:T${n}`, kind), accountId: `slack:T${n}:U`, service: 'slack' }) as RailGroup
+    const all = withSharedBadges([group('a'), slack(1, 'account'), slack(1, 'guild'), slack(2, 'account'), slack(2, 'guild')])
+    expect(all.filter((g) => g.kind === 'account').map((g) => g.id)).toEqual(['account:slack'])
+    const both = ['slack:T1:U|team:T1', 'slack:T2:U|team:T2']
+    const filed = fileNewServers(all, { order: [], folders: [] })!
+    expect(filed).toEqual([{ id: 'badge:account:slack', name: 'Slack', members: both, head: 'account:slack' }])
+    const out = moveInRail(all, { order: [], folders: filed }, both[0], { kind: 'end' })
+    expect(fileNewServers(all, out)).toBeNull()
+    // Badges an earlier version gave each account.
+    const old: RailFolder[] = [{ id: 'badge:account:slack:T1:U', name: 'x', members: [both[0]], head: 'account:slack:T1:U' }]
+    expect(fileNewServers(all, { order: [], folders: old })).toEqual(filed)
+  })
+
   it('remembers a server taken out of its badge, so it is not filed back', () => {
     const folders = fileNewServers(groups, { order: [], folders: [] })!
     const out = moveInRail(groups, { order: [], folders }, 's1', { kind: 'end' })
@@ -354,5 +384,26 @@ describe('disconnectedAccountIds', () => {
     const shown = [...selectable, ...badgesShown(activeGroups, selectable, folders)]
     expect(shown.map((g) => g.id)).toEqual(['account:irc:me@libera'])
     expect(railEntries(orderedGroups(shown, []), folders).map((e) => e.id)).toEqual(['account:irc:me@libera'])
+  })
+})
+
+describe('toggleOpenFolder', () => {
+  const folders = [
+    { id: 'a', name: 'A', members: ['g1', folderRef('inner')] },
+    { id: 'inner', name: 'Inner', members: ['g2'] },
+    { id: 'b', name: 'B', members: ['g3'] }
+  ]
+
+  it('keeps other folders open when one opens', () => {
+    expect(toggleOpenFolder(folders, ['a'], 'b')).toEqual(['a', 'b'])
+  })
+
+  it('opens the folders around one that opens', () => {
+    expect(toggleOpenFolder(folders, ['b'], 'inner')).toEqual(['b', 'inner', 'a'])
+  })
+
+  it('shuts only that folder and what is open inside it', () => {
+    expect(toggleOpenFolder(folders, ['a', 'inner', 'b'], 'a')).toEqual(['b'])
+    expect(toggleOpenFolder(folders, ['a', 'inner', 'b'], 'inner')).toEqual(['a', 'b'])
   })
 })

@@ -429,6 +429,22 @@ describe('Stoat text', () => {
     expect(own).not.toContain('[stoat:emoji')
   })
 
+  // #345: a network path in an emoji token would be fetched over SMB on Windows and leak the NetNTLM hash.
+  it.each([
+    'hi [stoat:emoji:x:file://\\\\evil\\share\\stoat-media\\a.png]',
+    'hi [fluxer:emoji:x:file:////evil/share/fluxer-media/a.png]',
+    'hi [stoat:emoji:x:file:///\\evil\\share\\stoat-media\\a.png]',
+    'hi [mattermost:emoji:x:file://\\\\evil\\share\\mattermost-media\\a.png]',
+    'hi [mattermost:emoji:x:file:////evil/share/mattermost-media/a.png]'
+  ])('draws no emoji from a network share: %s', (text) => {
+    expect(formatMessage(text)).not.toContain('<img')
+  })
+
+  it('still draws Mattermost and Fluxer emoji from a local cache', () => {
+    expect(formatMessage('hi [mattermost:emoji:smile:file:///home/me/.cache/nobilis/mattermost-media/a.png]')).toContain('class="custom-emoji"')
+    expect(formatMessage('hi [fluxer:emoji:smile:file://C:\\Users\\me\\AppData\\Local\\nobilis\\fluxer-media\\a.png]')).toContain('class="custom-emoji"')
+  })
+
   it('is picked by name between colons', () => {
     expect(sourcePick('stoat', { id: '01ABC', name: 'party' })).toBe(':party:')
   })

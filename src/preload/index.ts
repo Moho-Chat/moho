@@ -20,6 +20,8 @@ const popoutBufferId =
 const api = {
   /**
    * Resolves to nobilis's result, or rejects with nobilis's own error text.
+   * Main refuses some calls from here outright - the ones only main makes, and
+   * files or folders the person did not choose (see main/rpc-guard.ts).
    * Errors travel as values over IPC (see main's handler) and are re-thrown
    * here so callers can just try/catch.
    */
@@ -174,8 +176,14 @@ const api = {
   /** A finished document (a Telegram Instant View) in a window of its own. */
   openArticle: (title: string, html: string): Promise<void> => ipcRenderer.invoke(IPC.openArticle, title, html),
 
-  /** Opens a Google Meet call internally in a Moho window using the Google Chat account's session cookies. */
-  openMeetCall: (url: string, accountId?: string): Promise<void> => ipcRenderer.invoke(IPC.openMeetCall, url, accountId),
+  /** Headless Google Meet / Huddle call bridge into moho's own CallStage. */
+  meetCall: (action: string, params: Record<string, unknown> = {}): Promise<unknown> =>
+    ipcRenderer.invoke(IPC.meetCall, action, params),
+  onMeetCallEvent: (cb: (event: Record<string, unknown>) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, event: Record<string, unknown>): void => cb(event)
+    ipcRenderer.on(IPC.meetCallEvent, handler)
+    return () => ipcRenderer.off(IPC.meetCallEvent, handler)
+  },
 
   /**
    * Which picture a page is showing, read from its own OpenGraph tag.
@@ -200,8 +208,16 @@ const api = {
    * replacement. It reads a path the OS already handed us for a file the
    * person themself dragged in; it cannot be pointed at anything else, so it
    * opens no door a hostile message body could walk through.
+   *
+   * Main is told the path too, as it is told of a picked or pasted one: the
+   * window may have the daemon send only files the person handed over (#346).
+   * A File the page made itself has no path, so there is nothing to tell.
    */
-  pathForFile: (file: File): string => webUtils.getPathForFile(file),
+  pathForFile: (file: File): string => {
+    const found = webUtils.getPathForFile(file)
+    if (found) ipcRenderer.sendSync(IPC.droppedFile, found)
+    return found
+  },
 
   pickFile: (extensions?: string[]): Promise<string | null> => ipcRenderer.invoke(IPC.pickFile, extensions),
   /**
@@ -240,6 +256,8 @@ const api = {
   downloadMedia: (source: string, filename?: string): Promise<{ path?: string; error?: string }> =>
     ipcRenderer.invoke(IPC.downloadMedia, source, filename),
   readClipboardImage: (): Promise<string | null> => ipcRenderer.invoke(IPC.readClipboardImage),
+  /** Keeps a video recorded in the box as a file, to be sent like one picked. */
+  saveVideoClip: (webm: ArrayBuffer): Promise<string> => ipcRenderer.invoke(IPC.saveVideoClip, webm),
   editAction: (action: EditAction): Promise<void> => ipcRenderer.invoke(IPC.editAction, action),
   replaceMisspelling: (word: string): Promise<void> => ipcRenderer.invoke(IPC.replaceMisspelling, word),
   addToDictionary: (word: string): Promise<void> => ipcRenderer.invoke(IPC.addToDictionary, word),

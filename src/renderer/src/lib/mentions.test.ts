@@ -32,3 +32,13 @@ describe('mentions', () => {
     expect(rankMentions(targets, 'sal', 2).map((t) => t.name)).toEqual(['salastil', 'big_sal'])
   })
 })
+
+describe('channelQuery', () => {
+  it('reads a channel being named at the caret, and not a hash inside a word', async () => {
+    const { channelQuery } = await import('./mentions')
+    expect(channelQuery('see #gen')).toBe('gen')
+    expect(channelQuery('#')).toBe('')
+    expect(channelQuery('issue a#1')).toBeNull()
+    expect(channelQuery('see #general now')).toBeNull()
+  })
+})

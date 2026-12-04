@@ -6,7 +6,9 @@ import { Stage, fitTiles, type StageButton, type StageTile } from './stage/Stage
 import { Avatar } from './Avatar'
 import { useChat, useStore } from '../state/hooks'
 import type { CallTile } from '../state/store'
-import { bufferDisplayName, classes } from '../lib/util'
+import { bufferDisplayName, classes, resolveMediaUrl } from '../lib/util'
+import { serviceEmojiOf } from '../lib/reactions'
+import { StagePanel } from './CallView'
 
 /**
  * A call with pictures in it, over the conversation it belongs to.
@@ -26,6 +28,48 @@ import { bufferDisplayName, classes } from '../lib/util'
  */
 export { fitTiles } from './stage/Stage'
 
+/** The reactions offered in a call, with their names at Slack. */
+const REACTIONS: [string, string][] = [
+  ['👍', '+1'],
+  ['❤️', 'heart'],
+  ['😂', 'joy'],
+  ['🎉', 'tada'],
+  ['👏', 'clap'],
+  ['😮', 'open_mouth'],
+  ['👀', 'eyes'],
+  ['✋', 'raised_hand']
+]
+
+/** What people say without speaking, over the pictures: reactions just made, and captions. */
+function CallSays(): JSX.Element {
+  const reactions = useChat((s) => s.callReactions)
+  const captions = useChat((s) => s.callCaptions)
+  return (
+    <>
+      <div className="call-reactions" aria-live="polite">
+        {reactions.map((r) => {
+          const own = serviceEmojiOf(r.emoji)
+          return (
+            <span key={r.key} className="call-reaction">
+              {own ? <img src={resolveMediaUrl(own.path)} alt={own.name} /> : <span className="call-reaction-emoji">{r.emoji}</span>}
+              <span className="small">{r.name}</span>
+            </span>
+          )
+        })}
+      </div>
+      {captions.length > 0 && (
+        <div className="call-captions">
+          {captions.map((c) => (
+            <div key={c.id}>
+              <b>{c.name}</b> {c.text}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
 /** The gap between tiles in the corner player. */
 const TILE_GAP = 6
 
@@ -38,6 +82,8 @@ export function CallStage({ mode = 'inline' }: { mode?: 'inline' | 'pip' | 'wind
   const videos = useRef(new Map<string, HTMLVideoElement>())
   const grid = useRef<HTMLDivElement>(null)
   const [tiles, setTiles] = useState<CallTile[]>([])
+  const captionsOn = useChat((s) => s.callCaptionsOn)
+  const [reacting, setReacting] = useState(false)
   /** How wide the corner player's grid is, which decides its layout. */
   const [room, setRoom] = useState({ width: 320, height: 180 })
   /** Whose picture the corner player is showing large, if anybody. */
@@ -61,7 +107,7 @@ export function CallStage({ mode = 'inline' }: { mode?: 'inline' | 'pip' | 'wind
   useEffect(() => {
     if (!call) return
     const attach = (): void => {
-      const current = store.callTiles()
+      const current = store.callTiles().filter((t) => !t.soundOnly)
       setTiles((was) =>
         was.length === current.length &&
         was.every(
@@ -146,6 +192,42 @@ export function CallStage({ mode = 'inline' }: { mode?: 'inline' | 'pip' | 'wind
       active: call.sharingScreen,
       onClick: () => void store.toggleScreenShare()
     },
+    ...(store.callTalks
+      ? [
+          {
+            icon: 'add_reaction',
+            label: 'React',
+            active: reacting,
+            onClick: () => setReacting(!reacting),
+            popover: reacting ? (
+              <StagePanel onClose={() => setReacting(false)} label="React">
+                <div className="call-react-row">
+                  {REACTIONS.map(([emoji, name]) => (
+                    <button
+                      key={name}
+                      type="button"
+                      className="icon-button"
+                      title={name}
+                      onClick={() => {
+                        store.reactInCall(name)
+                        setReacting(false)
+                      }}
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              </StagePanel>
+            ) : null
+          },
+          {
+            icon: captionsOn ? 'closed_caption' : 'closed_caption_disabled',
+            label: captionsOn ? 'Turn captions off for everybody' : 'Turn captions on for everybody',
+            active: captionsOn,
+            onClick: () => void store.toggleCallCaptions()
+          }
+        ]
+      : []),
     { icon: 'call_end', label: 'Hang up', danger: true, onClick: () => store.hangUpMatrixCall() }
   ]
 
@@ -166,6 +248,7 @@ export function CallStage({ mode = 'inline' }: { mode?: 'inline' | 'pip' | 'wind
         where={mode}
         onPopOut={() => store.setCallPoppedOut(true)}
         onBringBack={() => store.setCallPoppedOut(false)}
+        overlay={<CallSays />}
       />
     )
   }
@@ -391,8 +474,11 @@ export function StoatCallBar({ bufferId }: { bufferId: string }): JSX.Element | 
   const buffer = useChat((s) => s.buffers).find((b) => b.id === bufferId)
   const members = useChat((s) => s.stoatVoice[bufferId]) ?? []
   const activeCall = useChat((s) => s.activeCall)
-  if (!buffer?.accountId.startsWith('stoat:') && !buffer?.accountId.startsWith('fluxer:')) return null
-  const callable = buffer.nameIcon === 'volume_up' || buffer.kind === 'dm' || buffer.category === 'Groups'
+  // Slack lets its own apps alone into huddles, not an account connected through a Slack app.
+  const joinable = useChat((s) => s.slackWorkspaces[bufferId.split('|')[0]]?.can?.ownApps !== false)
+  if (!buffer?.accountId.startsWith('stoat:') && !buffer?.accountId.startsWith('fluxer:') && !buffer?.accountId.startsWith('slack:')) return null
+  // Any Slack conversation can hold a huddle.
+  const callable = buffer.nameIcon === 'volume_up' || buffer.kind === 'dm' || buffer.category === 'Groups' || buffer.accountId.startsWith('slack:')
   if (!callable) return null
   const inIt = activeCall?.bufferId === bufferId
   // A conversation nobody is calling in has no bar: a direct message is called from its header, and a voice room has
@@ -408,7 +494,7 @@ export function StoatCallBar({ bufferId }: { bufferId: string }): JSX.Element | 
     <div className="room-call-bar">
       <Icon name={members.some((m) => m.camera || m.screen) ? 'videocam' : 'volume_up'} size={16} />
       <span className="small ellipsis">{who}</span>
-      {!inIt && (
+      {!inIt && joinable && (
         <>
           <button type="button" className="button" onClick={() => void store.joinStoatCall(bufferId, false)}>
             Join voice
@@ -424,14 +510,15 @@ export function StoatCallBar({ bufferId }: { bufferId: string }): JSX.Element | 
 
 /**
  * An active Google Chat Huddle (Meet-backed audio-first call) in a DM or Space.
- * Displays active participants and opens the call internally inside a Moho window.
+ * Displays active participants and joins the call inside moho's own CallStage.
  */
 export function GoogleChatHuddleBar({ bufferId }: { bufferId: string }): JSX.Element | null {
   const store = useStore()
   const buffer = useChat((s) => s.buffers).find((b) => b.id === bufferId)
   const huddle = useChat((s) => s.googleChatHuddles[bufferId])
+  const activeCall = useChat((s) => s.activeCall)
   const routed = useChat((s) => s.accounts.find((a) => a.id === buffer?.accountId)?.useTor ?? false)
-  if (!buffer?.accountId.startsWith('googlechat:') || !huddle || !huddle.active) return null
+  if (!buffer?.accountId.startsWith('googlechat:') || !huddle || !huddle.active || activeCall?.bufferId === bufferId) return null
 
   const names = huddle.participants.map((p) => p.name).filter(Boolean)
   const who =
@@ -469,9 +556,16 @@ export function GoogleChatHuddleBar({ bufferId }: { bufferId: string }): JSX.Ele
           <button
             type="button"
             className="button primary"
-            onClick={() => void store.joinGoogleChatHuddle(bufferId)}
+            onClick={() => void store.joinGoogleChatHuddle(bufferId, false)}
           >
             Join Huddle
+          </button>
+          <button
+            type="button"
+            className="button"
+            onClick={() => void store.joinGoogleChatHuddle(bufferId, true)}
+          >
+            Join with video
           </button>
           <button
             type="button"

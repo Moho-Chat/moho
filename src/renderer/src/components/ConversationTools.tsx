@@ -12,6 +12,8 @@ import { HeaderPopover } from './HeaderPopover'
 import { SearchPane } from './SearchPane'
 import { MattermostTools } from './MattermostTools'
 import { MattermostSettings } from './MattermostSettings'
+import { SlackSettings } from './SlackSettings'
+import { SlackTools } from './SlackTools'
 import { GoogleChatSpaceSettings } from './GoogleChatSpaceSettings'
 import { useChat, useStore } from '../state/hooks'
 import { classes, formatFullTime } from '../lib/util'
@@ -680,6 +682,7 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
   const isTelegram = buffer.accountId.startsWith('telegram:')
   const isStoat = buffer.accountId.startsWith('stoat:') || buffer.accountId.startsWith('fluxer:')
   const isMattermost = buffer.accountId.startsWith('mattermost:')
+  const isSlack = buffer.accountId.startsWith('slack:')
   const isSteam = buffer.accountId.startsWith('steam:')
   const stream = useChat((s) => s.kickStreams)[buffer.id]
   // Whether this window is the one playing this channel. Per window rather
@@ -687,6 +690,8 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
   // picture, and the one in the main window keeps playing there.
   const watching = useChat((s) => s.watching?.bufferId === buffer.id)
   const matrixCall = useChat((s) => s.activeCall)
+  // Slack lets its own apps alone into huddles, not an account connected through a Slack app.
+  const slackCalls = useChat((s) => s.slackWorkspaces[buffer.accountId]?.can?.ownApps !== false)
   const signalCall = useChat((s) => s.signalCall)
   const signalCallsAvailable = useChat((s) => s.signalCallsAvailable)
   const signalGroupCall = useChat((s) => s.signalGroupCall)
@@ -754,11 +759,11 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
                 if (filtered) setResults([])
               })
           }
-          if (!isMatrix && !isTelegram && !isStoat && !isMattermost) return
+          if (!isMatrix && !isTelegram && !isStoat && !isMattermost && !isSlack) return
           // Then the server, which has what this client never downloaded
           // - including everything said before this account joined.
           return window.moho
-            .rpc<MatrixSearch>(isTelegram ? 'searchTelegramMessages' : isStoat ? 'searchStoatMessages' : isMattermost ? 'searchMattermostMessages' : 'searchMatrixMessages', {
+            .rpc<MatrixSearch>(isTelegram ? 'searchTelegramMessages' : isStoat ? 'searchStoatMessages' : isMattermost ? 'searchMattermostMessages' : isSlack ? 'searchSlackMessages' : 'searchMatrixMessages', {
               bufferId: buffer.id,
               query: text,
               scope,
@@ -783,7 +788,7 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
         .finally(() => setSearching(false))
     }, 250)
     return () => clearTimeout(timer)
-  }, [query, buffer.id, store, isMatrix, isTelegram, isStoat, isMattermost, isDiscord, scope])
+  }, [query, buffer.id, store, isMatrix, isTelegram, isStoat, isMattermost, isSlack, isDiscord, scope])
 
   // A viewer count that never moves is worse than none, and Kick pushes a
   // stream starting and stopping but never the count. The followed channels
@@ -1064,13 +1069,13 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
 
       {/* Stoat's calls are held on a media server and drawn by the same stage as Matrix's: a direct message, a group or a
           voice room is joined, with the camera as a second choice. */}
-      {(buffer.accountId.startsWith('stoat:') || buffer.accountId.startsWith('fluxer:')) && (buffer.kind === 'dm' || buffer.category === 'Groups' || buffer.nameIcon === 'volume_up') && matrixCall?.bufferId !== buffer.id && !matrixCall && (
+      {(((buffer.accountId.startsWith('stoat:') || buffer.accountId.startsWith('fluxer:')) && (buffer.kind === 'dm' || buffer.category === 'Groups' || buffer.nameIcon === 'volume_up')) || (isSlack && slackCalls)) && matrixCall?.bufferId !== buffer.id && !matrixCall && (
         <>
           <IconButton name="call" title={callsOff ?? 'Join the call'} disabled={!!callsOff} onClick={() => void store.joinStoatCall(buffer.id, false)} />
           <IconButton name="videocam" title={callsOff ?? 'Join the call with video'} disabled={!!callsOff} onClick={() => void store.joinStoatCall(buffer.id, true)} />
         </>
       )}
-      {(buffer.accountId.startsWith('stoat:') || buffer.accountId.startsWith('fluxer:')) && matrixCall?.bufferId === buffer.id && (
+      {(buffer.accountId.startsWith('stoat:') || buffer.accountId.startsWith('fluxer:') || buffer.accountId.startsWith('slack:')) && matrixCall?.bufferId === buffer.id && (
         <IconButton name="call_end" title="Hang up" className="calling" onClick={() => store.hangUpMatrixCall()} />
       )}
 
@@ -1110,9 +1115,11 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
 
           {isMatrix && buffer.kind !== 'server' && <ThreadList buffer={buffer} />}
           {(isDiscord || buffer.accountId.startsWith('fluxer:')) && buffer.kind === 'channel' && !buffer.forum && <DiscordThreads buffer={buffer} />}
-          {(isMatrix || isDiscord || buffer.accountId.startsWith('telegram:') || isStoat || isMattermost) && buffer.kind !== 'server' && <PinnedMessages buffer={buffer} />}
+          {(isMatrix || isDiscord || buffer.accountId.startsWith('telegram:') || isStoat || isMattermost || isSlack) && buffer.kind !== 'server' && <PinnedMessages buffer={buffer} />}
           {isMattermost && <MattermostTools buffer={buffer} />}
           {isMattermost && <MattermostSettings buffer={buffer} />}
+          {isSlack && (buffer.kind === 'channel' || buffer.kind === 'dm') && <SlackTools buffer={buffer} />}
+          {isSlack && (buffer.kind === 'channel' || buffer.kind === 'dm') && <SlackSettings buffer={buffer} />}
           {buffer.accountId.startsWith('googlechat:') && (buffer.kind === 'channel' || buffer.kind === 'dm') && (
             <>
               <GoogleChatHuddleButton buffer={buffer} />
@@ -1246,7 +1253,7 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
           {/* Where to look. Only on Matrix, because it is the only protocol
               here whose server will answer the question - and the room is
               often exactly what somebody searching has forgotten. */}
-          {(isMatrix || isTelegram || isMattermost) && (
+          {(isMatrix || isTelegram || isMattermost || isSlack) && (
             <div className="search-scope small">
               <button
                 type="button"

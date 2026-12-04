@@ -274,7 +274,7 @@ export class Anonymizer {
     //   xmpp[xmpp:alice@example.org] or xmpp[alice@example.org]
     //   sneedchat[sneedchat:Some User]
     s = s.replace(
-      /\b(discord|irc|matrix|sneedchat|xmpp|telegram|signal|steam|stoat|fluxer|mattermost|rocketchat|googlechat|kick|twitch)\[([^\]]+)\]/gi,
+      /\b(discord|irc|matrix|sneedchat|xmpp|telegram|signal|steam|stoat|fluxer|mattermost|rocketchat|googlechat|slack|kick|twitch)\[([^\]]+)\]/gi,
       (_m, proto: string, inner: string) => {
         const lower = proto.toLowerCase()
         // Strip leading "<proto>:" if present.
@@ -286,7 +286,7 @@ export class Anonymizer {
           const srv = this.tag('server', stripped.slice(at + 1).split('/')[0])
           return `${proto}[${u}@${srv}]`
         }
-        const kind = lower === 'discord' || lower === 'stoat' || lower === 'fluxer' || lower === 'rocketchat' || lower === 'googlechat' ? 'account' : 'user'
+        const kind = lower === 'discord' || lower === 'stoat' || lower === 'fluxer' || lower === 'rocketchat' || lower === 'googlechat' || lower === 'slack' ? 'account' : 'user'
         return `${proto}[${this.tag(kind, kind === 'user' ? stripped : inner)}]`
       }
     )
@@ -294,7 +294,7 @@ export class Anonymizer {
     // Buffer IDs with pipe separator: discord:12345|Guild Name/#channel-name
     // Negative lookbehind/lookahead on `:` avoids Rust module paths like `nobilis::backend::xmpp::connect:`.
     s = s.replace(
-      /(?<!:)\b(discord|irc|matrix|sneedchat|xmpp|telegram|signal|steam|stoat|fluxer|mattermost|kick|twitch):(?!:)([^|\s"']+)(?:\|([^/\s"'][^/\n"']*)\/(#?[^\s"',;:)]+))?/gi,
+      /(?<!:)\b(discord|irc|matrix|sneedchat|xmpp|telegram|signal|steam|stoat|fluxer|mattermost|slack|kick|twitch):(?!:)([^|\s"']+)(?:\|([^/\s"'][^/\n"']*)\/(#?[^\s"',;:)]+))?/gi,
       (m, proto: string, acct: string, guild?: string, chan?: string) => {
         // Don't clobber already-tagged placeholders or plain "discord: rate limited" (space after colon).
         if (/^(account|user)#\d+$/.test(acct)) return m
@@ -661,6 +661,8 @@ export class Anonymizer {
     s = s.replace(/\b(PASS|AUTHENTICATE)\s+\S+/g, '$1 [removed]')
     // Known token prefixes (Matrix syt_, Discord mfa., GitHub ghp_/gho_, JWTs)
     s = s.replace(/\b(?:syt_[A-Za-z0-9_=-]{6,}|mfa\.[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,})\b/g, '[removed]')
+    // Slack's tokens (xoxc- a browser session's, xoxp- a user's, xoxb- a bot's, xapp- an app's...) and its d cookie (xoxd-).
+    s = s.replace(/\bx(?:ox[a-z]|app)-[A-Za-z0-9%._-]{6,}/g, '[removed]')
     s = s.replace(/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[removed]')
 
     // Truncated onion tails printed by Tor/Arti: `[…]cyd.onion` -> `[scrubbed].onion`

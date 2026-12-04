@@ -14,7 +14,9 @@ export const IPC = {
   windowIsMaximized: 'moho:window:isMaximized',
   openExternal: 'moho:openExternal',
   openArticle: 'moho:openArticle',
-  openMeetCall: 'moho:openMeetCall',
+  /** Google Meet / Huddle calls bridged headlessly into moho's own CallStage (see main/google-meet.ts). */
+  meetCall: 'moho:meetCall',
+  meetCallEvent: 'moho:meetCallEvent',
   /** A finished transfer's file, opened or shown in its folder; or the folder downloads go to. Named by the transfer, never by a path. */
   transferFile: 'moho:transferFile',
   resolveImagePage: 'moho:resolveImagePage',
@@ -22,12 +24,15 @@ export const IPC = {
   pickSavePath: 'moho:pickSavePath',
   saveAttachment: 'moho:saveAttachment',
   pickDirectory: 'moho:pickDirectory',
+  /** A file the person dropped on the window, told to main by the preload so the window may send it (see rpc-guard). */
+  droppedFile: 'moho:droppedFile',
   downloadMedia: 'moho:downloadMedia',
   copyImage: 'moho:copyImage',
   fileSize: 'moho:fileSize',
   importGroupIcon: 'moho:importGroupIcon',
   defaultDownloadDir: 'moho:defaultDownloadDir',
   readClipboardImage: 'moho:readClipboardImage',
+  saveVideoClip: 'moho:saveVideoClip',
   /** Undo, cut, paste... on whatever has focus - see main's editAction. */
   editAction: 'moho:editAction',
   replaceMisspelling: 'moho:replaceMisspelling',

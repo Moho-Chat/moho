@@ -280,8 +280,16 @@ export function GoogleChatAccountTools({ account }: { account: Account }): JSX.E
         </div>
       </Tool>
 
-      <Tool title="Google Meet" hint="Start a new Google Meet call inside a Moho window signed in with this account.">
-        <button type="button" className="button subtle" onClick={() => void window.moho.openMeetCall('https://meet.google.com/new', account.id)}>
+      <Tool title="Google Meet" hint="Start a new Google Meet call inside moho's call stage, signed in with this account.">
+        <button
+          type="button"
+          className="button subtle"
+          disabled={!connected || busy !== null}
+          onClick={() => {
+            const firstBuf = store.getSnapshot().buffers.find((b) => b.accountId === account.id)?.id ?? ''
+            void store.joinGoogleMeetCall(firstBuf, 'https://meet.google.com/new', account.id, true)
+          }}
+        >
           New Meet call
         </button>
       </Tool>

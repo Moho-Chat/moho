@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 vi.mock('electron', () => ({ net: {}, protocol: {} }))
 vi.mock('./log', () => ({ log: { warn: () => {}, info: () => {} } }))
 
-const { attachmentName, isAllowed, isCachedFile, isMediaBytes } = await import('./media-protocol')
+const { allowPickedFile, attachmentName, isAllowed, isCachedFile, isInCacheFolder, isMediaBytes, isPickedFile, isRemotePath } = await import('./media-protocol')
 
 describe('the media scheme boundary', () => {
   let home: string
@@ -45,6 +45,28 @@ describe('the media scheme boundary', () => {
 
   afterAll(() => fs.rmSync(home, { recursive: true, force: true }))
 
+  // #346: what the window may name to the daemon - a cached file, there or still to be fetched again; nothing nested,
+  // linked out, elsewhere, or on another machine.
+  it('knows a file in a cache folder by name, there or not', () => {
+    expect(isInCacheFolder(path.join(cache, 'a.png'))).toBe(true)
+    expect(isInCacheFolder(path.join(cache, 'not-yet.pdf'))).toBe(true)
+    expect(isInCacheFolder(path.join(cache, 'nested', 'b.png'))).toBe(false)
+    expect(isInCacheFolder(path.join(cache, 'link.png'))).toBe(false)
+    expect(isInCacheFolder(path.join(cache, '..', 'escape.png'))).toBe(false)
+    expect(isInCacheFolder(outside)).toBe(false)
+    expect(isInCacheFolder(path.join(home, 'config', 'nobilis', 'scrollback.png'))).toBe(false)
+    expect(isInCacheFolder('//evil/share/matrix-media/a.png')).toBe(false)
+  })
+
+  it('remembers a picked file, and only that file', () => {
+    const chosen = path.join(home, 'chosen.png')
+    expect(isPickedFile(chosen)).toBe(false)
+    allowPickedFile(chosen)
+    expect(isPickedFile(chosen)).toBe(true)
+    expect(isPickedFile(path.join(home, 'other.png'))).toBe(false)
+    expect(isPickedFile(home)).toBe(false)
+  })
+
   it("serves a picture inside the daemon's cache", () => {
     expect(isAllowed(path.join(cache, 'a.png'))).toBe(true)
   })
@@ -55,6 +77,55 @@ describe('the media scheme boundary', () => {
     fs.mkdirSync(other, { recursive: true })
     fs.writeFileSync(path.join(other, 'p.png'), PNG)
     expect(isAllowed(path.join(other, 'p.png'))).toBe(true)
+  })
+
+  // #345: Windows answers a question about \\\\host\\share by connecting to it and offering the NetNTLM hash.
+  const NETWORK = [
+    '\\\\evil\\share\\stoat-media\\a.png',
+    '//evil/share/stoat-media/a.png',
+    '\\\\?\\UNC\\evil\\share\\a.png',
+    '\\\\.\\pipe\\x',
+    '/\\evil\\share\\a.png',
+    '\\/evil/share/a.png'
+  ]
+
+  it.each(NETWORK)('calls %s a network path', (p) => {
+    expect(isRemotePath(p)).toBe(true)
+  })
+
+  it('calls a local path local', () => {
+    expect(isRemotePath(path.join(cache, 'a.png'))).toBe(false)
+    expect(isRemotePath('C:\\Users\\me\\AppData\\Local\\nobilis\\stoat-media\\a.png')).toBe(false)
+    expect(isRemotePath('/home/me/.cache/nobilis/stoat-media/a.png')).toBe(false)
+  })
+
+  it.each(NETWORK)('refuses %s without asking the disk anything', (p) => {
+    const real = vi.spyOn(fs, 'realpathSync')
+    const stat = vi.spyOn(fs, 'statSync')
+    const open = vi.spyOn(fs, 'openSync')
+    try {
+      expect(isAllowed(p)).toBe(false)
+      expect(isCachedFile(p)).toBe(false)
+      expect(real).not.toHaveBeenCalled()
+      expect(stat).not.toHaveBeenCalled()
+      expect(open).not.toHaveBeenCalled()
+    } finally {
+      real.mockRestore()
+      stat.mockRestore()
+      open.mockRestore()
+    }
+  })
+
+  it('judges a path outside the roots by its name, before touching the disk', () => {
+    const real = vi.spyOn(fs, 'realpathSync')
+    try {
+      expect(isAllowed(outside)).toBe(false)
+      expect(isAllowed('/etc/passwd')).toBe(false)
+      expect(isCachedFile(outside)).toBe(false)
+      expect(real).not.toHaveBeenCalled()
+    } finally {
+      real.mockRestore()
+    }
   })
 
   it('refuses anything outside it, however it is spelled', () => {

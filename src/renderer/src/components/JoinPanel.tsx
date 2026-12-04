@@ -9,6 +9,7 @@ import { ActionField, Initial, JoinAction, JoinListHead, JoinRow, JoinSection } 
 import { ContextMenu } from './ContextMenu'
 import { RoomSearch } from './RoomSearch'
 import { useChat, useStore } from '../state/hooks'
+import { parseGoogleChatLink } from '../../../shared/deeplink'
 import { steamGroupInviteCode } from '../lib/steamchat'
 import type { Account, DiscordFriend } from '../../../shared/wire'
 
@@ -49,7 +50,7 @@ const ON_DISCORD_ONLY: { label: string; icon: string; why: string }[] = [
 ]
 
 /** The services this pane has a page for. */
-const JOINABLE = ['irc', 'matrix', 'discord', 'kick', 'sneedchat', 'steam', 'twitch', 'telegram', 'stoat', 'fluxer', 'xmpp', 'signal']
+const JOINABLE = ['irc', 'matrix', 'discord', 'kick', 'sneedchat', 'steam', 'twitch', 'telegram', 'stoat', 'fluxer', 'xmpp', 'signal', 'googlechat', 'slack']
 
 /**
  * The "+" pane: every account down the left, and what can be added or joined
@@ -110,6 +111,10 @@ export function JoinPanel(): JSX.Element {
         return <SneedchatRooms account={account} />
       case 'steam':
         return <SteamJoin account={account} />
+      case 'googlechat':
+        return <GoogleChatJoin account={account} />
+      case 'slack':
+        return <SlackJoin account={account} />
       default:
         return <p className="muted">Joining isn&apos;t supported for this service yet.</p>
     }
@@ -1664,6 +1669,236 @@ function DiscordJoin({ account }: { account: Account }): JSX.Element {
         />
       )}
 
+    </>
+  )
+}
+
+/** Google Chat: start a DM, join a Space by ID or chat.google.com link, browse Spaces, or create one. */
+function GoogleChatJoin({ account }: { account: Account }): JSX.Element {
+  const store = useStore()
+  const connected = account.state === 'connected'
+  const [spaces, setSpaces] = useState<Array<{ spaceId: string; name: string; memberCount: number; joined: boolean }>>([])
+  const [spaceFilter, setSpaceFilter] = useState('')
+  const [browsing, setBrowsing] = useState(false)
+  const [joining, setJoining] = useState<string | null>(null)
+
+  const call = <T,>(action: string, params: Record<string, unknown> = {}): Promise<T> =>
+    window.moho.rpc<T>('googlechat', { action, accountId: account.id, ...params })
+
+  const browse = async (query: string): Promise<void> => {
+    setBrowsing(true)
+    try {
+      const r = await call<{ spaces: Array<{ spaceId: string; name: string; memberCount: number; joined: boolean }> }>('browseSpaces', { query: query.trim() })
+      setSpaces(r.spaces ?? [])
+    } catch (e) {
+      store.toast('error', (e as Error).message)
+    } finally {
+      setBrowsing(false)
+    }
+  }
+
+  useEffect(() => {
+    if (connected) void browse('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account.id, connected])
+
+  return (
+    <>
+      <JoinSection kind="people" label="Direct message">
+        <JoinAction icon="chat" title="Message somebody" help="Enter a Google email address or numeric Google Chat user ID.">
+          <ActionField
+            placeholder="name@example.com"
+            verb="Open DM"
+            disabled={!connected}
+            onSubmit={(target) => {
+              void call<{ bufferId?: string }>('createDm', { target: target.trim() })
+                .then((r) => {
+                  if (r.bufferId) store.selectBuffer(r.bufferId)
+                })
+                .catch((e: Error) => store.toast('error', e.message))
+            }}
+          />
+        </JoinAction>
+      </JoinSection>
+
+      <JoinSection kind="join" label="Spaces">
+        <JoinAction icon="login" title="Join a Space" help="Paste a chat.google.com Space link or Space ID (AAQA…).">
+          <ActionField
+            placeholder="https://chat.google.com/room/AAQA… or Space ID"
+            verb="Join"
+            disabled={!connected}
+            onSubmit={(raw) => {
+              const trimmed = raw.trim()
+              const parsed = parseGoogleChatLink(trimmed)
+              const target = parsed ? (parsed.kind === 'dm' ? parsed.id : `space:${parsed.id}`) : trimmed
+              void store.joinAndOpen(account.id, target)
+            }}
+          />
+        </JoinAction>
+
+        <JoinAction icon="add_circle" title="Create a Space" help="Start a new Google Chat Space.">
+          <ActionField
+            placeholder="Space name"
+            verb="Create"
+            disabled={!connected}
+            onSubmit={(name) => {
+              void call<{ bufferId?: string }>('createSpace', { name: name.trim() })
+                .then((r) => {
+                  if (r.bufferId) store.selectBuffer(r.bufferId)
+                })
+                .catch((e: Error) => store.toast('error', e.message))
+            }}
+          />
+        </JoinAction>
+      </JoinSection>
+
+      <JoinSection kind="browse" label="Browse Spaces">
+        <JoinListHead>
+          <input
+            type="search"
+            className="text-field"
+            value={spaceFilter}
+            placeholder="Filter Spaces"
+            disabled={!connected || browsing}
+            onChange={(e) => {
+              setSpaceFilter(e.target.value)
+              void browse(e.target.value)
+            }}
+          />
+        </JoinListHead>
+        {spaces.map((s) => (
+          <JoinRow
+            key={s.spaceId}
+            face={<Initial name={s.name || s.spaceId} />}
+            name={s.name || s.spaceId}
+            sub={`${s.memberCount} member${s.memberCount === 1 ? '' : 's'}`}
+          >
+            {s.joined ? (
+              <span className="small muted">Joined</span>
+            ) : (
+              <button
+                type="button"
+                className="button subtle"
+                disabled={joining === s.spaceId}
+                onClick={() => {
+                  setJoining(s.spaceId)
+                  void call<{ bufferId?: string }>('joinSpace', { spaceId: s.spaceId })
+                    .then((r) => {
+                      if (r.bufferId) store.selectBuffer(r.bufferId)
+                    })
+                    .catch((e: Error) => store.toast('error', e.message))
+                    .finally(() => setJoining(null))
+                }}
+              >
+                {joining === s.spaceId ? 'Joining…' : 'Join'}
+              </button>
+            )}
+          </JoinRow>
+        ))}
+      </JoinSection>
+    </>
+  )
+}
+
+/** One of a Slack workspace's public channels, as its directory lists it. */
+interface SlackChannelRow {
+  id: string
+  name: string
+  topic: string
+  members: number
+  joined: boolean
+  shared: boolean
+}
+
+/**
+ * A Slack workspace: a direct message with somebody (by name, handle or email), a channel joined by its name or a link
+ * to it, a channel made, and the workspace's public channels to browse - the list Slack's own "Channels" directory shows.
+ */
+function SlackJoin({ account }: { account: Account }): JSX.Element {
+  const store = useStore()
+  const connected = account.state === 'connected'
+  const [channels, setChannels] = useState<SlackChannelRow[]>([])
+  const [filter, setFilter] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [joining, setJoining] = useState<string | null>(null)
+  const [privateChannel, setPrivateChannel] = useState(false)
+
+  const call = <T,>(action: string, params: Record<string, unknown> = {}): Promise<T> =>
+    window.moho.rpc<T>('slack', { action, accountId: account.id, ...params })
+  const open = (r: { bufferId?: string }): void => {
+    if (r.bufferId) store.selectBuffer(r.bufferId)
+  }
+
+  useEffect(() => {
+    if (!connected) return
+    setLoading(true)
+    void call<{ channels: SlackChannelRow[] }>('directory', { query: '' })
+      .then((r) => setChannels(r.channels ?? []))
+      .catch((e: Error) => store.toast('error', e.message))
+      .finally(() => setLoading(false))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account.id, connected])
+
+  const wanted = filter.trim().replace(/^#/, '').toLowerCase()
+  const shown = channels.filter((c) => !wanted || c.name.toLowerCase().includes(wanted) || c.topic.toLowerCase().includes(wanted)).slice(0, 300)
+
+  return (
+    <>
+      <JoinSection kind="people" label="Direct message">
+        <JoinAction icon="chat" title="Message somebody" help="Their name or handle in this workspace, or their email address.">
+          <ActionField
+            placeholder="name, @handle or email"
+            verb="Open DM"
+            disabled={!connected}
+            onSubmit={(who) => void call<{ bufferId?: string }>('openDm', { user: who.trim() }).then(open).catch((e: Error) => store.toast('error', e.message))}
+          />
+        </JoinAction>
+      </JoinSection>
+
+      <JoinSection kind="join" label="Channels">
+        <JoinAction icon="login" title="Join a channel" help="A public channel's name, or a link to any channel you may see (Copy link in Slack).">
+          <ActionField placeholder="#channel, or a slack.com link" verb="Join" disabled={!connected} onSubmit={(name) => void store.joinAndOpen(account.id, name.trim())} />
+        </JoinAction>
+        <JoinAction icon="add_circle" title="Create a channel" help="Lowercase letters, numbers, - and _; spaces become -. Whether the workspace lets you is the workspace's call.">
+          <label className="small">
+            <input type="checkbox" checked={privateChannel} onChange={(e) => setPrivateChannel(e.target.checked)} /> Private: only people invited can see it
+          </label>
+          <ActionField
+            placeholder="channel-name"
+            verb="Create"
+            disabled={!connected}
+            onSubmit={(name) => void call<{ bufferId?: string }>('create', { name: name.trim(), private: privateChannel }).then(open).catch((e: Error) => store.toast('error', e.message))}
+          />
+        </JoinAction>
+      </JoinSection>
+
+      <JoinSection kind="browse" label="Browse channels">
+        <JoinListHead>
+          <input type="search" className="text-field" value={filter} placeholder={loading ? 'Loading…' : `Filter ${channels.length} channels`} disabled={!connected} onChange={(e) => setFilter(e.target.value)} />
+        </JoinListHead>
+        {shown.map((c) => (
+          <JoinRow key={c.id} face={<Initial name={c.name} />} name={`#${c.name}`} sub={`${c.members} member${c.members === 1 ? '' : 's'}${c.shared ? ' · shared with another organisation' : ''}${c.topic ? ` · ${c.topic}` : ''}`}>
+            {c.joined ? (
+              <span className="small muted">Joined</span>
+            ) : (
+              <button
+                type="button"
+                className="button subtle"
+                disabled={joining === c.id}
+                onClick={() => {
+                  setJoining(c.id)
+                  void store
+                    .joinAndOpen(account.id, c.id)
+                    .then(() => setChannels((list) => list.map((x) => (x.id === c.id ? { ...x, joined: true } : x))))
+                    .finally(() => setJoining(null))
+                }}
+              >
+                {joining === c.id ? 'Joining…' : 'Join'}
+              </button>
+            )}
+          </JoinRow>
+        ))}
+      </JoinSection>
     </>
   )
 }

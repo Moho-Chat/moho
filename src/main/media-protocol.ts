@@ -5,6 +5,9 @@ import path from 'node:path'
 import { net, protocol } from 'electron'
 import { pathToFileURL } from 'node:url'
 import { log } from './log'
+import { isRemotePath } from './remote-path'
+
+export { isRemotePath }
 
 /**
  * nobilis hands back local `file://` paths for media it has already fetched on
@@ -57,6 +60,12 @@ const pickedFiles = new Set<string>()
 
 export function allowPickedFile(filePath: string): void {
   pickedFiles.add(comparable(path.resolve(filePath)))
+}
+
+/** Whether the person picked, dropped or pasted this very file this session (see allowPickedFile). */
+export function isPickedFile(filePath: string): boolean {
+  if (isRemotePath(filePath)) return false
+  return pickedFiles.has(comparable(path.resolve(filePath)))
 }
 
 /**
@@ -131,6 +140,8 @@ const DAEMON_MEDIA_DIRS = [
   'fluxer-avatars',
   'mattermost-media',
   'mattermost-avatars',
+  'slack-media',
+  'slack-avatars',
   'googlechat-media',
   'signal-media',
   'signal-avatars',
@@ -230,23 +241,28 @@ function insideRoots(target: string): boolean {
 
 /** Exported for tests: this predicate is the whole security boundary. */
 export function isAllowed(target: string): boolean {
+  if (isRemotePath(target)) return false
   const resolved = path.resolve(target)
+  const own = (p: string): boolean => extraRoots.some((root) => underRoot(p + path.sep, root))
+  const roots = allowedRoots()
+  const inside = (p: string): boolean => roots.some((root) => underRoot(p + path.sep, root))
+  // Judged by name first: a path that is not one of the places below is refused without the disk being asked
+  // anything about it, so a request can never make this reach out to wherever the path points (#345).
+  if (!pickedFiles.has(comparable(resolved)) && !own(resolved) && !inside(resolved)) return false
   // Reject symlinks that escape the allowed roots - resolve the real path
-  // first, so a link planted inside the cache dir can't point outward.
+  // next, so a link planted inside the cache dir can't point outward.
   let real = resolved
   try {
     real = fs.realpathSync(resolved)
   } catch {
     return false
   }
+  if (isRemotePath(real)) return false
   if (pickedFiles.has(comparable(resolved)) || pickedFiles.has(comparable(real))) return true
   // The app's own files - its bundled resources, a rail icon somebody chose -
   // are whatever they are; they never came from anybody else.
-  const own = (p: string): boolean => extraRoots.some((root) => underRoot(p + path.sep, root))
   if (own(resolved) && own(real)) return true
 
-  const roots = allowedRoots()
-  const inside = (p: string): boolean => roots.some((root) => underRoot(p + path.sep, root))
   // A link planted inside that points out is judged by where it points.
   if (!inside(resolved) || !inside(real)) return false
   // Directly inside a cache folder, never deeper: nothing the daemon writes
@@ -264,17 +280,50 @@ export function isAllowed(target: string): boolean {
  * drawn needs: the window still draws nothing but pictures, video and audio. Exported for tests.
  */
 export function isCachedFile(target: string): boolean {
+  if (isRemotePath(target)) return false
+  const roots = allowedRoots()
+  const inside = (p: string): boolean => roots.some((root) => underRoot(p + path.sep, root))
+  // By name before the disk, as in isAllowed.
+  if (!inside(path.resolve(target))) return false
   let real: string
   try {
     real = fs.realpathSync(path.resolve(target))
-    if (!fs.statSync(real).isFile()) return false
+    if (isRemotePath(real) || !fs.statSync(real).isFile()) return false
   } catch {
     return false
   }
-  const roots = allowedRoots()
-  const inside = (p: string): boolean => roots.some((root) => underRoot(p + path.sep, root))
-  if (!inside(path.resolve(target)) || !inside(real)) return false
+  if (!inside(real)) return false
   return roots.some((root) => comparable(path.dirname(real) + path.sep) === comparable(root))
+}
+
+/**
+ * Whether a path names a file directly inside one of the daemon's cache folders, whether or not it is there yet: what
+ * the daemon fetched, or will fetch again, and what it wrote itself, such as a voice message before it is sent. Judged
+ * by name; where something is there, a link is judged by where it points, as in isCachedFile. For the window's calls
+ * to the daemon (rpc-guard), which name cached files to send on or fetch again. Exported for tests.
+ */
+export function isInCacheFolder(target: string): boolean {
+  if (isRemotePath(target)) return false
+  const roots = allowedRoots()
+  const directlyIn = (p: string): boolean => roots.some((root) => comparable(path.dirname(p) + path.sep) === comparable(root))
+  const resolved = path.resolve(target)
+  if (!directlyIn(resolved)) return false
+  let real: string
+  try {
+    real = fs.realpathSync(resolved)
+  } catch {
+    // Not there (yet): the name was all there was to judge.
+    return !fs.existsSync(resolved) && !isSymlink(resolved)
+  }
+  return !isRemotePath(real) && directlyIn(real)
+}
+
+function isSymlink(p: string): boolean {
+  try {
+    return fs.lstatSync(p).isSymbolicLink()
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -317,6 +366,7 @@ export function installMediaHandler(): void {
     // resolveMediaUrl for why the path component can't be trusted here.
     const filePath = new URL(request.url).searchParams.get('p')
     if (!filePath) return new Response('bad request', { status: 400 })
+    if (isRemotePath(filePath)) return new Response('forbidden', { status: 403 })
     // Missing is not refused. A cache sweep deletes files the window may still
     // name, and logging that as a request outside the roots made an ordinary
     // eviction read like an attack on the boundary. Only inside the roots,

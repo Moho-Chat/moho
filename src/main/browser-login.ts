@@ -536,3 +536,146 @@ export async function rocketchatSsoLogin(
     })
   })
 }
+
+/** One workspace's session, as Slack's page keeps it once somebody has signed in. A credential: never logged. */
+export interface SlackSession {
+  token: string
+  url: string
+}
+
+/** What Slack's page keeps in its `localConfig_v2`: a session token per workspace signed in to. */
+export function slackSessionsIn(raw: string | null): SlackSession[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw) as { teams?: Record<string, { token?: unknown; url?: unknown }> }
+    return Object.values(parsed.teams ?? {})
+      .filter((t): t is { token: string; url: unknown } => typeof t.token === 'string' && t.token.startsWith('xoxc-'))
+      .map((t) => ({ token: t.token, url: typeof t.url === 'string' ? t.url : '' }))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Signing in to Slack on Slack's own page, in a window of its own: email and code, password, single sign-on, SAML,
+ * two-factor - whatever the workspace asks, Slack's page asks it, and moho never sees a password.
+ *
+ * Once signed in, Slack's web app (on app.slack.com) keeps a session token for each workspace in its local storage, and
+ * the browser holds the `d` cookie those tokens are only good beside (it is HttpOnly, so the page itself cannot read
+ * it; the window's own cookie jar can). Both are taken for every workspace the person signed in to, and the window and
+ * its memory-only session are thrown away. Signing in with Google does not work here: Google refuses any sign-in in an
+ * app's window, so a workspace's email sign-in (a code by email) or its own SSO is the way.
+ */
+export async function slackSignIn(
+  trace?: (message: string) => void
+): Promise<{ ok: boolean; sessions?: SlackSession[]; cookie?: string; jar?: string; error?: string }> {
+  if (openWindow && !openWindow.isDestroyed()) {
+    openWindow.focus()
+    return { ok: false, error: 'A sign-in window is already open' }
+  }
+  const partition = `moho-login-slack-${Date.now()}`
+  const ses = session.fromPartition(partition)
+  await routeSession(ses)
+  const win = new BrowserWindow({
+    width: 560,
+    height: 800,
+    title: 'Sign in to Slack',
+    autoHideMenuBar: true,
+    backgroundColor: '#101418',
+    webPreferences: { partition, preload: undefined, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true }
+  })
+  openWindow = win
+  // No address bar, so the title says where the window is, and the page may not rename it.
+  const retitle = (): void => {
+    let host = ''
+    try {
+      host = new URL(win.webContents.getURL()).host
+    } catch {
+      /* nothing loaded yet */
+    }
+    if (!win.isDestroyed()) win.setTitle(host ? `Sign in to Slack — ${host}` : 'Sign in to Slack')
+  }
+  win.on('page-title-updated', (e) => {
+    e.preventDefault()
+    retitle()
+  })
+  win.webContents.on('did-navigate', (_e, url) => {
+    retitle()
+    try {
+      const u = new URL(url)
+      trace?.(`the window is at ${u.host}${u.pathname.split('/').slice(0, 2).join('/')}`)
+      // Once signed in, Slack stops on a page offering its desktop app ("Launching <workspace>"). The web app is where
+      // the sessions are kept, so the window goes on there by itself rather than waiting for "use Slack in your browser".
+      if (u.hostname.endsWith('.slack.com') && u.pathname.startsWith('/ssb/redirect')) {
+        trace?.('signed in; going on to the web app')
+        void win.loadURL('https://app.slack.com/client')
+      }
+    } catch {
+      /* not a URL */
+    }
+  })
+  win.webContents.on('did-navigate-in-page', retitle)
+  // Slack opens some of its own pages as new windows ("use Slack in your browser"): those are followed in this window.
+  // Anything else - the desktop app's `slack://`, another site - is not this window's to open.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const u = new URL(url)
+      if (u.protocol === 'https:' && (u.hostname === 'slack.com' || u.hostname.endsWith('.slack.com'))) void win.loadURL(url)
+    } catch {
+      /* not a URL */
+    }
+    return { action: 'deny' }
+  })
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!/^https:\/\//i.test(url)) e.preventDefault()
+  })
+
+  return await new Promise((resolve) => {
+    let settled = false
+    const finish = (out: { ok: boolean; sessions?: SlackSession[]; cookie?: string; jar?: string; error?: string }): void => {
+      if (settled) return
+      settled = true
+      clearInterval(timer)
+      clearTimeout(limit)
+      if (!win.isDestroyed()) win.destroy()
+      if (openWindow === win) openWindow = null
+      void ses.clearStorageData().catch(() => {})
+      resolve(out)
+    }
+    const poll = async (): Promise<void> => {
+      if (settled || win.isDestroyed()) return
+      let host = ''
+      try {
+        host = new URL(win.webContents.getURL()).host
+      } catch {
+        return
+      }
+      // The sessions are kept by the web app, on its own address.
+      if (host !== 'app.slack.com') return
+      try {
+        const raw = (await win.webContents.executeJavaScript(
+          `(() => { try { return window.localStorage.getItem('localConfig_v2') } catch { return null } })()`,
+          true
+        )) as string | null
+        const sessions = slackSessionsIn(raw)
+        if (sessions.length === 0) return
+        const cookies = await ses.cookies.get({ domain: 'slack.com' })
+        const d = cookies.find((c) => c.name === 'd')?.value
+        if (!d) return
+        const ds = cookies.find((c) => c.name === 'd-s')?.value
+        // The rest of Slack's cookies say which email was confirmed, which is how its other workspaces are found later.
+        const own = cookies.filter((c) => c.domain === '.slack.com' || c.domain === 'slack.com')
+        trace?.(`signed in to ${sessions.length} workspace(s)`)
+        finish({ ok: true, sessions, cookie: ds ? `d=${d}; d-s=${ds}` : `d=${d}`, jar: own.map((c) => `${c.name}=${c.value}`).join('; ') })
+      } catch {
+        /* the page is mid-navigation; the next poll will ask again */
+      }
+    }
+    const timer = setInterval(() => void poll(), 1000)
+    const limit = setTimeout(() => finish({ ok: false, error: 'Timed out waiting for the sign-in to finish' }), TIMEOUT_MS)
+    win.on('closed', () => finish({ ok: false, error: 'cancelled' }))
+    void win.loadURL('https://app.slack.com/signin').catch((err: unknown) => {
+      finish({ ok: false, error: `Could not open Slack's sign-in page: ${String(err)}` })
+    })
+  })
+}

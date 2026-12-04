@@ -7,6 +7,7 @@ import { SavedMark, useSavedFlash } from './settings/controls'
 import { MatrixAccountTools } from './MatrixAccountTools'
 import { RocketChatAccountTools } from './RocketChatAccountTools'
 import { GoogleChatAccountTools } from './GoogleChatAccountTools'
+import { SlackAccountTools } from './SlackAccountTools'
 import { StoatAccountTools } from './StoatAccountTools'
 import { TelegramAccountTools } from './TelegramAccountTools'
 import { SignalAccountTools } from './SignalAccountTools'
@@ -18,6 +19,7 @@ import { IgnoreList } from './IgnoreList'
 import { BlockedList } from './BlockedList'
 import { TunnelAllSwitch } from './settings/Tunnel'
 import { useChat, useConnectionDetail, usePref, useStore } from '../state/hooks'
+import { slackAppUrl } from '../lib/slackapp'
 import { bufferDisplayName, classes, resolveMediaUrl, serviceIcon, serviceLabel } from '../lib/util'
 import { IRC_NETWORKS, ircNetworkFor } from '../lib/networks'
 import type { Account } from '../../../shared/wire'
@@ -35,7 +37,7 @@ import type { Account } from '../../../shared/wire'
  * that gains a backend appears here as soon as it gains a form, and one the
  * daemon stops offering disappears without this file being touched.
  */
-const FORMS = ['irc', 'discord', 'sneedchat', 'matrix', 'kick', 'steam', 'twitch', 'telegram', 'stoat', 'fluxer', 'mattermost', 'rocketchat', 'googlechat', 'xmpp', 'signal'] as const
+const FORMS = ['irc', 'discord', 'sneedchat', 'matrix', 'kick', 'steam', 'twitch', 'telegram', 'stoat', 'fluxer', 'mattermost', 'rocketchat', 'googlechat', 'slack', 'xmpp', 'signal'] as const
 type AddableService = (typeof FORMS)[number]
 
 /** What `listProtocols` answers with. */
@@ -61,7 +63,8 @@ const SERVICE_BLURB: Record<AddableService, string> = {
   xmpp: 'Open, federated instant messaging protocol',
   signal: 'Privacy-focused messaging with end-to-end encryption',
   rocketchat: 'Open-source, self-hosted team communication platform',
-  googlechat: "Google's messaging for Gmail and Google Workspace"
+  googlechat: "Google's messaging for Gmail and Google Workspace",
+  slack: 'Team messaging for workplaces and communities'
 }
 
 /**
@@ -75,7 +78,8 @@ const SERVICE_STAGE: Partial<Record<AddableService, { words: string; tone: 'red'
   sneedchat: { words: '(Beta)', tone: 'green' },
   fluxer: { words: '(Beta)', tone: 'green' },
   mattermost: { words: '(Beta)', tone: 'green' },
-  googlechat: { words: '(Beta)', tone: 'green' }
+  googlechat: { words: '(Beta)', tone: 'green' },
+  slack: { words: '(Alpha)', tone: 'red' }
 }
 
 function ServiceStage({ service }: { service: AddableService }): JSX.Element | null {
@@ -332,6 +336,7 @@ function AddAccount({
         {service === 'xmpp' && <XmppForm onDone={onDone} />}
         {service === 'rocketchat' && <RocketChatForm onDone={onDone} />}
         {service === 'googlechat' && <GoogleChatForm onDone={onDone} />}
+        {service === 'slack' && <SlackForm onDone={onDone} />}
       </div>
       {onCancel && (
         <div className="page-foot">
@@ -487,7 +492,8 @@ const SERVICE_TAB: Partial<Record<Account['service'], string>> = {
   twitch: 'Video, moderation and whispers',
   kick: 'The channels you follow',
   rocketchat: 'Server, E2EE keys, presence and Omnichannel',
-  googlechat: 'Status, DND, direct messages, Spaces and invitations'
+  googlechat: 'Status, DND, direct messages, Spaces and invitations',
+  slack: 'Your profile, status, paused notifications, and signing out'
 }
 
 /**
@@ -604,6 +610,12 @@ function AccountPage({ account, serviceName }: { account: Account; serviceName: 
             {!detail && account.service === 'discord' && account.state === 'auth_failed' && (
               <div className="page-banner-detail">Discord revoked this login. Sign in again to reconnect; nothing else about the account is lost.</div>
             )}
+            {!detail && account.service === 'slack' && account.state === 'auth_failed' && (
+              <div className="page-banner-detail">
+                Slack signed this session out (from Slack&apos;s own list of sessions, a password change, or the workspace),
+                so moho stopped trying. Sign in again to reconnect; nothing else about the account is lost.
+              </div>
+            )}
             {!detail && account.service === 'googlechat' && account.state === 'auth_failed' && (
               <div className="page-banner-detail">
                 Google signed this session out (from another device, a password change, or Google&apos;s own checks), so moho
@@ -624,6 +636,20 @@ function AccountPage({ account, serviceName }: { account: Account; serviceName: 
           )}
           {account.service === 'discord' && account.state === 'auth_failed' && (
             <button type="button" className="button primary" onClick={() => store.setDiscordReauth(account.id)}>
+              Sign in again
+            </button>
+          )}
+          {account.service === 'slack' && account.state === 'auth_failed' && (
+            <button
+              type="button"
+              className="button primary"
+              onClick={() =>
+                void window.moho.browserLogin('slack', account.id).then((r) => {
+                  if (r.ok) store.refreshAccounts()
+                  else if (r.error && r.error !== 'cancelled') store.toast('error', r.error)
+                })
+              }
+            >
               Sign in again
             </button>
           )}
@@ -789,6 +815,7 @@ function AccountPage({ account, serviceName }: { account: Account; serviceName: 
               {account.service === 'mattermost' && <MattermostAccountTools account={account} />}
               {account.service === 'rocketchat' && <RocketChatAccountTools account={account} />}
               {account.service === 'googlechat' && <GoogleChatAccountTools account={account} />}
+              {account.service === 'slack' && <SlackAccountTools account={account} />}
             </div>
           </section>
         )}
@@ -951,12 +978,26 @@ function IrcSasl({
               everything else ignores it, and a path field beside PLAIN would
               read as something that does nothing. */}
           {(account.saslMechanism === 'external' || account.hasSaslCertificate) && (
-            <LabeledInput
-              label="Client certificate"
-              defaultValue={account.hasSaslCertificate ? '(set)' : ''}
-              placeholder="/path/to/cert.pem on the daemon's machine"
-              onCommit={(value) => apply({ saslCertPath: value === '(set)' ? undefined : value })}
-            />
+            // Chosen in the system's picker rather than typed: the window may hand the daemon only a file the person
+            // chose (#346), and a typed path is not one.
+            <div className="field">
+              <span className="field-label">Client certificate</span>
+              <div className="field-row">
+                <span className="small muted">{account.hasSaslCertificate ? 'A certificate is set' : 'None chosen'}</span>
+                <button
+                  type="button"
+                  className="button subtle small"
+                  onClick={() => void window.moho.pickFile().then((path) => path && apply({ saslCertPath: path }))}
+                >
+                  {account.hasSaslCertificate ? 'Choose another…' : 'Choose…'}
+                </button>
+                {account.hasSaslCertificate && (
+                  <button type="button" className="button subtle small" onClick={() => apply({ saslCertPath: '' })}>
+                    Remove
+                  </button>
+                )}
+              </div>
+            </div>
           )}
 
           {/* SCRAM proves the password to the server without sending it, and
@@ -1599,6 +1640,110 @@ function GoogleChatForm({ onDone }: { onDone: () => void }): JSX.Element {
         elsewhere (Google Account → Security → Your devices) signs moho out too. Works with Firefox, Chrome, Edge, Brave,
         Vivaldi, Chromium and their relatives; if your default is another, an installed one of those is used.
       </p>
+    </div>
+  )
+}
+
+/**
+ * Slack: signing in on Slack's own page in a window of its own - email and code, password, the workspace's single
+ * sign-on, two-factor - after which every workspace signed in to there becomes an account. Or the tokens of
+ * a Slack app of the person's own, pasted.
+ */
+function SlackForm({ onDone }: { onDone: () => void }): JSX.Element {
+  const store = useStore()
+  const [busy, setBusy] = useState(false)
+  const [useTor, setUseTor] = useState(false)
+  const [token, setToken] = useState('')
+  const [appToken, setAppToken] = useState('')
+  const [pasting, setPasting] = useState(false)
+  return (
+    <div className="add-form">
+      <p className="small muted">
+        Sign in to your Slack workspaces. Making an account or a workspace is done on Slack first. moho speaks what
+        Slack&apos;s own web app speaks, with the session Slack&apos;s sign-in page gives it.
+      </p>
+      <TorSwitch service="slack" on={useTor} onChange={setUseTor} />
+      <div className="field-row">
+        <button
+          type="button"
+          className="button primary"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true)
+            void window.moho
+              .browserLogin('slack', undefined, { useTor })
+              .then((r) => {
+                setBusy(false)
+                if (r.ok) {
+                  store.setSlackSignedIn(true)
+                  onDone()
+                } else if (r.error && r.error !== 'cancelled') store.toast('error', r.error)
+              })
+              .catch((e: Error) => {
+                setBusy(false)
+                store.toast('error', e.message)
+              })
+          }}
+        >
+          {busy ? 'Waiting…' : 'Sign in with Slack'}
+        </button>
+      </div>
+      <p className="small muted">
+        This opens Slack&apos;s own sign-in page in a window of its own. Your password, code and second factor go into
+        Slack&apos;s page and never pass through moho. Every workspace your email
+        belongs to becomes an account. One you join later shows up once you sign out and in again, and one you are no longer in is removed. Once you are in, the window goes on to Slack&apos;s web app by itself, takes the session and closes.
+      </p>
+      {useTor && <p className="small warn-text">Slack&apos;s abuse checks may challenge or refuse a sign-in over Tor.</p>}
+      <details className="tool-details">
+        <summary>Use a Slack app&apos;s tokens instead</summary>
+        <ol className="small muted">
+          <li>
+            <button type="button" className="link-button" onClick={() => void window.moho.openExternal(slackAppUrl())}>
+              Make the Slack app
+            </button>{' '}
+            (its settings are filled in) and install it to your workspace.
+          </li>
+          <li>Under Install App, copy the user token (xoxp-).</li>
+          <li>Under Basic Information, generate an app-level token (xapp-) with connections:write.</li>
+        </ol>
+        <p className="small muted">
+          Slack allows an app less: no huddles, scheduled messages, reminders or typing, and what you read elsewhere stays unread here.
+        </p>
+        <form
+          className="field-row slack-tokens"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!token.trim()) return
+            setPasting(true)
+            void window.moho
+              .rpc('addSlackAccount', { token: token.trim(), appToken: appToken.trim(), useTor })
+              .then(() => {
+                setPasting(false)
+                setToken('')
+                setAppToken('')
+                store.toast('info', 'Slack account added.')
+                store.refreshAccounts()
+                onDone()
+              })
+              .catch((err: Error) => {
+                setPasting(false)
+                store.toast('error', err.message)
+              })
+          }}
+        >
+          <label className="field grow">
+            <span className="small muted">User token</span>
+            <input className="text-field" type="password" autoComplete="off" spellCheck={false} value={token} placeholder="xoxp-…" onChange={(e) => setToken(e.target.value)} />
+          </label>
+          <label className="field grow">
+            <span className="small muted">App-level token</span>
+            <input className="text-field" type="password" autoComplete="off" spellCheck={false} value={appToken} placeholder="xapp-…" onChange={(e) => setAppToken(e.target.value)} />
+          </label>
+          <button type="submit" className="button" disabled={pasting || !token.trim()}>
+            {pasting ? 'Checking…' : 'Add'}
+          </button>
+        </form>
+      </details>
     </div>
   )
 }

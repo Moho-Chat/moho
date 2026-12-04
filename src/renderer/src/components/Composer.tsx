@@ -7,6 +7,7 @@ import { Icon, IconButton, MaskIcon } from './Icon'
 import { ContextMenu, type MenuEntry } from './ContextMenu'
 import torMark from '../assets/tor.svg'
 import { PollComposer } from './PollComposer'
+import { VideoClip } from './VideoClip'
 import { StoryComposer } from './StoryComposer'
 import { ContactCardComposer } from './ContactCardComposer'
 import { Avatar } from './Avatar'
@@ -22,6 +23,7 @@ import { fileKind } from '../lib/filekind'
 import { bufferDisplayName, classes, fileNameOf, isImageFile } from '../lib/util'
 import { completeNick, cyclePrefix, type Completion } from '../lib/completion'
 import {
+  channelQuery,
   mentionInsert,
   mentionKeywords,
   mentionQuery,
@@ -137,6 +139,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
   const [discordTyping] = usePref<boolean>('discord.sendTyping', false)
   const [stoatTyping] = usePref<boolean>('stoat.sendTyping', true)
   const [fluxerTyping] = usePref<boolean>('fluxer.sendTyping', true)
+  const [slackTyping] = usePref<boolean>('slack.sendTyping', true)
   /**
    * What to do with files dropped on the window: they land in the tray, to be
    * looked over and sent with the next message rather than going out on the
@@ -197,7 +200,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
    */
   const cycle = useRef<{ last: Completion; attempt: number } | null>(null)
   /** The "@..." being typed, and which suggestion is selected. */
-  const [mention, setMention] = useState<{ query: string; index: number } | null>(null)
+  const [mention, setMention] = useState<{ query: string; index: number; channels?: boolean } | null>(null)
   /** The ":..." being typed, the same way. */
   const [shortcode, setShortcode] = useState<{ query: string; index: number } | null>(null)
   /**
@@ -241,22 +244,22 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
   const service = account?.service
   const tunnelAll = useChat((s) => s.tunnelAll)
 
-  // Mattermost keeps unsent words on the account, for its other apps: what is typed here is kept there a moment after
+  // Mattermost and Slack keep unsent words on the account, for its other apps: what is typed here is kept there a moment after
   // typing stops (and taken off when it is sent or cleared), and words left in another app fill an empty box here.
   const threadRootId = useChat((s) => (thread ? s.openThread?.rootId : undefined))
   const draftSent = useRef('')
   useEffect(() => {
-    if (service !== 'mattermost' || !buffer) return
+    if ((service !== 'mattermost' && service !== 'slack') || !buffer) return
     const words = text.trim()
     if (words === draftSent.current) return
     const timer = setTimeout(() => {
       draftSent.current = words
-      void window.moho.rpc('mattermost', { action: 'saveDraft', bufferId: buffer.id, rootId: threadRootId ?? '', text: words }).catch(() => {})
+      void window.moho.rpc(service, { action: 'saveDraft', bufferId: buffer.id, rootId: threadRootId ?? '', text: words }).catch(() => {})
     }, 2000)
     return () => clearTimeout(timer)
   }, [text, service, buffer?.id, threadRootId])
   useEffect(() => {
-    if (service !== 'mattermost' || !buffer) return
+    if ((service !== 'mattermost' && service !== 'slack') || !buffer) return
     return window.moho.onEvent((e) => {
       if (e.event !== 'serviceDraft') return
       const d = e.data as { bufferId?: string; rootId?: string; text?: string }
@@ -268,6 +271,36 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
       setText(d.text)
     })
   }, [service, buffer?.id, threadRootId])
+  // A Slack conversation has its own unsent words: they are put in the box on coming to it, and kept on leaving - never
+  // carried along into the next conversation, where they were not meant.
+  const typed = useRef('')
+  typed.current = text
+  useEffect(() => {
+    if (service !== 'slack' || !buffer) return
+    const place = { bufferId: buffer.id, rootId: threadRootId ?? '' }
+    let here = true
+    void window.moho
+      .rpc<{ text: string }>('slack', { action: 'draft', ...place })
+      .then((d) => {
+        const el = inputRef.current
+        if (!here || !d.text || !el || (el.textContent ?? '').trim() !== '') return
+        el.textContent = d.text
+        draftSent.current = d.text.trim()
+        setText(d.text)
+      })
+      .catch(() => {})
+    return () => {
+      here = false
+      const words = typed.current.trim()
+      if (words !== draftSent.current) void window.moho.rpc('slack', { action: 'saveDraft', ...place, text: words }).catch(() => {})
+      draftSent.current = ''
+      inputRef.current?.replaceChildren()
+      setText('')
+    }
+  }, [service, buffer?.id, threadRootId])
+  const [filming, setFilming] = useState(false)
+  /** A thread's reply also said in the channel (Slack). */
+  const [toChannel, setToChannel] = useState(false)
   const route = useChat((s) => s.route)
   const routed = tunnelAll || !!account?.useTor
   const media = useMediaUrl(account?.id)
@@ -302,7 +335,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
   // here rather than left as the one service where the button is dead.
   // Steam takes a picture or a short video, and says which and how big.
   const supportsAttachments =
-    service === 'discord' || service === 'sneedchat' || service === 'matrix' || service === 'irc' || service === 'steam' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'googlechat' || service === 'xmpp' || service === 'signal'
+    service === 'discord' || service === 'sneedchat' || service === 'matrix' || service === 'irc' || service === 'steam' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'googlechat' || service === 'slack' || service === 'xmpp' || service === 'signal'
 
   // Starting a reply puts the cursor in the box: the next thing anybody does
   // is write the answer.
@@ -376,27 +409,35 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
     }
   }, [thread])
 
-  // Mattermost's own completion: the server is asked who matches what is typed after "@", so somebody not in the loaded
+  // Mattermost's and Slack's own completion (Slack's from the workspace's people and user groups the daemon knows): asked who matches what is typed after "@", so somebody not in the loaded
   // list of people can be named too.
   const [serverPeople, setServerPeople] = useState<MentionTarget[]>([])
   const typedMention = mention?.query ?? null
+  const typedChannels = !!mention?.channels
   useEffect(() => {
-    if (service !== 'mattermost' || !buffer || typedMention === null || typedMention.length < 1) {
+    if ((service !== 'mattermost' && service !== 'slack') || !buffer || typedMention === null || (typedMention.length < 1 && !typedChannels)) {
       setServerPeople([])
       return
     }
     let live = true
     const timer = setTimeout(() => {
       void window.moho
-        .rpc<{ username: string; id: string; name: string; avatarUrl?: string }[]>('mattermost', { action: 'autocomplete', bufferId: buffer.id, teamId: (buffer.groupId ?? '').split('|team:')[1] ?? '', query: typedMention })
-        .then((list) => live && setServerPeople(list.map((u) => ({ name: u.username, ...(u.name ? { detail: u.name } : {}), kind: 'member' as const, userId: u.id, avatarUrl: u.avatarUrl }))))
+        .rpc<{ username: string; id: string; name: string; avatarUrl?: string }[]>(service, { action: 'autocomplete', bufferId: buffer.id, accountId: buffer.accountId, teamId: (buffer.groupId ?? '').split('|team:')[1] ?? '', query: typedMention, channels: typedChannels })
+        .then((list) =>
+          live &&
+          setServerPeople(
+            typedChannels
+              ? list.map((c) => ({ name: c.name, detail: 'Channel', kind: 'channel' as const }))
+              : list.map((u) => ({ name: u.username, ...(u.name ? { detail: u.name } : {}), kind: 'member' as const, userId: u.id, avatarUrl: u.avatarUrl }))
+          )
+        )
         .catch(() => live && setServerPeople([]))
     }, 200)
     return () => {
       live = false
       clearTimeout(timer)
     }
-  }, [service, buffer?.id, typedMention])
+  }, [service, buffer?.id, typedMention, typedChannels])
 
   /**
    * Everything that can be tagged here: the people in the conversation, the
@@ -407,8 +448,8 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
     const members: MentionTarget[] = (roster ?? []).map((m) => {
       const username = (m as { username?: string }).username
       return {
-        name: service === 'mattermost' && username ? username : m.nick,
-        ...(service === 'mattermost' && username && username !== m.nick ? { detail: m.nick } : {}),
+        name: (service === 'mattermost' || service === 'slack') && username ? username : m.nick,
+        ...((service === 'mattermost' || service === 'slack') && username && username !== m.nick ? { detail: m.nick } : {}),
         kind: 'member' as const,
         userId: m.userId,
         avatarUrl: m.avatarUrl
@@ -431,8 +472,8 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
   }, [roster, roles, service, serverPeople])
 
   const suggestions = useMemo(
-    () => (mention ? rankMentions(mentionTargets, mention.query) : []),
-    [mention, mentionTargets]
+    () => (mention ? rankMentions(mention.channels ? serverPeople.filter((t) => t.kind === 'channel') : mentionTargets, mention.query) : []),
+    [mention, mentionTargets, serverPeople]
   )
 
   /**
@@ -519,6 +560,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
     if (service === 'discord' && !discordTyping) return
     if (service === 'stoat' && !stoatTyping) return
     if (service === 'fluxer' && !fluxerTyping) return
+    if (service === 'slack' && !slackTyping) return
     const now = Date.now()
     if (now - typingSentAt.current < TYPING_REPEAT_MS) return
     typingSentAt.current = now
@@ -601,6 +643,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
     ...(service === 'signal' && !thread && buffer.remoteId === 'stories'
       ? ([{ label: 'Post a story', icon: 'auto_stories', onClick: () => setStorying(true) }] as MenuEntry[])
       : []),
+    ...(service === 'slack' ? ([{ label: 'Record a video message', icon: 'videocam', onClick: () => setFilming(true) }] as MenuEntry[]) : []),
     ...(service === 'matrix' && !thread
       ? ([
           {
@@ -619,7 +662,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
 
   /** Sends to where this box answers: the room, or the thread it is the panel's. */
   const post = (body: string, attachment?: string | string[], spoilers?: string[]): Promise<void> =>
-    thread ? store.sendToThread(body, attachment, spoilers) : store.sendMessage(buffer.id, body, attachment, spoilers, silent)
+    thread ? store.sendToThread(body, attachment, spoilers, toChannel && !attachment) : store.sendMessage(buffer.id, body, attachment, spoilers, silent)
 
   const submit = (): void => {
     // The text as this service will read it: formatting in the box becomes
@@ -672,8 +715,8 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
           staged.map((att) => att.path),
           staged.filter((att) => att.spoiler).map((att) => att.path)
         )
-      } else if (service === 'stoat' || service === 'fluxer' || service === 'mattermost') {
-        // Stoat, Fluxer and Mattermost carry several files in one message (Stoat up to five, Fluxer and Mattermost ten; the daemon says if the account
+      } else if (service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'slack') {
+        // Stoat, Fluxer, Mattermost and Slack carry several files in one message (Stoat up to five, the others ten; the daemon says if the account
         // is allowed fewer), and Stoat and Fluxer name a spoiler by the file's name, so each file's mark has to go with it.
         const per = service === 'stoat' ? 5 : 10
         for (let i = 0; i < staged.length; i += per) {
@@ -709,6 +752,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
     if (inputRef.current) inputRef.current.replaceChildren()
     setText('')
     if (silent) setSilent(false)
+    if (toChannel) setToChannel(false)
     // Sending is the clearest possible "no longer writing". Matrix can say
     // so; Discord only expires, and ignores the false.
     typingSentAt.current = 0
@@ -867,7 +911,9 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
     }
     const before = (node.textContent ?? '').slice(0, selection.anchorOffset)
     const query = mentionQuery(before)
-    setMention(query === null ? null : { query, index: 0 })
+    // Slack links a channel typed as "#name": the workspace's channels are offered for it.
+    const channel = query === null && service === 'slack' ? channelQuery(before) : null
+    setMention(query !== null ? { query, index: 0 } : channel !== null ? { query: channel, index: 0, channels: true } : null)
     const code = shortcodeQuery(before)
     setShortcode(code === null ? null : { query: code, index: 0 })
   }
@@ -892,7 +938,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
     // A keyword is the service's own word and is always written with the "@",
     // even on IRC's own convention - though no IRC service offers one.
     const insert =
-      target.kind === 'keyword' ? `@${target.name} ` : mentionInsert(service, target.name, atLineStart)
+      target.kind === 'channel' ? `#${target.name} ` : target.kind === 'keyword' ? `@${target.name} ` : mentionInsert(service, target.name, atLineStart)
 
     const range = document.createRange()
     range.setStart(node, start)
@@ -994,7 +1040,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
   // no permission to send to, or Discord's own notices. A box that every send
   // is refused from is a worse answer than saying so where it would be.
   // A channel's comments are written to its discussion group, which the channel's own lock says nothing about.
-  if (buffer.readOnly && !(thread && service === 'telegram')) {
+  if (buffer.readOnly && !(thread && (service === 'telegram' || (service === 'slack' && buffer.readOnly.includes('reply in threads'))))) {
     const official = buffer.readOnly.includes('official Discord')
     // Discord's first-word lock: the daemon opens it by itself once the account has spoken there.
     const firstWord = buffer.readOnly.includes("Discord's own app")
@@ -1103,11 +1149,11 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
                 <Avatar name={target.name} url={target.avatarUrl} size={24} accountId={account?.id} />
               ) : (
                 <span className="mention-glyph" style={target.colour ? { color: target.colour } : undefined}>
-                  <Icon name={target.kind === 'role' ? 'group' : 'campaign'} size={16} />
+                  <Icon name={target.kind === 'role' ? 'group' : target.kind === 'channel' ? 'tag' : 'campaign'} size={16} />
                 </span>
               )}
               <span className="ellipsis" style={target.colour ? { color: target.colour } : undefined}>
-                {target.kind === 'keyword' ? `@${target.name}` : target.name}
+                {target.kind === 'keyword' ? `@${target.name}` : target.kind === 'channel' ? `#${target.name}` : target.name}
               </span>
               {target.detail && <span className="small muted ellipsis mention-detail">{target.detail}</span>}
             </button>
@@ -1373,7 +1419,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
                 !e.altKey &&
                 !e.metaKey &&
                 !text &&
-                (service === 'discord' || service === 'sneedchat' || service === 'matrix' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'googlechat' || service === 'xmpp' || service === 'signal')
+                (service === 'discord' || service === 'sneedchat' || service === 'matrix' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'googlechat' || service === 'slack' || service === 'xmpp' || service === 'signal')
               ) {
                 const last = store.lastEditableOwn(buffer.id)
                 if (last) {
@@ -1502,7 +1548,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
             messages at all: Discord's flag and base64 waveform, and Matrix's
             MSC3245 marker with integers. The daemon speaks both from one
             recording, so this is the same button either way. */}
-        {!thread && (service === 'discord' || service === 'matrix' || service === 'telegram' || service === 'xmpp' || service === 'signal' || service === 'googlechat') && <VoiceRecorder bufferId={buffer.id} />}
+        {!thread && (service === 'discord' || service === 'matrix' || service === 'telegram' || service === 'xmpp' || service === 'signal' || service === 'googlechat' || service === 'slack') && <VoiceRecorder bufferId={buffer.id} />}
 
         {/* Sending is the one thing the box does that its own Enter does not
             say, so it is only drawn when there is something to send. */}
@@ -1513,6 +1559,13 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
         )}
        </div>
       </div>
+
+      {thread && service === 'slack' && buffer.kind === 'channel' && !buffer.readOnly && (
+        <label className="check-row small muted composer-also">
+          <input type="checkbox" checked={toChannel} disabled={staged.length > 0} onChange={(e) => setToChannel(e.target.checked)} />
+          Also send to #{bufferDisplayName(buffer.name)}
+        </label>
+      )}
 
       {!thread && buffer.slowmodeSecs && buffer.slowmodeSecs > 0 && (
         <SlowmodeBar bufferId={buffer.id} seconds={buffer.slowmodeSecs} />
@@ -1535,6 +1588,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
         />
       )}
 
+      {filming && <VideoClip onTake={stage} onClose={() => setFilming(false)} />}
       {polling && <PollComposer bufferId={buffer.id} onClose={() => setPolling(false)} />}
       {storying && <StoryComposer bufferId={buffer.id} onClose={() => setStorying(false)} />}
       {sharingContact && <ContactCardComposer bufferId={buffer.id} onClose={() => setSharingContact(false)} />}

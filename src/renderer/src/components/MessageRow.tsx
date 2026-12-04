@@ -1,3 +1,4 @@
+import { isDeepLink } from '../../../shared/deeplink'
 import { SneedchatInvite } from './SneedchatInvite'
 import { steamRoomIds } from '../lib/steamchat'
 import { isRoomEvent } from '../lib/searchmarks'
@@ -16,7 +17,7 @@ import { isPlainEmoji } from '../lib/recents'
 import { KickEventCard, NotificationCard, isKickEvent } from './KickEventCard'
 import { InviteCard } from './InviteCard'
 import { COMMON_EMOJI, EmojiPicker, readRecent, type StickerEntry } from './EmojiPicker'
-import { isLocalIrcId, reactionLabel, reactorsSentence, sneedchatReactionOf } from '../lib/reactions'
+import { isLocalIrcId, reactionLabel, reactorsSentence, sneedchatReactionOf, serviceEmojiOf } from '../lib/reactions'
 import { UploadMeter } from './UploadMeter'
 import { RichText } from '../lib/richtext'
 import { ReplyBody } from './ReplyBody'
@@ -109,6 +110,8 @@ const ROLE_WORDS: Record<string, string> = ((): Record<string, string> => {
     'shared-chat': 'SHARED',
     // A cheer: bits sent with the message.
     cheer: 'BITS',
+    // Slack Connect's: somebody of another organisation.
+    external: 'EXTERNAL',
     // Discord's mark on a bot or application, and on one Discord has verified.
     app: 'BOT',
     // What Discord's own account sends, so a message that claims to be from Discord can be told from one that is.
@@ -396,6 +399,8 @@ function MessageRowBody({
     )
   }
   const mattermostSaved = useChat((s) => (s.mattermostSaved[bufferId.split('|')[0]] ?? []).includes(message.id))
+  const slackOwnApps = useChat((s) => s.slackWorkspaces[bufferId.split('|')[0]]?.can?.ownApps !== false)
+  const slackSaved = useChat((s) => (s.slackSaved[bufferId.split('|')[0]] ?? []).includes(message.id))
   const { menu, open, close } = useContextMenu()
   // Which picture or video the right click was on, if it was on one: the menu then offers to hide it.
   const mediaClicked = useRef<string | null>(null)
@@ -494,7 +499,7 @@ function MessageRowBody({
   // Discord, Sneedchat and Matrix support editing and deleting your own
   // messages; IRC has no such concept.
   const canEditDelete =
-    !!message.isOwn && (service === 'discord' || service === 'sneedchat' || service === 'matrix' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'googlechat' || service === 'xmpp' || service === 'signal')
+    !!message.isOwn && (service === 'discord' || service === 'sneedchat' || service === 'matrix' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'googlechat' || service === 'slack' || service === 'xmpp' || service === 'signal')
   const beginEdit = (): void => {
     setDraft(message.body)
     setEditing(true)
@@ -503,7 +508,7 @@ function MessageRowBody({
   // server gave an id - a reaction names its message by that id.
   // Sneedchat where the room lets this account react (a guest or a muted member may not).
   const canReact =
-    service === 'discord' || service === 'matrix' || service === 'steam' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'googlechat' || service === 'xmpp' || service === 'signal' ||
+    service === 'discord' || service === 'matrix' || service === 'steam' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'googlechat' || service === 'slack' || service === 'xmpp' || service === 'signal' ||
     (service === 'sneedchat' && sneedchatMayReact) ||
     (service === 'irc' && ircReactions && !isLocalIrcId(message.id))
   // Steam's stickers, asked for when the reaction picker opens: it reacts with them too.
@@ -631,7 +636,7 @@ function MessageRowBody({
           isSneedchat,
           smilies: smilieIndex,
           channels,
-          markdownEscapes: service === 'discord' || service === 'fluxer' || service === 'mattermost',
+          markdownEscapes: service === 'discord' || service === 'fluxer' || service === 'mattermost' || service === 'slack',
           xmppStyling: service === 'xmpp',
           // Only IRC's own traffic is drawn with IRC's codes. Elsewhere they
           // are stripped, which is what the formatter does when not told.
@@ -745,10 +750,10 @@ function MessageRowBody({
         ] as MenuEntry[])
       : []),
     // Sending somebody else's message on. Only where the service has a real
-    // forward: Discord's and Telegram's carry the original itself, and
+    // forward: Discord's, Slack's and Telegram's carry the original itself, and
     // Matrix's sends its content again, the same upload and formatting.
     // Anywhere else it would be a copy posted as you, which is not a forward.
-    ...((service === 'discord' || service === 'matrix' || service === 'telegram') && !isSystem && message.id
+    ...((service === 'discord' || service === 'matrix' || service === 'telegram' || (service === 'slack' && slackOwnApps)) && !isSystem && message.id
       ? ([{ label: 'Forward…', icon: 'forward', onClick: () => setForwarding(true) }] as MenuEntry[])
       : []),
     // A post kept for later on the account (Mattermost's Saved), and acknowledging one whose sender asked for it.
@@ -778,13 +783,37 @@ function MessageRowBody({
             : [])
         ] as MenuEntry[])
       : []),
-    // Every answer on Mattermost is a thread: the post's own, opened beside the channel to read and answer there.
-    ...(service === 'mattermost' && !isSystem && !inThread && message.id
+    // Slack's "Later", and the message's own link in Slack (to share, or to open in Slack).
+    ...(service === 'slack' && !isSystem && message.id
+      ? ([
+          {
+            label: slackSaved ? 'Remove from Later' : 'Save for later',
+            icon: slackSaved ? 'bookmark_remove' : 'bookmark_add',
+            onClick: () =>
+              void window.moho
+                .rpc('slack', { action: 'setSaved', bufferId, messageId: message.id, saved: !slackSaved })
+                .then(() => store.toast('info', slackSaved ? 'Removed from Later' : 'Saved for later'))
+                .catch((e: Error) => store.toast('error', e.message))
+          },
+          {
+            label: 'Copy link to message',
+            icon: 'link',
+            onClick: () =>
+              void window.moho
+                .rpc<{ url: string }>('slack', { action: 'permalink', bufferId, messageId: message.id })
+                .then((r) => navigator.clipboard.writeText(r.url))
+                .then(() => store.toast('info', 'Link copied'))
+                .catch((e: Error) => store.toast('error', e.message))
+          }
+        ] as MenuEntry[])
+      : []),
+    // Every answer on Mattermost and Slack is a thread: the message's own, opened beside the channel to read and answer there.
+    ...((service === 'mattermost' || service === 'slack') && !isSystem && !inThread && message.id
       ? ([
           {
             label: 'Reply in thread',
             icon: 'forum',
-            onClick: () => void store.openThreadPanel(bufferId, message.replyTo?.thread ? message.replyTo.id : message.id)
+            onClick: () => void store.openThreadPanel(bufferId, message.replyTo?.thread ? message.replyTo.id : (message.replyTo?.threadRoot ?? message.id))
           }
         ] as MenuEntry[])
       : []),
@@ -818,7 +847,7 @@ function MessageRowBody({
     // rather than gated on a power level read here: the server decides, and
     // it refuses in words worth showing - hiding the action from somebody who
     // could have used it is the worse mistake.
-    ...((service === 'matrix' || service === 'discord' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost') && !isSystem
+    ...((service === 'matrix' || service === 'discord' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'slack') && !isSystem
       ? ([
           {
             label: pinned ? 'Unpin from this conversation' : 'Pin to this conversation',
@@ -1527,12 +1556,25 @@ function MessageRowBody({
                   )}
                   <button
                     type="button"
+                    className="icon-button"
+                    title="Join with video"
+                    disabled={!(embed.cta?.url ?? embed.url)}
+                    onClick={() => {
+                      const link = embed.cta?.url ?? embed.url
+                      const acctId = store.getSnapshot().buffers.find((b) => b.id === bufferId)?.accountId
+                      if (link) void store.joinGoogleMeetCall(bufferId, link, acctId, true)
+                    }}
+                  >
+                    <Icon name="videocam" size={16} />
+                  </button>
+                  <button
+                    type="button"
                     className="button primary invite-card-join"
                     disabled={!(embed.cta?.url ?? embed.url)}
                     onClick={() => {
                       const link = embed.cta?.url ?? embed.url
                       const acctId = store.getSnapshot().buffers.find((b) => b.id === bufferId)?.accountId
-                      if (link) void window.moho.openMeetCall(link, acctId)
+                      if (link) void store.joinGoogleMeetCall(bufferId, link, acctId, false)
                     }}
                   >
                     {embed.cta?.label || 'Join'}
@@ -1567,7 +1609,8 @@ function MessageRowBody({
                     href={embed.url}
                     onClick={(ev) => {
                       ev.preventDefault()
-                      void window.moho.openExternal(embed.url!)
+                      if (isDeepLink(embed.url!)) store.followDeepLink(embed.url!)
+                      else void window.moho.openExternal(embed.url!)
                     }}
                   >
                     {embed.title}
@@ -1611,7 +1654,13 @@ function MessageRowBody({
                   type="button"
                   className={classes('rich-embed-cta', embed.color === 0xda373c && 'danger')}
                   disabled={!embed.cta.url}
-                  onClick={() => embed.cta?.url && (embed.cta.url.startsWith('moho:jump') ? jumpTo(embed.cta.url) : void window.moho.openExternal(embed.cta.url))}
+                  onClick={() => {
+                    const target = embed.cta?.url
+                    if (!target) return
+                    if (target.startsWith('moho:jump')) jumpTo(target)
+                    else if (isDeepLink(target)) store.followDeepLink(target)
+                    else void window.moho.openExternal(target)
+                  }}
                 >
                   {embed.cta.label}
                 </button>
@@ -1627,7 +1676,11 @@ function MessageRowBody({
                   src={media(embed.imageUrl)}
                   alt=""
                   loading="lazy"
-                  onClick={() => embed.url && void window.moho.openExternal(embed.url)}
+                  onClick={() => {
+                    if (!embed.url) return
+                    if (isDeepLink(embed.url)) store.followDeepLink(embed.url)
+                    else void window.moho.openExternal(embed.url)
+                  }}
                 />
               )}
               {embedMedia.claimed.has(i) && (
@@ -2117,8 +2170,8 @@ function ReactionEmoji({ emoji }: { emoji: string }): JSX.Element {
   // Kiwi Farms', held with the site's name for it and the picture the daemon cached.
   const sneed = sneedchatReactionOf(emoji)
   if (sneed) return sneed.path ? <img className="reaction-emoji" src={media(sneed.path)} alt={sneed.title || sneed.code} /> : <span>{sneed.title || sneed.code}</span>
-  const stoat = emoji.match(/^\[(?:stoat|fluxer):emoji:([A-Za-z0-9_]{1,32}):(file:\/\/[^\]\s]*[\\/](?:stoat|fluxer)-media[\\/][A-Za-z0-9._-]+)\]$/)
-  if (stoat) return <img className="reaction-emoji" src={media(stoat[2])} alt={stoat[1]} />
+  const own = serviceEmojiOf(emoji)
+  if (own) return <img className="reaction-emoji" src={media(own.path)} alt={own.name} />
   const custom = emoji.match(/^<?a?:?([A-Za-z0-9_~]{2,32}):(\d+)>?$/)
   if (!custom) return <span>{emoji}</span>
   return <img className="reaction-emoji" src={media(discordEmojiUrl(custom[2]))} alt={custom[1]} />

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isDeepLink, isTelegramLink, parseDeepLink, stoatInviteCode, isSignalGroupLink, isSignalCallLink } from './deeplink'
+import { isDeepLink, isTelegramLink, parseDeepLink, stoatInviteCode, isSignalGroupLink, isSignalCallLink, parseGoogleChatLink, parseGoogleMeetLink } from './deeplink'
 
 describe('a Telegram link', () => {
   it('is what the View in Telegram button of a post opens, and what a message says', () => {
@@ -109,5 +109,45 @@ describe('a Signal group link', () => {
     expect(isSignalGroupLink('http://signal.group/#CjQKIAAAAAAA')).toBe(false)
     expect(isSignalGroupLink('sgnl://signal.group/#CjQKIAAAAAAA')).toBe(false)
     expect(isSignalGroupLink('https://example.com/#CjQKIAAAAAAA')).toBe(false)
+  })
+})
+
+describe('Google Chat and Google Meet links', () => {
+  it('parses Google Chat Space, DM, and message links', () => {
+    expect(parseDeepLink('https://chat.google.com/room/AAQAbCdEfGh')).toEqual({
+      service: 'googlechat',
+      kind: 'space',
+      id: 'AAQAbCdEfGh',
+      messageId: undefined,
+      url: 'https://chat.google.com/room/AAQAbCdEfGh'
+    })
+    expect(parseDeepLink('https://chat.google.com/u/0/app/chat/AAQAbCdEfGh/msg_1234')).toEqual({
+      service: 'googlechat',
+      kind: 'chat',
+      id: 'AAQAbCdEfGh',
+      messageId: 'msg_1234',
+      url: 'https://chat.google.com/u/0/app/chat/AAQAbCdEfGh/msg_1234'
+    })
+    expect(parseDeepLink('https://mail.google.com/chat/u/0/#chat/space/AAQAbCdEfGh')).toEqual({
+      service: 'googlechat',
+      kind: 'space',
+      id: 'AAQAbCdEfGh',
+      messageId: undefined,
+      url: 'https://mail.google.com/chat/u/0/#chat/space/AAQAbCdEfGh'
+    })
+    expect(parseGoogleChatLink('https://chat.google.com/')).toBeNull()
+    expect(parseGoogleChatLink('https://example.com/room/AAQAbCdEfGh')).toBeNull()
+  })
+
+  it('parses Google Meet call links', () => {
+    expect(isDeepLink('https://meet.google.com/abc-defg-hij')).toBe(true)
+    expect(parseDeepLink('https://meet.google.com/abc-defg-hij')).toEqual({
+      service: 'googlemeet',
+      code: 'abc-defg-hij',
+      url: 'https://meet.google.com/abc-defg-hij'
+    })
+    expect(parseGoogleMeetLink('https://meet.google.com/lookup/teamstandup')?.code).toBe('lookup/teamstandup')
+    expect(parseGoogleMeetLink('https://meet.google.com/')).toBeNull()
+    expect(parseGoogleMeetLink('http://meet.google.com/abc-defg-hij')).toBeNull()
   })
 })

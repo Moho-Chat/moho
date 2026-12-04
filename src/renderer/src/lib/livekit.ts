@@ -38,6 +38,10 @@ export interface SfuParticipant {
   userId: string
   stream: MediaStream
   hasVideo: boolean
+  /** Said by a service that knows; measured from the stream where it does not say. */
+  speaking?: boolean
+  /** Heard and not drawn: a call whose voices come mixed into one. */
+  soundOnly?: boolean
 }
 
 /**
@@ -79,6 +83,10 @@ export interface SfuHandlers {
    *  a call held on one - being alone in it is still being in it. */
   onConnected: (connected: boolean) => void
   onError: (message: string) => void
+  /** Somebody reacted, by the emoji's name on the service. */
+  onReaction?: (userId: string, emoji: string) => void
+  /** What somebody is saying, written down: said again as it is put right, and `done` once it is. */
+  onCaption?: (id: string, userId: string, text: string, done: boolean) => void
 }
 
 /**

@@ -15,6 +15,7 @@ import { NickList } from './components/NickList'
 import { ColumnResizer, useColumnWidth } from './components/ColumnResizer'
 import { ThreadPanel } from './components/ThreadPanel'
 import { InvitePanel } from './components/InvitePanel'
+import { SlackSignedIn } from './components/SlackSignedIn'
 import { SteamFriendDialogs } from './components/SteamFriendDialogs'
 import { VerificationDialog } from './components/VerificationDialog'
 import { ProfileCard } from './components/ProfileCard'
@@ -392,6 +393,7 @@ export default function App(): JSX.Element {
           request nobody can answer. */}
       <VerificationDialog />
       <SteamFriendDialogs />
+      <SlackSignedIn />
 
       {/* Over everything: a call arrives while you are looking elsewhere. */}
       <IncomingCallPanel />

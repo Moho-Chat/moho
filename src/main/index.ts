@@ -29,17 +29,20 @@ import { Prefs } from './prefs'
 import { Notifier } from './notifications'
 import { IdleWatcher } from './idle'
 import { NOTHING_WAITING, PAUSED_FOREVER, isPaused, pauseEnd, trayIconFile, trayMenu, trayTooltip, type TrayMode, type TrayState, type TrayStatus, type TrayWaiting } from './tray'
-import { browserLogin, LOGIN_FLOWS, mattermostFlow, rocketchatSsoLogin } from './browser-login'
+import { browserLogin, LOGIN_FLOWS, mattermostFlow, rocketchatSsoLogin, slackSignIn } from './browser-login'
 import { googleSignIn } from './google-signin'
+import { registerGoogleMeetBridge } from './google-meet'
 import { feedTwitchSignIn, twitchSignIn } from './twitch-signin'
 import { answerIntegrity, mintIntegrity } from './twitch-integrity'
 import { EDIT_ACTIONS, IPC, POPOUT_FLAG, UI_SHOTS_FLAG, type EditAction, type EditMenuRequest, type PopoutState } from '../shared/ipc'
 import { clearnetLinks } from '../shared/clearnet'
 import { readCapped, pictureNamedIn } from './imagepage'
 import { DEEP_LINK_SCHEMES, isDeepLink } from '../shared/deeplink'
-import { allowPickedFile, allowRoot, attachmentName, installMediaHandler, isCachedFile, registerMediaScheme } from './media-protocol'
+import { allowPickedFile, allowRoot, attachmentName, installMediaHandler, isAllowed, isCachedFile, isInCacheFolder, isPickedFile, isRemotePath, registerMediaScheme } from './media-protocol'
+import { PathGrants, rendererRefusal, type PathRules } from './rpc-guard'
 import { installScreenShare } from './screenshare'
-import { defaultDownloadDir, readMedia, saveMedia, uniquePath } from './downloads'
+import { defaultDownloadDir, localPath, readMedia, saveMedia, uniquePath } from './downloads'
+import { isRemoteFileUrl } from './remote-path'
 import {
   Anonymizer,
   buildLogExport,
@@ -167,6 +170,34 @@ const popouts = new Map<string, BrowserWindow>()
 
 let tray: Tray | null = null
 let prefs: Prefs
+
+/** Files and folders the person chose this session, for what the window may ask of the daemon (#346). */
+const pathGrants = new PathGrants()
+
+/** Where main saves downloads and log exports: the folder chosen in Settings, or the system's own. */
+function downloadsFolder(): string {
+  return String(prefs.get('downloads.directory', '') || defaultDownloadDir(app.getPath('downloads')))
+}
+
+const pathRules: PathRules = {
+  readable: (file) => isPickedFile(file) || isInCacheFolder(file),
+  savable: (file) => pathGrants.isSavePath(file),
+  writableFolder: (dir) => pathGrants.isFolder(dir) || pathGrants.same(dir, downloadsFolder())
+}
+
+/**
+ * Whether the window may have main read this media source: a link is fetched (and a moho-media one goes through
+ * the guarded scheme), but a local file only if the daemon cached it, the person chose it, or it is the app's own.
+ */
+function mayReadLocal(source: unknown): boolean {
+  if (typeof source !== 'string') return false
+  try {
+    const local = localPath(source)
+    return local === null || isAllowed(local) || isCachedFile(local)
+  } catch {
+    return false
+  }
+}
 let nobilis: NobilisProcess
 let client: NobilisClient
 let signalCalls: SignalCalls
@@ -945,6 +976,12 @@ function wireIpc(): void {
   })
   ipcMain.on(IPC.signalCallFrame, (_e, width: number, height: number, rgba: Uint8Array) => signalCalls.sendFrame(width, height, rgba))
   ipcMain.handle(IPC.rpc, async (_e, method: string, params: Record<string, unknown>) => {
+    // The window's calls, not main's own: those go to the client directly. See rpc-guard.
+    const refusal = rendererRefusal(method, params, pathRules)
+    if (refusal) {
+      log.warn(`rpc: refused the window's ${typeof method === 'string' ? method : 'call'}: ${refusal}`)
+      return { ok: false, error: refusal }
+    }
     try {
       return { ok: true, result: await client.request(method, params) }
     } catch (err) {
@@ -993,7 +1030,16 @@ function wireIpc(): void {
   })
 
   ipcMain.handle(IPC.prefsGetAll, () => prefs.all())
-  ipcMain.handle(IPC.prefsSet, (e, key: string, value: unknown) => applyPref(key, value, e.sender))
+  ipcMain.handle(IPC.prefsSet, (e, key: string, value: unknown) => {
+    // Where main itself saves downloads and log exports: a folder the person chose, or back to the default.
+    if (key === 'downloads.directory' && value !== '' && value !== undefined && value !== null) {
+      if (typeof value !== 'string' || !(pathGrants.isFolder(value) || pathGrants.same(value, String(prefs.get('downloads.directory', ''))))) {
+        log.warn('prefs: refused a downloads folder the window did not have chosen')
+        return
+      }
+    }
+    applyPref(key, value, e.sender)
+  })
 
   // The window says what status its accounts are at, for the tray's menu to check.
   ipcMain.on(IPC.trayStatus, (_e, statuses: Record<string, string>, offered: string[], shown: string | null, invisibleName: string) => {
@@ -1148,124 +1194,8 @@ function wireIpc(): void {
     void win.loadURL(`data:text/html;charset=utf-8;base64,${Buffer.from(html, 'utf8').toString('base64')}`)
   })
 
-  // Opens a Google Meet call internally inside a Moho BrowserWindow, pre-populated with the Google Chat account's
-  // session cookies so the user joins as their signed-in account with camera/mic/screen-share permissions ready.
-  const meetWindows = new Map<string, BrowserWindow>()
-  ipcMain.handle(IPC.openMeetCall, async (_e, rawUrl: unknown, accountId?: unknown) => {
-    if (typeof rawUrl !== 'string') return
-    let parsed: URL
-    try {
-      parsed = new URL(rawUrl)
-    } catch {
-      return
-    }
-    if (parsed.protocol !== 'https:' || parsed.hostname !== 'meet.google.com') return
-
-    const key = parsed.pathname.replace(/\/+$/, '') || '/new'
-    const existing = key !== '/new' ? meetWindows.get(key) : undefined
-    if (existing && !existing.isDestroyed()) {
-      if (existing.isMinimized()) existing.restore()
-      existing.focus()
-      return
-    }
-
-    const acct = typeof accountId === 'string' && accountId.startsWith('googlechat:') ? accountId : undefined
-    const partition = acct ? `persist:googlemeet-${acct.replace(/[^a-zA-Z0-9_-]/g, '_')}` : 'persist:googlemeet'
-    const ses = session.fromPartition(partition)
-
-    let userAgent =
-      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36'
-    if (acct) {
-      try {
-        const res = (await client.request('googlechat', { action: 'sessionCookies', accountId: acct })) as {
-          cookies?: Record<string, string>
-          userAgent?: string
-        }
-        if (res?.userAgent && !res.userAgent.includes('Electron')) {
-          userAgent = res.userAgent
-        }
-        if (res?.cookies) {
-          for (const [name, value] of Object.entries(res.cookies)) {
-            if (!name || !value) continue
-            const secure = name.startsWith('__Secure-') || name.startsWith('__Host-')
-            const hostOnly = name.startsWith('__Host-')
-            try {
-              await ses.cookies.set({
-                url: 'https://meet.google.com/',
-                name,
-                value,
-                domain: hostOnly ? undefined : '.google.com',
-                path: '/',
-                secure: secure || true,
-                sameSite: 'no_restriction'
-              })
-            } catch {
-              // Skip any cookie Chromium rejects for domain/prefix mismatch.
-            }
-          }
-        }
-      } catch {
-        // Proceed even if daemon cookie lookup fails; Meet still loads in-app.
-      }
-    }
-
-    const allowedPerms = new Set([
-      'media',
-      'mediaKeySystem',
-      'display-capture',
-      'notifications',
-      'clipboard-sanitized-write',
-      'fullscreen',
-      'speaker-selection'
-    ])
-    ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
-      const origin = details.requestingUrl || ''
-      const isMeet = origin.startsWith('https://meet.google.com') || origin.startsWith('https://chat.google.com')
-      callback(isMeet && allowedPerms.has(permission))
-    })
-    ses.setPermissionCheckHandler((_wc, permission, origin) => {
-      const isMeet = origin.startsWith('https://meet.google.com') || origin.startsWith('https://chat.google.com')
-      return isMeet && allowedPerms.has(permission)
-    })
-
-    const win = new BrowserWindow({
-      width: 1120,
-      height: 760,
-      minWidth: 640,
-      minHeight: 480,
-      autoHideMenuBar: true,
-      backgroundColor: '#202124',
-      icon: resourcePath('icons', 'moho.png'),
-      title: 'Google Meet',
-      webPreferences: {
-        session: ses,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true
-      }
-    })
-    if (key !== '/new') {
-      meetWindows.set(key, win)
-      win.on('closed', () => {
-        if (meetWindows.get(key) === win) meetWindows.delete(key)
-      })
-    }
-    win.webContents.setUserAgent(userAgent)
-    win.webContents.setWindowOpenHandler(({ url }) => {
-      try {
-        const u = new URL(url)
-        if (u.protocol === 'https:' && (u.hostname === 'meet.google.com' || u.hostname.endsWith('.google.com'))) {
-          void win.loadURL(url)
-          return { action: 'deny' }
-        }
-      } catch {
-        // ignore invalid URLs
-      }
-      if (/^(https?|mailto):/i.test(url)) shell.openExternal(url)
-      return { action: 'deny' }
-    })
-    void win.loadURL(parsed.toString(), { userAgent })
-  })
+  // Bridges Google Meet / Huddle calls headlessly into moho's own CallStage instead of opening the Meet website.
+  registerGoogleMeetBridge(client)
 
   // Where to write something the app is about to produce - a key export, so
   // far. Separate from pickFile because the two dialogs ask opposite
@@ -1274,8 +1204,11 @@ function wireIpc(): void {
   ipcMain.handle(IPC.pickSavePath, async (e, suggested?: string) => {
     const parent = callerWindow(e) ?? mainWindow
     if (!parent) return null
-    const res = await dialog.showSaveDialog(parent, { defaultPath: suggested })
-    return res.canceled || !res.filePath ? null : res.filePath
+    const res = await dialog.showSaveDialog(parent, { defaultPath: typeof suggested === 'string' ? suggested : undefined })
+    if (res.canceled || !res.filePath) return null
+    // The one place the window may then have the daemon write to (an account or key backup, a contact list).
+    pathGrants.grantSavePath(res.filePath)
+    return res.filePath
   })
 
   // A file someone sent - a document, an archive, anything that is not drawn - saved where the person chooses. Saved,
@@ -1290,6 +1223,8 @@ function wireIpc(): void {
     } catch {
       return 'refused'
     }
+    // Refused before existsSync: asking whether a network path exists is what connects to it (#345).
+    if (isRemotePath(cached)) return 'refused'
     if (!fs.existsSync(cached)) return 'missing'
     if (!isCachedFile(cached)) return 'refused'
     const parent = callerWindow(e) ?? mainWindow
@@ -1335,7 +1270,17 @@ function wireIpc(): void {
     const res = await dialog.showOpenDialog(parent, {
       properties: ['openDirectory', 'createDirectory']
     })
-    return res.canceled ? null : res.filePaths[0]
+    if (res.canceled || !res.filePaths[0]) return null
+    // Somewhere the window may then have files written: downloads, DCC transfers, an export.
+    pathGrants.grantFolder(res.filePaths[0])
+    return res.filePaths[0]
+  })
+
+  // A file dropped on a window, as the preload found it from the drop itself. Only the preload sends this, and only
+  // with a path the OS gave for a file the person dragged in: the page has no way to send on this channel.
+  ipcMain.on(IPC.droppedFile, (e, file: unknown) => {
+    if (typeof file === 'string' && file && path.isAbsolute(file) && !isRemotePath(file)) allowPickedFile(file)
+    e.returnValue = null
   })
 
   // Where downloads land when the user hasn't chosen somewhere. Electron
@@ -1344,11 +1289,12 @@ function wireIpc(): void {
   // defaultDownloadDir.
   ipcMain.handle(IPC.defaultDownloadDir, () => defaultDownloadDir(app.getPath('downloads')))
 
-  ipcMain.handle(IPC.downloadMedia, async (_e, source: string, filename?: string) =>
-    saveMedia(
-      source,
+  ipcMain.handle(IPC.downloadMedia, async (_e, source: string, filename?: string) => {
+    if (!mayReadLocal(source)) return { error: 'that file is not one moho fetched or you chose' }
+    return saveMedia(
+      String(source),
       filename,
-      String(prefs.get('downloads.directory', '') || defaultDownloadDir(app.getPath('downloads'))),
+      downloadsFolder(),
       // Electron's net rather than global fetch: it follows the app's own
       // proxy and certificate settings, which a plain fetch would not.
       async (url) => {
@@ -1360,7 +1306,7 @@ function wireIpc(): void {
         }
       }
     )
-  )
+  })
 
   /**
    * Picks an image and keeps a copy as a rail entry's icon.
@@ -1438,6 +1384,17 @@ function wireIpc(): void {
     return null
   })
 
+  // A video recorded in the window. The name and the place are chosen here: the page only says what is in it.
+  ipcMain.handle(IPC.saveVideoClip, async (_e, webm: ArrayBuffer) => {
+    if (!(webm instanceof ArrayBuffer) || webm.byteLength === 0) throw new Error('nothing was recorded')
+    const dir = path.join(os.tmpdir(), 'moho-paste')
+    fs.mkdirSync(dir, { recursive: true })
+    const file = path.join(dir, `video_message-${Date.now()}.webm`)
+    await fsp.writeFile(file, Buffer.from(webm))
+    allowPickedFile(file)
+    return file
+  })
+
   // Putting something on the clipboard from here rather than through the
   // page's own `navigator.clipboard`, which wants a secure context and a
   // permission this app has no way to grant itself. Text only: the renderer
@@ -1452,6 +1409,9 @@ function wireIpc(): void {
   // wherever the picture lives.
   ipcMain.handle(IPC.copyImage, async (_e, source: string, dataUrl?: string) => {
     try {
+      if (!(typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) && !mayReadLocal(source)) {
+        return { error: 'that file is not one moho fetched or you chose' }
+      }
       const img =
         typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')
           ? nativeImage.createFromDataURL(dataUrl)
@@ -1472,6 +1432,8 @@ function wireIpc(): void {
   })
 
   ipcMain.handle(IPC.fileSize, async (_e, file: string) => {
+    // Not a network path: stat-ing one connects to it and offers the NetNTLM hash (#345).
+    if (isRemotePath(String(file))) return null
     try {
       const st = await fsp.stat(String(file))
       return st.isFile() ? st.size : null
@@ -1626,7 +1588,7 @@ function wireIpc(): void {
   ipcMain.handle(IPC.logsSave, async () => {
     try {
       const res = await collectLogs()
-      const dir = String(prefs.get('downloads.directory', '') || defaultDownloadDir(app.getPath('downloads')))
+      const dir = downloadsFolder()
       await fsp.mkdir(dir, { recursive: true })
       const target = uniquePath(path.join(dir, exportFilename()))
       await fsp.writeFile(target, res.text, 'utf8')
@@ -1707,6 +1669,29 @@ function wireIpc(): void {
       } catch (e) {
         return { ok: false, error: (e as Error).message }
       }
+    }
+    // Slack: every workspace signed in to on Slack's page becomes an account (or signs an existing one in again). The
+    // sessions go from that window straight to the daemon; only how many worked comes back.
+    if (service === 'slack') {
+      const outcome = await slackSignIn((m) => log.info(`[slack-signin] ${m}`))
+      if (!outcome.ok || !outcome.sessions || !outcome.cookie) return { ok: false, error: outcome.error }
+      let added = 0
+      let error = ''
+      for (const s of outcome.sessions) {
+        try {
+          await client.request('addSlackAccount', {
+            token: s.token,
+            cookie: outcome.cookie,
+            jar: outcome.jar ?? '',
+            ...(s.url ? { url: s.url } : {}),
+            ...(typeof options?.useTor === 'boolean' ? { useTor: options.useTor } : {})
+          })
+          added += 1
+        } catch (e) {
+          error = (e as Error).message
+        }
+      }
+      return added > 0 ? { ok: true, added } : { ok: false, error: error || 'Slack gave no workspace to add' }
     }
     // A Mattermost server is wherever the person says, so its flow is made for that server.
     const server = service === 'mattermost' && typeof options?.server === 'string' ? options.server : ''
@@ -1922,6 +1907,14 @@ app.whenReady().then(() => {
   // Rail icons somebody chose, copied here after being checked as images.
   allowRoot(path.join(app.getPath('userData'), 'group-icons'))
   installMediaHandler()
+  // No file:// request to another machine, from any page: Chromium opens file://host/share as a network path and
+  // Windows offers the person's NetNTLM hash to whoever runs it (#345). The page is a file:// page, so a `//host/x`
+  // that reached its markup would be exactly that request.
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['file://*/*'] }, (details, callback) => {
+    const cancel = isRemoteFileUrl(details.url)
+    if (cancel) log.warn('[media] refused a file:// request to another machine:', details.url)
+    callback({ cancel })
+  })
   installRoutedHandler((method, params) => client.request(method, params))
   // YouTube's player refuses to play (error 153) for an embedder it cannot
   // name, and a window loaded from a file sends no Referer at all. YouTube's

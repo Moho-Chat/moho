@@ -12400,6 +12400,68 @@ html[data-reduce-motion] *::after {
   flex: none;
 }
 
+/* Over a call's pictures: reactions, and what is being said. */
+.call-reactions {
+  position: absolute;
+  left: 18px;
+  bottom: 84px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+.call-reaction {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 4px 12px 4px 8px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 65%);
+}
+.call-reaction-emoji {
+  font-size: 22px;
+}
+.call-reaction img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+.call-react-row {
+  display: flex;
+  gap: 2px;
+  font-size: 20px;
+}
+.call-captions {
+  position: absolute;
+  left: 50%;
+  bottom: 80px;
+  z-index: 2;
+  max-width: 70%;
+  padding: 6px 12px;
+  border-radius: 8px;
+  transform: translateX(-50%);
+  background: rgb(0 0 0 / 75%);
+  pointer-events: none;
+}
+
+/* Recording a video message. */
+.video-clip {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  border-radius: var(--radius-m, 8px);
+}
+.video-clip.mirrored {
+  transform: scaleX(-1);
+}
+
+/* Under a Slack thread's box: the reply said in the channel too. */
+.composer-also {
+  padding: 6px var(--spacing-m) var(--spacing-s);
+}
+
 /* OMEMO: this device's verification code, and its link (selectable, so it can be copied). */
 .omemo-qr {
   display: flex;
@@ -14023,6 +14085,11 @@ span.tone-bad {
 .tool-details > summary {
   cursor: pointer;
   font-weight: var(--weight-medium);
+}
+
+.slack-tokens {
+  margin-top: var(--spacing-m);
+  align-items: flex-end;
 }
 
 .tool-details .plain-list {

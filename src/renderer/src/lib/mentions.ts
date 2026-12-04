@@ -42,6 +42,12 @@ export function mentionKeywords(service: string | undefined): MentionKeyword[] {
       ]
     case 'googlechat':
       return [{ word: 'all', detail: 'Notify everyone in this space' }]
+    case 'slack':
+      return [
+        { word: 'here', detail: 'Notify everyone active in this channel' },
+        { word: 'channel', detail: 'Notify everyone in this channel' },
+        { word: 'everyone', detail: 'Notify everyone in the workspace (#general only)' }
+      ]
     // Kick has no whole-chat mention, and IRC has no mentions at all - a nick
     // highlights because it appears in the line, not because of the "@".
     default:
@@ -70,6 +76,12 @@ export function mentionInsert(service: string | undefined, name: string, atLineS
  * query counts: typing "@" alone is somebody asking who is here, which is
  * exactly when the list is most useful.
  */
+/** A channel being named at the caret ("#gen"), where the service links channels by name (Slack), or null. */
+export function channelQuery(before: string): string | null {
+  const match = before.match(/(?:^|[\s(])#([^\s#]*)$/)
+  return match ? match[1] : null
+}
+
 export function mentionQuery(before: string): string | null {
   const match = before.match(/(?:^|[\s(])@([^\s@]*)$/)
   return match ? match[1] : null
@@ -119,7 +131,7 @@ export interface MentionTarget {
   detail?: string
   /** Roles carry their own colour, which is how people recognise them. */
   colour?: string
-  kind: 'member' | 'role' | 'keyword'
+  kind: 'member' | 'role' | 'keyword' | 'channel'
   /** Members only, for the picture. */
   userId?: string
   avatarUrl?: string

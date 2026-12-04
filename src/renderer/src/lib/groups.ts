@@ -142,7 +142,7 @@ export function disconnectedAccountIds(accounts: { id: string; disconnected?: bo
  * the selected group could be one with no tile, leaving a pane the user cannot
  * navigate away from.
  */
-export function visibleGroups(groups: BufferGroup[], buffers: BufferEntry[]): BufferGroup[] {
+export function visibleGroups<G extends RailGroup>(groups: G[], buffers: BufferEntry[]): G[] {
   const inGroup = new Map<string, number>()
   const inAccount = new Map<string, number>()
   for (const b of buffers) {
@@ -154,6 +154,8 @@ export function visibleGroups(groups: BufferGroup[], buffers: BufferEntry[]): Bu
     if (g.kind === 'dms') return false
     if (g.kind !== 'account') return true
     if ((inGroup.get(g.id) ?? 0) > 0) return true
+    // Everything of a Slack account's is under its workspace.
+    if (g.service === 'slack') return false
     return (inAccount.get(g.accountId) ?? 0) === 0
   })
 }
@@ -381,6 +383,42 @@ export function ancestorsOf(folders: RailFolder[], ref: string): string[] {
     at = parentOf(folders, folderRef(at.id))
   }
   return out
+}
+
+/**
+ * The folders showing their contents after `id` is clicked, given those that
+ * were. Any number can be open at once. Opening one opens the folders around
+ * it, so it shows; shutting one shuts what is open inside it. The rest are
+ * left as they were.
+ */
+export function toggleOpenFolder(folders: RailFolder[], open: string[], id: string): string[] {
+  if (!open.includes(id)) {
+    const add = [id, ...ancestorsOf(folders, folderRef(id))].filter((f) => !open.includes(f))
+    return [...open, ...add]
+  }
+  return open.filter((f) => f !== id && !ancestorsOf(folders, folderRef(f)).includes(id))
+}
+
+/** A Slack account's workspace, as the daemon says it: where it is on the rail, and the organisation it is part of. */
+export interface SlackWorkspace {
+  accountId: string
+  teamId: string
+  enterprise?: { id: string; name: string } | null
+  /** What the workspace's plan lets it do (backend/slack/features.rs): what is off is not offered. */
+  can?: Record<'groups' | 'shareDms' | 'shareChannels' | 'posting' | 'retention' | 'guests' | 'pairsOnly' | 'ownApps', boolean>
+}
+
+/** A folder for each Enterprise Grid organisation with more than one of its workspaces here, as Slack groups them. */
+export function organisationFolders(workspaces: SlackWorkspace[]): RailFolder[] {
+  const folders = new Map<string, RailFolder>()
+  for (const w of [...workspaces].sort((a, b) => a.accountId.localeCompare(b.accountId))) {
+    if (!w.enterprise?.id) continue
+    const id = `slack-org:${w.enterprise.id}`
+    const folder = folders.get(id) ?? { id, name: w.enterprise.name || 'Organisation', members: [] }
+    folder.members.push(`${w.accountId}|team:${w.teamId}`)
+    folders.set(id, folder)
+  }
+  return [...folders.values()].filter((f) => f.members.length > 1)
 }
 
 /**
@@ -732,6 +770,23 @@ export function foldTogether(
   return { order: orderFor(ordered, withSynced(next, synced), refs, layout.order), folders: next }
 }
 
+/**
+ * The one badge every Slack account shares. A Slack account is in a single workspace, so a badge each would be a folder
+ * around every tile.
+ */
+export const SLACK_BADGE_ID = 'account:slack'
+
+/** Whose badge a server is filed under: its account's, or the one its service shares. */
+const badgeOwner = (g: RailGroup): string => (g.service === 'slack' ? 'slack' : g.accountId)
+
+/** The groups with the Slack accounts' own entries replaced by the badge they share. */
+export function withSharedBadges(groups: RailGroup[]): RailGroup[] {
+  const first = groups.find((g) => g.kind === 'account' && g.service === 'slack')
+  if (!first) return groups
+  const badge: RailGroup = { ...first, id: SLACK_BADGE_ID, accountId: 'slack', name: 'Slack', iconUrl: undefined }
+  return groups.filter((g) => g === first || g.kind !== 'account' || g.service !== 'slack').map((g) => (g === first ? badge : g))
+}
+
 /** The folders with `head`'s badge given a folder of its own, if it has none yet. */
 export function withBadgeFolder(folders: RailFolder[], head: Pick<RailGroup, 'id' | 'name'>): RailFolder[] {
   if (folders.some((f) => f.head === head.id)) return folders
@@ -786,9 +841,17 @@ export function fileNewServers(
   const known = new Set(layout.order)
   for (const f of [...layout.folders, ...synced]) for (const m of f.members) known.add(m)
   let folders = layout.folders
+  if (folders.some((f) => f.head?.startsWith('account:slack:'))) {
+    // An earlier version gave each Slack account a badge of its own: what those held goes under the one there is now.
+    folders = folders.filter((f) => !f.head?.startsWith('account:slack:'))
+    const gone = new Set(layout.folders.filter((f) => !folders.includes(f)))
+    const refs = new Set([...gone].map((f) => folderRef(f.id)))
+    for (const f of gone) for (const m of f.members) known.delete(m)
+    folders = folders.map((f) => (f.members.some((m) => refs.has(m)) ? { ...f, members: f.members.filter((m) => !refs.has(m)) } : f))
+  }
   for (const g of groups) {
     if (g.kind !== 'guild' && g.kind !== 'space') continue
-    const head = groups.find((h) => h.kind === 'account' && h.accountId === g.accountId)
+    const head = groups.find((h) => h.kind === 'account' && h.accountId === badgeOwner(g))
     if (!head) continue
     // Every account with servers has its badge, even when all of them were
     // placed elsewhere: it is where they go back to.
@@ -822,7 +885,7 @@ export function badgesShown(groups: RailGroup[], shown: RailGroup[], given: Rail
       return !!child && !seen.has(inner) && (here.has(child.head ?? '') || holdsAny(child, seen))
     })
   }
-  const withServers = new Set(groups.filter((g) => g.kind === 'guild' || g.kind === 'space').map((g) => g.accountId))
+  const withServers = new Set(groups.filter((g) => g.kind === 'guild' || g.kind === 'space').map(badgeOwner))
   return groups.filter(
     (g) =>
       g.kind === 'account' &&

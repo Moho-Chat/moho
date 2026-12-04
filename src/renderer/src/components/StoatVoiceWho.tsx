@@ -28,7 +28,8 @@ export function StoatVoiceWho({
 
   useEffect(() => {
     setPowers({})
-    if (members.length === 0) return
+    // Nobody is moderated out of a Slack huddle from here.
+    if (members.length === 0 || accountId.startsWith('slack:')) return
     let alive = true
     void window.moho
       .rpc<VoiceModPowers>('getStoatPowers', { bufferId })
@@ -79,7 +80,7 @@ export function StoatVoiceWho({
             channelName={channelName}
             inChannel={inChannel}
             profileBufferId={bufferId}
-            supportsUserVolume
+            supportsUserVolume={service !== 'slack'}
             liveVideoStream={tile?.stream ?? null}
             streamPreviewKey={service === 'fluxer' && m.screen ? `${bufferId}|${m.userId}` : undefined}
             fetchStreamPreview={

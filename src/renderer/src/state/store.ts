@@ -1,4 +1,7 @@
 import { MattermostCall } from '../lib/mattermostcall'
+import { SlackHuddle } from '../lib/slackhuddle'
+import type { SlackWorkspace } from '../lib/groups'
+import { GoogleMeetCall } from '../lib/googlemeetcall'
 import type {
   SignalCallState,
   SignalGroupCallState,
@@ -44,7 +47,7 @@ import { listInvitations, type Invitation, type FileOffer } from '../lib/invitat
 import { ircNetworkFor } from '../lib/networks'
 import { parseDeepLink, type DeepLink, type IrcLink } from '../../../shared/deeplink'
 import { MatrixCalls, type CallMember, type MatrixCallEvent, type RingingCall } from '../lib/matrixcall'
-import { SfuCall, type SfuParticipant } from '../lib/livekit'
+import { SfuCall, type SfuHandlers, type SfuParticipant } from '../lib/livekit'
 import type { CallPhase } from '../lib/webrtc'
 import { Levels } from '../lib/levels'
 import { firstFrame, SCREEN_CHOICE_MS } from '../lib/capture'
@@ -121,6 +124,8 @@ export interface CallTile {
   self?: boolean
   muted?: boolean
   speaking?: boolean
+  /** Heard and not drawn (see SfuParticipant). */
+  soundOnly?: boolean
 }
 
 export interface ChatMessage extends Message {
@@ -665,6 +670,10 @@ export interface ChatState {
   mattermostServers: Record<string, MattermostServer>
   /** The posts each Mattermost account has saved, by account id. */
   mattermostSaved: Record<string, string[]>
+  /** The messages each Slack account has saved for later, by account id. */
+  slackSaved: Record<string, string[]>
+  /** Each Slack account's workspace, and the organisation it is part of. */
+  slackWorkspaces: Record<string, SlackWorkspace>
   /**
    * The pinned messages themselves, once somebody has asked for them. The ids
    * above say that something is pinned; these say what, for the banner over
@@ -698,6 +707,10 @@ export interface ChatState {
   signalGroupRings: SignalGroupRing[]
   /** The call put away without being hung up. */
   callMinimized: boolean
+  /** Reactions just made in the call, and what is being said in it where captions are on. */
+  callReactions: { key: number; name: string; emoji: string }[]
+  callCaptions: { id: string; name: string; text: string }[]
+  callCaptionsOn: boolean
   /** The call is drawn in a window of its own rather than over the conversation. */
   callPoppedOut: boolean
   /** The stream being watched is in a window of its own. */
@@ -811,6 +824,8 @@ export interface ChatState {
   activeInvitationKey: string
   /** A question asked about a Steam friend, waiting on an answer in a dialog. */
   steamDialog: { what: 'nickname' | 'remove' | 'block'; bufferId: string } | null
+  /** A Slack sign-in was just added, and its notice is not closed yet. */
+  slackSignedIn: boolean
   /**
    * The profile being shown, or null.
    *
@@ -943,6 +958,11 @@ const INITIAL: ChatState = {
   threadCounts: {},
   mattermostServers: {},
   mattermostSaved: {},
+  slackSaved: {},
+  slackWorkspaces: {},
+  callReactions: [],
+  callCaptions: [],
+  callCaptionsOn: false,
   pinnedRows: {},
   forumPages: {},
   discordFriends: {},
@@ -984,6 +1004,7 @@ const INITIAL: ChatState = {
   signalGroupLink: '',
   activeInvitationKey: '',
   steamDialog: null,
+  slackSignedIn: false,
   profile: null,
   profileAnchor: null,
   profileHover: false,
@@ -1294,7 +1315,7 @@ export class ChatStore {
   /** Who is talking in a call this window is holding. */
   private levels = new Levels()
   /** The Stoat call this window is in, which is held on a media server like Element's. */
-  private stoatCall: { sfu: SfuCall | MattermostCall; bufferId: string; people: SfuParticipant[]; local: MediaStream | null } | null = null
+  private stoatCall: { sfu: SfuCall | MattermostCall | GoogleMeetCall | SlackHuddle; bufferId: string; people: SfuParticipant[]; local: MediaStream | null } | null = null
   /**
    * The Discord screen share, while one is running.
    *
@@ -1726,6 +1747,16 @@ export class ChatStore {
           .then((saved) => this.set({ mattermostSaved: { ...this.state.mattermostSaved, [a.id]: saved.ids } }))
           .catch(() => {})
       }
+      for (const a of this.state.accounts.filter((x) => x.service === 'slack' && x.state === 'connected')) {
+        void window.moho
+          .rpc<{ ids: string[] }>('slack', { action: 'saved', accountId: a.id })
+          .then((saved) => this.set({ slackSaved: { ...this.state.slackSaved, [a.id]: saved.ids } }))
+          .catch(() => {})
+        void window.moho
+          .rpc<SlackWorkspace>('slack', { action: 'workspace', accountId: a.id })
+          .then((w) => this.set({ slackWorkspaces: { ...this.state.slackWorkspaces, [a.id]: w } }))
+          .catch(() => {})
+      }
       if (this.state.accounts.some((a) => a.service === 'fluxer')) {
         void window.moho
           .rpc<Record<string, { id: string; name: string; colour?: string; members: string[] }[]>>('fluxerGuildFolders')
@@ -1812,6 +1843,13 @@ export class ChatStore {
       } catch {
         // Not connected yet: the daemon's own push fills it in.
       }
+    }
+    // Slack's are channels and direct messages another organisation would share.
+    for (const account of this.state.accounts.filter((a) => a.service === 'slack' && a.state === 'connected')) {
+      await window.moho
+        .rpc<{ invites: MatrixInvite[] }>('slack', { action: 'invites', accountId: account.id })
+        .then((r) => this.set({ matrixInvites: { ...this.state.matrixInvites, [account.id]: r.invites } }))
+        .catch(() => {})
     }
     // Google Chat pending Space invitations & active Huddles.
     for (const account of this.state.accounts.filter((a) => a.service === 'googlechat' && a.state === 'connected')) {
@@ -1960,6 +1998,8 @@ export class ChatStore {
         await window.moho.rpc('answerTelegramSecretChat', { accountId, chatId: id, accept })
       } else if (invitation.service === 'signal') {
         await window.moho.rpc('signalAnswerRequest', { accountId, id, answer: accept ? 'accept' : 'delete' })
+      } else if (invitation.service === 'slack') {
+        await window.moho.rpc('slack', { action: 'answerInvite', accountId, id, accept })
       } else if (invitation.service === 'googlechat') {
         await window.moho.rpc('googlechat', { action: accept ? 'acceptInvite' : 'declineInvite', accountId, spaceId: id })
       } else if (invitation.service === 'steam') {
@@ -2075,6 +2115,10 @@ export class ChatStore {
   /** Asks what to do about a Steam friend, in a dialog. */
   askSteamFriend(what: 'nickname' | 'remove' | 'block', bufferId: string): void {
     this.set({ steamDialog: { what, bufferId } })
+  }
+
+  setSlackSignedIn(open: boolean): void {
+    this.set({ slackSignedIn: open })
   }
 
   closeSteamDialog(): void {
@@ -2610,6 +2654,8 @@ export class ChatStore {
   async declineCall(bufferId: string): Promise<void> {
     const call = this.callFor(bufferId)
     this.setRinging({ ...call, ringing: false })
+    // A huddle is not turned down, only not joined: it stops ringing here.
+    if (bufferId.startsWith('slack:')) return
     // A Signal call: turned down with RingRTC where it has the call, else only silenced here (answered on the phone).
     if (call.answerElsewhere) {
       if (this.state.signalCall?.callId === call.callId) void window.moho.signalCall('decline').catch(() => {})
@@ -2865,6 +2911,53 @@ export class ChatStore {
     const link = parseDeepLink(url)
     if (!link) {
       this.toast('error', 'That link is not one moho understands')
+      return
+    }
+
+    // A Google Chat Space, DM, or message link opens (or joins) that conversation inside moho.
+    if (link.service === 'googlechat') {
+      const account =
+        this.state.accounts.find((a) => a.service === 'googlechat' && a.state === 'connected') ??
+        this.state.accounts.find((a) => a.service === 'googlechat')
+      if (!account) {
+        this.toast('info', 'Add a Google Chat account to open that conversation here')
+        return
+      }
+      this.set({ activePanel: '' })
+      const existing = this.state.buffers.find(
+        (b) =>
+          b.accountId === account.id &&
+          (b.remoteId === `space:${link.id}` || b.remoteId === `dm:${link.id}` || b.remoteId === link.id)
+      )
+      if (existing) {
+        void this.selectBuffer(existing.id, true).then(() => {
+          if (link.messageId) void this.jumpToMessage(existing.id, link.messageId)
+        })
+        return
+      }
+      if (link.kind === 'space' || link.kind === 'chat') {
+        void this.joinAndOpen(account.id, `space:${link.id}`)
+      } else {
+        void this.joinAndOpen(account.id, link.id)
+      }
+      return
+    }
+
+    // A Google Meet / Huddle link joins the call inside moho's own CallStage.
+    if (link.service === 'googlemeet') {
+      const activeBuf = this.state.buffers.find((b) => b.id === this.state.activeBufferId)
+      const gcAccount =
+        (activeBuf?.accountId.startsWith('googlechat:')
+          ? this.state.accounts.find((a) => a.id === activeBuf.accountId)
+          : undefined) ??
+        this.state.accounts.find((a) => a.service === 'googlechat' && a.state === 'connected') ??
+        this.state.accounts.find((a) => a.service === 'googlechat')
+      const targetBufferId =
+        activeBuf?.id ??
+        (gcAccount ? this.state.buffers.find((b) => b.accountId === gcAccount.id)?.id : undefined) ??
+        this.state.buffers[0]?.id ??
+        ''
+      void this.joinGoogleMeetCall(targetBufferId, link.url, gcAccount?.id, false)
       return
     }
 
@@ -3579,7 +3672,7 @@ export class ChatStore {
   }
 
   /** Says something into a thread, rather than into the room around it. */
-  async sendToThread(body: string, attachment?: string | string[], spoilers?: string[]): Promise<void> {
+  async sendToThread(body: string, attachment?: string | string[], spoilers?: string[], toChannel = false): Promise<void> {
     const open = this.state.openThread
     if (!open || (!body.trim() && !attachment)) return
     const root = open.messages.find((m) => m.id === open.rootId)
@@ -3597,7 +3690,8 @@ export class ChatStore {
             id: open.rootId,
             from: root?.from ?? '',
             body: root?.body ?? '',
-            thread: true
+            thread: true,
+            toChannel
           },
       attachment,
       spoilers
@@ -4120,8 +4214,8 @@ export class ChatStore {
    */
   async joinStoatCall(bufferId: string, video: boolean): Promise<void> {
     const account = this.accountFor(bufferId)
-    if (account?.service === 'mattermost') {
-      await this.joinMattermostCall(bufferId)
+    if (account?.service === 'mattermost' || account?.service === 'slack') {
+      await this.joinOwnCall(bufferId, video)
       return
     }
     if (!account || (account.service !== 'stoat' && account.service !== 'fluxer')) return
@@ -4179,11 +4273,11 @@ export class ChatStore {
   }
 
   /**
-   * Joins (or starts) a Mattermost call: the Calls plugin's media server, reached by this window's own connection with
-   * the daemon carrying the signalling (lib/mattermostcall.ts). The call bar, tiles, mute and hang-up are the same as for
-   * Stoat's and Fluxer's calls.
+   * Joins (or starts) a Mattermost call - the Calls plugin's media server, reached by this window's own connection with
+   * the daemon carrying the signalling (lib/mattermostcall.ts) - or a Slack huddle (lib/slackhuddle.ts). The call bar,
+   * tiles, mute and hang-up are the same as for Stoat's and Fluxer's calls.
    */
-  async joinMattermostCall(bufferId: string): Promise<void> {
+  async joinOwnCall(bufferId: string, video: boolean): Promise<void> {
     const account = this.accountFor(bufferId)
     if (!account) return
     if (this.state.activeCall || this.stoatCall) {
@@ -4194,34 +4288,49 @@ export class ChatStore {
       callMinimized: false,
       activeCall: { accountId: account.id, bufferId, phase: 'connecting', video: false, muted: this.voiceSilenced(), sharingScreen: false, cameraOn: false, onServer: true }
     })
-    let wasConnected = false
-    const call = new MattermostCall(
-      bufferId,
-      {
-        onParticipants: (people) => {
-          if (this.stoatCall) this.stoatCall.people = people
-          this.set({})
-        },
-        onConnected: (connected) => {
-          if (!this.stoatCall) return
-          if (connected) wasConnected = true
-          if (!connected && wasConnected && this.state.activeCall?.bufferId === bufferId) {
-            void this.stoatCall.sfu.leave().catch(() => {})
-            this.stoatCall = null
-            this.levels.dispose()
-            this.set({ activeCall: null })
-            return
-          }
-          if (this.state.activeCall) this.set({ activeCall: { ...this.state.activeCall, phase: connected ? 'connected' : 'connecting' } })
-        },
-        onError: (message) => this.toast('error', message)
+    // A huddle says it stopped once and for good, connected or not.
+    let wasConnected = account.service === 'slack'
+    const handlers: SfuHandlers = {
+      onParticipants: (people) => {
+        if (this.stoatCall) this.stoatCall.people = people
+        this.set({})
       },
-      () => Object.fromEntries((this.state.stoatVoice[bufferId] ?? []).map((m) => [(m as StoatVoiceMember & { sessionId?: string }).sessionId ?? '', m.userId]))
-    )
+      onConnected: (connected) => {
+        if (!this.stoatCall) return
+        if (connected) wasConnected = true
+        if (!connected && wasConnected && this.state.activeCall?.bufferId === bufferId) {
+          void this.stoatCall.sfu.leave().catch(() => {})
+          this.stoatCall = null
+          this.levels.dispose()
+          this.set({ activeCall: null })
+          return
+        }
+        if (this.state.activeCall) this.set({ activeCall: { ...this.state.activeCall, phase: connected ? 'connected' : 'connecting' } })
+      },
+      onError: (message) => this.toast('error', message),
+      onReaction: (userId, emoji) => void this.showReaction(bufferId, this.stoatCallName(bufferId, userId), emoji),
+      onCaption: (id, userId, text, done) => {
+        const said = { id, name: this.stoatCallName(bufferId, userId), text }
+        const rest = this.state.callCaptions.filter((c) => c.id !== id)
+        this.set({ callCaptionsOn: true, callCaptions: [...rest, said].slice(-3) })
+        // Read, and gone: a line left up after it is said reads as being said now.
+        if (done) setTimeout(() => this.set({ callCaptions: this.state.callCaptions.filter((c) => c !== said) }), 8000)
+      }
+    }
+    this.set({ callReactions: [], callCaptions: [], callCaptionsOn: false })
+    const call =
+      account.service === 'slack'
+        ? new SlackHuddle(bufferId, handlers)
+        : new MattermostCall(bufferId, handlers, () =>
+            Object.fromEntries((this.state.stoatVoice[bufferId] ?? []).map((m) => [(m as StoatVoiceMember & { sessionId?: string }).sessionId ?? '', m.userId]))
+          )
     this.stoatCall = { sfu: call, bufferId, people: [], local: null }
     try {
-      await call.join(this.voiceSilenced())
+      if (call instanceof SlackHuddle) await call.join(this.voiceSilenced(), video)
+      else await call.join(this.voiceSilenced())
       if (this.stoatCall?.sfu === call) this.stoatCall.local = call.local
+      const current = this.state.activeCall as ChatState['activeCall']
+      if (current) this.set({ activeCall: { ...current, cameraOn: call.cameraOn } })
     } catch (e) {
       void call.leave().catch(() => {})
       this.stoatCall = null
@@ -4230,8 +4339,71 @@ export class ChatStore {
     }
   }
 
-  /** Starts a Google Chat Huddle / Meet call in a DM or Space and opens it internally inside Moho. */
-  async startGoogleChatHuddle(bufferId: string): Promise<void> {
+  /** Joins a Google Meet / Huddle URL inside moho's own CallStage (never opening the Meet website). */
+  async joinGoogleMeetCall(bufferId: string, url: string, accountId?: string, video = false): Promise<void> {
+    const buffer = this.state.buffers.find((b) => b.id === bufferId)
+    const acctId = accountId ?? buffer?.accountId
+    const account = acctId ? this.state.accounts.find((a) => a.id === acctId) : undefined
+    if (account?.useTor) {
+      this.toast('error', 'Calls are disabled while this account is routed through Tor.')
+      return
+    }
+    if (this.state.activeCall || this.stoatCall) {
+      this.toast('info', 'Leave the call you are in first')
+      return
+    }
+    const callBufferId = buffer?.id || bufferId || (acctId ? this.state.buffers.find((b) => b.accountId === acctId)?.id : '') || ''
+    this.set({
+      callMinimized: false,
+      activeCall: {
+        accountId: acctId ?? 'googlechat',
+        bufferId: callBufferId,
+        phase: 'connecting',
+        video,
+        muted: this.voiceSilenced(),
+        sharingScreen: false,
+        cameraOn: video,
+        onServer: true
+      }
+    })
+    let wasConnected = false
+    const call = new GoogleMeetCall({
+      onParticipants: (people) => {
+        if (this.stoatCall?.sfu === call) this.stoatCall.people = people
+        this.set({})
+      },
+      onConnected: (connected) => {
+        if (this.stoatCall?.sfu !== call) return
+        if (connected) wasConnected = true
+        if (!connected && (wasConnected || this.state.activeCall?.bufferId === callBufferId)) {
+          void call.leave().catch(() => {})
+          this.stoatCall = null
+          this.levels.dispose()
+          this.set({ activeCall: null })
+          return
+        }
+        if (this.state.activeCall) {
+          this.set({ activeCall: { ...this.state.activeCall, phase: connected ? 'connected' : 'connecting' } })
+        }
+      },
+      onError: (message) => this.toast('error', message)
+    })
+    this.stoatCall = { sfu: call, bufferId: callBufferId, people: [], local: null }
+    try {
+      await call.join(url, acctId, video, this.voiceSilenced())
+      if (this.stoatCall?.sfu === call) this.stoatCall.local = call.local
+      const current = this.state.activeCall as ChatState['activeCall']
+      if (current) this.set({ activeCall: { ...current, cameraOn: call.cameraOn } })
+    } catch (e) {
+      void call.leave().catch(() => {})
+      if (this.stoatCall?.sfu === call) this.stoatCall = null
+      this.set({ activeCall: null })
+      this.toast('error', `Couldn't join Google Meet: ${(e as Error).message}`)
+    }
+  }
+
+  /** Starts a Google Chat Huddle / Meet call in a DM or Space and joins it in moho's CallStage. */
+  async startGoogleChatHuddle(bufferId: string, video = false): Promise<void> {
     const buffer = this.state.buffers.find((b) => b.id === bufferId)
     if (!buffer || !buffer.accountId.startsWith('googlechat:')) return
     const account = this.state.accounts.find((a) => a.id === buffer.accountId)
@@ -4248,7 +4420,7 @@ export class ChatStore {
       if (r.huddle) {
         this.set({ googleChatHuddles: { ...this.state.googleChatHuddles, [bufferId]: r.huddle } })
         if (r.huddle.meetingUrl) {
-          void window.moho.openMeetCall(r.huddle.meetingUrl, buffer.accountId)
+          await this.joinGoogleMeetCall(bufferId, r.huddle.meetingUrl, buffer.accountId, video)
         }
       }
     } catch (e) {
@@ -4256,8 +4428,8 @@ export class ChatStore {
     }
   }
 
-  /** Joins an active Google Chat Huddle in a DM or Space inside Moho's internal Meet window. */
-  async joinGoogleChatHuddle(bufferId: string): Promise<void> {
+  /** Joins an active Google Chat Huddle in a DM or Space inside moho's CallStage. */
+  async joinGoogleChatHuddle(bufferId: string, video = false): Promise<void> {
     const buffer = this.state.buffers.find((b) => b.id === bufferId)
     if (!buffer || !buffer.accountId.startsWith('googlechat:')) return
     const account = this.state.accounts.find((a) => a.id === buffer.accountId)
@@ -4276,7 +4448,7 @@ export class ChatStore {
       }
       const url = r.url || r.huddle?.meetingUrl || this.state.googleChatHuddles[bufferId]?.meetingUrl
       if (url) {
-        void window.moho.openMeetCall(url, buffer.accountId)
+        await this.joinGoogleMeetCall(bufferId, url, buffer.accountId, video)
       }
     } catch (e) {
       this.toast('error', `Couldn't join Huddle: ${(e as Error).message}`)
@@ -4297,10 +4469,10 @@ export class ChatStore {
     }
   }
 
-  /** Whether a conversation's calls are held on a media server the window joins (Stoat's and Fluxer's). */
+  /** Whether a conversation's calls are held on a media server the window joins. */
   private onMediaServer(bufferId: string): boolean {
     const account = this.state.buffers.find((b) => b.id === bufferId)?.accountId ?? ''
-    return account.startsWith('stoat:') || account.startsWith('fluxer:') || account.startsWith('mattermost:')
+    return account.startsWith('stoat:') || account.startsWith('fluxer:') || account.startsWith('mattermost:') || account.startsWith('googlechat:') || account.startsWith('slack:')
   }
 
   /** Tells Fluxer the camera and screen as they are, so the others' apps show them (the daemon adds the voice buttons). */
@@ -4310,8 +4482,11 @@ export class ChatStore {
     void window.moho.rpc('fluxerVoiceState', { bufferId: call.bufferId, camera: !!call.cameraOn, screen: !!call.sharingScreen }).catch(() => {})
   }
 
-  /** Somebody's name in a Stoat call: the daemon's, which knows people the roster has not listed. */
+  /** Somebody's name in a Stoat, Mattermost, or Google Meet call. */
   private stoatCallName(bufferId: string, userId: string): string {
+    if (this.stoatCall?.sfu instanceof GoogleMeetCall) {
+      return this.stoatCall.sfu.nameFor(userId) ?? this.state.googleChatHuddles[bufferId]?.starterName ?? 'Participant'
+    }
     return this.state.stoatVoice[bufferId]?.find((m) => m.userId === userId)?.name ?? this.matrixDisplayName(bufferId, userId)
   }
 
@@ -4334,6 +4509,36 @@ export class ChatStore {
       return
     }
     this.matrixCalls.end()
+  }
+
+  /** Whether the call is one people can react and have captions in (a Slack huddle). */
+  get callTalks(): boolean {
+    return this.stoatCall?.sfu instanceof SlackHuddle
+  }
+
+  /** Reacts in the call, by the emoji's name at Slack. */
+  reactInCall(emoji: string): void {
+    const call = this.stoatCall
+    if (!(call?.sfu instanceof SlackHuddle)) return
+    call.sfu.react(emoji)
+    void this.showReaction(call.bufferId, 'You', emoji)
+  }
+
+  private async showReaction(bufferId: string, name: string, emoji: string): Promise<void> {
+    const shown = await window.moho.rpc<{ shown: string }>('slack', { action: 'emoji', bufferId, name: emoji }).then((r) => r.shown, () => `:${emoji}:`)
+    const one = { key: Date.now() + Math.random(), name, emoji: shown }
+    this.set({ callReactions: [...this.state.callReactions, one].slice(-6) })
+    setTimeout(() => this.set({ callReactions: this.state.callReactions.filter((r) => r !== one) }), 5000)
+  }
+
+  async toggleCallCaptions(): Promise<void> {
+    const call = this.stoatCall
+    if (!(call?.sfu instanceof SlackHuddle)) return
+    const on = !this.state.callCaptionsOn
+    await call.sfu
+      .setCaptions(on)
+      .then(() => this.set({ callCaptionsOn: on, ...(on ? {} : { callCaptions: [] }) }))
+      .catch((e: Error) => this.toast('error', `Captions: ${e.message}`))
   }
 
   /**
@@ -4461,14 +4666,15 @@ export class ChatStore {
         }
       ]
       for (const person of stoat.people) {
-        this.levels.watch(person.key, person.stream)
+        if (person.speaking === undefined && !person.soundOnly) this.levels.watch(person.key, person.stream)
         tiles.push({
           id: person.key,
           userId: person.userId,
           label: this.stoatCallName(stoat.bufferId, person.userId),
           stream: person.stream,
           hasVideo: person.hasVideo,
-          speaking: this.levels.speaking(person.key)
+          soundOnly: person.soundOnly,
+          speaking: person.speaking ?? this.levels.speaking(person.key)
         })
       }
       return tiles
@@ -4971,6 +5177,23 @@ export class ChatStore {
       case 'messageModerated':
         this.mapMessage(data.bufferId, data.id, (m) => ({ ...m, moderated: data.moderated ?? {} }))
         break
+
+      // Accounts came or went without this window asking.
+      case 'accountsChanged':
+        void Promise.all([this.refreshAccounts(), this.refreshBuffers(), this.refreshGroups()])
+        break
+
+      case 'slackWorkspace': {
+        const w = data as unknown as SlackWorkspace
+        this.set({ slackWorkspaces: { ...this.state.slackWorkspaces, [w.accountId]: w } })
+        break
+      }
+
+      case 'slackSaved': {
+        const d = data as unknown as { accountId: string; ids: string[] }
+        this.set({ slackSaved: { ...this.state.slackSaved, [d.accountId]: d.ids } })
+        break
+      }
 
       case 'mattermostSaved': {
         const d = data as unknown as { accountId: string; ids: string[] }
@@ -5801,6 +6024,8 @@ export class ChatStore {
                 favourite: data.favourite ?? false,
                 lowPriority: data.lowPriority ?? false,
                 readOnly: data.readOnly,
+                nameIcon: data.nameIcon,
+                slowmodeSecs: data.slowmodeSecs,
                 forum: data.forum ?? false,
                 ageRestricted: data.ageRestricted ?? false,
                 ...seededCount(b, data, this.state.activeBufferId)
@@ -6558,7 +6783,7 @@ export class ChatStore {
   private async dispatchSend(
     bufferId: string,
     body: string,
-    reply: { id: string; from: string; body: string; thread?: boolean; ping?: boolean } | null,
+    reply: { id: string; from: string; body: string; thread?: boolean; ping?: boolean; toChannel?: boolean } | null,
     attachment?: string | string[],
     spoilers?: string[],
     silent?: boolean
@@ -6648,6 +6873,7 @@ export class ChatStore {
           ...(replyToId ? { replyToId } : {}),
           ...(reply?.ping === false ? { replyPing: false } : {}),
           ...(reply?.thread ? { thread: true } : {}),
+          ...(reply?.toChannel ? { alsoToChannel: true } : {}),
           ...(silent ? { silent: true } : {})
         })
         const still = this.pendingSends.get(clientId)

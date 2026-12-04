@@ -47,7 +47,15 @@ export default defineConfig({
   },
   preload: {
     plugins: [externalizeDepsPlugin()],
-    build: { rollupOptions: { input: { index: resolve('src/preload/index.ts'), webhelper: resolve('src/preload/webhelper.ts') } } }
+    build: {
+      rollupOptions: {
+        input: {
+          index: resolve('src/preload/index.ts'),
+          webhelper: resolve('src/preload/webhelper.ts'),
+          meetbridge: resolve('src/preload/meetbridge.ts')
+        }
+      }
+    }
   },
   renderer: {
     define,

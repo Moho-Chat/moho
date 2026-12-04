@@ -17,11 +17,23 @@ Each section has two parts:
   that made it, including dependency updates
   (`node scripts/changelog-deps.mjs <previous tag>` lists those).
 
-## [1.6.1]
+## [1.6.2]
 
 ### Major features
 
+- **Slack** (Alpha): sign in on Slack's own page (email code, password, Google, single sign-on; every workspace signed in to becomes an account) or with a user token; the workspace on the rail with channels under your own sidebar sections, direct and group messages, unread state shared with Slack's other apps, mrkdwn both ways, threads (also sent to the channel) and a list of those you follow, unsent words kept on the account, messages sent on, files, reactions and the workspace's emoji, Block Kit and app cards, presence, typing, do not disturb, custom status and profile, mutes kept on the account, pins, Later, search, bookmarks, scheduled messages, reminders, slash commands, canvases read only, channel administration (who may post, public or private, managers, how long messages are kept, huddles on or off; what the workspace's plan lacks is not shown) and user groups; huddles joined in moho, with camera, screen sharing, reactions and captions; video messages recorded in the box; channels shared with another organisation (issue #24).
 - **Google Chat** (Beta): consumer `@gmail.com` and Google Workspace accounts over Google Chat's Dynamite protobuf API and BrowserChannel realtime stream; default-browser sign-in (Firefox and Chromium families on Linux and Windows, supporting 2SV, passkeys, and Workspace SSO) with cookie rotation persistence; 1:1/group DMs and Spaces, history with boundary-safe pagination and thread replies, Markdown and `@mention` formatting both ways, quote-replies, edits, deletes, reactions, typing indicators, read receipts and read-state sync, account-synced mutes, authenticated media downloads and resumable file/voice uploads, Drive/Meet/App Card embeds, active Huddle banners with participant tracking and internal Moho Meet call windows, server-side search with filters, Browse Spaces, pinning and custom sidebar sections, member lists with roles (including Space Manager promote/demote) and presence, profiles, custom status and DND, blocking, Space management with a settings dialog (emoji, name, description, guidelines, history), history-off conversations whose 24-hour messages leave moho's scrollback when Google deletes them, and pending Space invitations (issue #30).
+
+### Fixes, patches and changes
+
+- Security, Windows: links to network paths are never opened or read, so a crafted message can no longer leak the Windows sign-in hash (#345) ([moho `1fc2fa3`](https://github.com/Moho-Chat/moho/commit/1fc2fa3))
+- Security: the window can no longer make the daemon run a program or reach files it was not given (#346) ([moho `04c6ab4`](https://github.com/Moho-Chat/moho/commit/04c6ab4), [nobilis `c0babf1`](https://github.com/Moho-Chat/nobilis/commit/c0babf1))
+- Connections survive the window that started the daemon going away ([nobilis `c38873f`](https://github.com/Moho-Chat/nobilis/commit/c38873f))
+- Server rail: any number of folders open at once ([moho `903115e`](https://github.com/Moho-Chat/moho/commit/903115e))
+- Google Chat: Huddles, Meet cards and Space links open inside moho ([moho `249817b`](https://github.com/Moho-Chat/moho/commit/249817b), [nobilis `d3cac48`](https://github.com/Moho-Chat/nobilis/commit/d3cac48))
+- Fluxer: people in a voice channel are named ([nobilis `d453228`](https://github.com/Moho-Chat/nobilis/commit/d453228))
+- Reactions with a server's own emoji are drawn, for Mattermost too ([moho `c517c43`](https://github.com/Moho-Chat/moho/commit/c517c43))
+- Added npm package amazon-chime-sdk-js 3.33.0 ([moho `a14bb55`](https://github.com/Moho-Chat/moho/commit/a14bb55))
 
 ## [1.6.0]
 

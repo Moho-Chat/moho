@@ -18,11 +18,20 @@ export function sneedchatReactionOf(emoji: string): { code: string; title: strin
   return m ? { code: m[1], title: m[2], path: m[3] } : null
 }
 
+/**
+ * A server's own emoji as the daemon holds it for Stoat, Fluxer, Mattermost and Slack: `[service:emoji:name:file://...]`,
+ * the picture a file in that service's own cache. Only a local path is taken, never a network share (#345).
+ */
+export function serviceEmojiOf(emoji: string): { name: string; path: string } | null {
+  const m = emoji.match(/^\[(stoat|fluxer|mattermost|slack):emoji:([A-Za-z0-9_+'-]{1,64}):(file:\/\/(?:\/(?![\\/])|[A-Za-z]:[\\/])[^\]\s]*[\\/](stoat|fluxer|mattermost|slack)-media[\\/][A-Za-z0-9._-]+)\]$/)
+  return m && m[1] === m[4] ? { name: m[2], path: m[3] } : null
+}
+
 export function reactionLabel(emoji: string, unicodeNames: ReadonlyMap<string, string> = new Map()): string {
   const custom = emoji.match(/^<a?:([A-Za-z0-9_~]{2,32}):\d+>$/)
   if (custom) return `:${custom[1]}:`
-  const stoat = emoji.match(/^\[(?:stoat|fluxer):emoji:([A-Za-z0-9_]{1,32}):file:\/\/[^\]\s]*\]$/)
-  if (stoat) return `:${stoat[1]}:`
+  const own = serviceEmojiOf(emoji)
+  if (own) return `:${own.name}:`
   const steam = steamTokenOf(emoji)
   if (steam) return `:${steam.name}:`
   // Kiwi Farms' own reactions, named by the site ("Agree"), or by code when the name is not known.
