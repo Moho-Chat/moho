@@ -36,6 +36,11 @@ describe('reactorsSentence', () => {
     expect(reactorsSentence(':fire:', ['Ann', 'Bob', 'Cat', 'Dan'], 7)).toBe('Ann, Bob, Cat and 4 others reacted with :fire:')
     expect(reactorsSentence(':fire:', ['Ann', 'Bob'], 3)).toBe('Ann, Bob and 1 other reacted with :fire:')
   })
+  it('names no more than three however many the daemon sent', () => {
+    const ten = Array.from({ length: 10 }, (_, i) => `P${i}`)
+    expect(reactorsSentence(':fire:', ten, 10)).toBe('P0, P1, P2 and 7 others reacted with :fire:')
+    expect(reactorsSentence(':fire:', ten, 250)).toBe('P0, P1, P2 and 247 others reacted with :fire:')
+  })
   it('says only how many when nobody is named', () => {
     expect(reactorsSentence(':fire:', [], 1)).toBe('1 person reacted with :fire:')
     expect(reactorsSentence(':fire:', [], 5)).toBe('5 people reacted with :fire:')
