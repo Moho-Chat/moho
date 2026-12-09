@@ -62,6 +62,28 @@ env:
 
 jobs:
   # --------------------------------------------------------------------
+  # Advisories: nobilis holds every account's keys and talks to every
+  # network, so a RUSTSEC advisory against anything in Cargo.lock is a reason
+  # not to ship, not a thing to find out about later (#256). Reads only the
+  # lockfile, so it needs no toolchain cache and no build. An advisory that
+  # has no fix and has been looked at goes in nobilis/.cargo/audit.toml
+  # with the reason beside it, rather than turning this job off.
+  # (Unsafe code is held back at compile time: nobilis/src/main.rs denies it.)
+  # --------------------------------------------------------------------
+  advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: nobilis/Cargo.lock nobilis/.cargo
+          sparse-checkout-cone-mode: false
+      - name: install cargo-audit
+        run: cargo install cargo-audit --version 0.21.2 --locked
+      - name: cargo audit
+        run: cargo audit --file nobilis/Cargo.lock
+
+  # --------------------------------------------------------------------
   # Linux: the AppImage and the deb, and the job carrying the test gate.
   #
   # cargo test lives here rather than in a job of its own on purpose. A
@@ -551,7 +573,7 @@ jobs:
   # --------------------------------------------------------------------
   publish:
     if: github.ref_type == 'tag'
-    needs: [build-linux, build-windows]
+    needs: [advisories, build-linux, build-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
