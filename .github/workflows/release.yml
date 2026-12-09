@@ -76,12 +76,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: nobilis/Cargo.lock nobilis/.cargo
-          sparse-checkout-cone-mode: false
+          submodules: true
+          fetch-depth: 1
       - name: install cargo-audit
-        run: cargo install cargo-audit --version 0.21.2 --locked
+        run: cargo install cargo-audit --version 0.23.0 --locked
       - name: cargo audit
-        run: cargo audit --file nobilis/Cargo.lock
+        working-directory: nobilis
+        run: cargo audit
 
   # --------------------------------------------------------------------
   # Linux: the AppImage and the deb, and the job carrying the test gate.
