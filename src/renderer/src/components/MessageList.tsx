@@ -12,7 +12,7 @@ import { ServiceBanner } from './ServiceBanner'
 import { ConversationNotice } from './ConversationNotice'
 import { RouteAccount, useStrictRoute } from '../lib/route'
 import { useChat, usePref, useStore } from '../state/hooks'
-import { bufferDisplayName, dayLabel, isChatKind, startsNewDay, dayOf } from '../lib/util'
+import { buildChannelIndex, channelIndexKey, dayLabel, isChatKind, startsNewDay, dayOf } from '../lib/util'
 import type { ChannelIndex } from '../lib/format'
 import { applyRemoved, type RemovedMessages } from '../lib/moderation'
 import type { ChatMessage } from '../state/store'
@@ -316,13 +316,13 @@ export function MessageList(): JSX.Element {
    * messages, and the identity has to stay stable or every row re-formats its
    * body on every render.
    */
-  const channelMentions = useMemo<ChannelIndex>(() => {
-    const index: ChannelIndex = {}
-    for (const b of buffers) {
-      if (b.remoteId) index[b.remoteId] = { bufferId: b.id, name: bufferDisplayName(b.name) }
-    }
-    return index
-  }, [buffers])
+  const channelKey = channelIndexKey(buffers)
+  const buffersRef = useRef(buffers)
+  buffersRef.current = buffers
+  // Keyed on what the index reads (remoteId, id, name), not on `buffers`: that array is replaced whenever an unread
+  // count moves in any chat, and a new index would re-render every row through memo.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const channelMentions = useMemo<ChannelIndex>(() => buildChannelIndex(buffersRef.current), [channelKey])
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   readableColor,
   bufferDisplayName,
@@ -6,6 +6,13 @@ import {
   fileNameOf,
   formatRelativeTime,
   formatRelativeShort,
+  formatTime,
+  formatFullTime,
+  setHourFormat,
+  resetTimeFormatCache,
+  shortDate,
+  channelIndexKey,
+  buildChannelIndex,
   dayLabel,
   dayOf,
   startsNewDay,
@@ -198,5 +205,148 @@ describe('spreadColor', () => {
     const gaps = hues.slice(1).map((h, i) => Math.min(Math.abs(h - hues[i]), 360 - Math.abs(h - hues[i])))
     expect(Math.max(...gaps)).toBeGreaterThan(40)
     expect(new Set(hues).size).toBe(4)
+  })
+})
+
+describe('channel index (#362)', () => {
+  const buf = (id: string, remoteId: string | undefined, name: string, unread = 0) => ({ id, remoteId, name, unread })
+
+  it('keeps its key when only unread counts change, and when buffers get a new identity', () => {
+    const before = [buf('a', '1', 'G/#one'), buf('b', undefined, 'dm', 2), buf('c', '3', 'G/#three')]
+    const after = before.map((b) => ({ ...b, unread: b.unread + 5, lastActivity: 99 }))
+    expect(after).not.toBe(before)
+    expect(channelIndexKey(after)).toBe(channelIndexKey(before))
+    expect(buildChannelIndex(after)).toEqual(buildChannelIndex(before))
+  })
+
+  it('ignores buffers that are not channels, so they may come and go freely', () => {
+    const base = [buf('a', '1', 'G/#one')]
+    expect(channelIndexKey([...base, buf('x', undefined, 'someone')])).toBe(channelIndexKey(base))
+  })
+
+  it('changes when a channel appears, is renamed or moves buffer', () => {
+    const base = [buf('a', '1', 'G/#one')]
+    const key = channelIndexKey(base)
+    expect(channelIndexKey([...base, buf('b', '2', 'G/#two')])).not.toBe(key)
+    expect(channelIndexKey([buf('a', '1', 'G/#uno')])).not.toBe(key)
+    expect(channelIndexKey([buf('z', '1', 'G/#one')])).not.toBe(key)
+  })
+
+  it('indexes by remote id with the display name', () => {
+    expect(buildChannelIndex([buf('a', '1', 'G/#one'), buf('b', undefined, 'dm')])).toEqual({ '1': { bufferId: 'a', name: '#one' } })
+  })
+})
+
+describe('cached time formatters (#361)', () => {
+  const ts = Math.floor(Date.UTC(2026, 6, 4, 15, 7) / 1000)
+  const originalTz = process.env.TZ
+  const originalFormat = 'auto'
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(Date.UTC(2026, 9, 8, 12)))
+    process.env.TZ = 'UTC'
+    setHourFormat('24')
+    resetTimeFormatCache()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    if (originalTz === undefined) delete process.env.TZ
+    else process.env.TZ = originalTz
+    setHourFormat(originalFormat)
+    resetTimeFormatCache()
+  })
+
+  it('says what toLocale…String said', () => {
+    const d = new Date(ts * 1000)
+    const loc = new Intl.DateTimeFormat().resolvedOptions().locale
+    expect(formatTime(ts)).toBe(d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }))
+    setHourFormat('12')
+    expect(formatTime(ts)).toBe(d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }))
+    expect(formatFullTime(ts)).toBe(
+      d.toLocaleString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })
+    )
+    setHourFormat('auto')
+    expect(formatTime(ts)).toBe(d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
+    expect(dayLabel(ts, Date.now())).toBe(d.toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' }))
+    expect(loc.length).toBeGreaterThan(0)
+  })
+
+  it('builds no formatter for a call once warm', () => {
+    const now = Date.now()
+    const warm = (): void => {
+      formatTime(ts)
+      formatFullTime(ts)
+      formatRelativeTime(ts, now)
+      formatRelativeShort(ts, now)
+      dayLabel(ts, now)
+    }
+    warm()
+    const built = vi.spyOn(Intl, 'DateTimeFormat')
+    for (let i = 0; i < 500; i++) warm()
+    expect(built).not.toHaveBeenCalled()
+  })
+
+  it('switches formatter with the 12/24-hour setting and back, without rebuilding', () => {
+    setHourFormat('24')
+    const h24 = formatTime(ts)
+    setHourFormat('12')
+    const h12 = formatTime(ts)
+    expect(h24).not.toBe(h12)
+    const built = vi.spyOn(Intl, 'DateTimeFormat')
+    setHourFormat('24')
+    expect(formatTime(ts)).toBe(h24)
+    setHourFormat('12')
+    expect(formatTime(ts)).toBe(h12)
+    expect(built).not.toHaveBeenCalled()
+  })
+
+  it('keys on the zone: a change of zone, even to the same offset, gets its own formatter', () => {
+    // 2026-07-04 15:07 UTC: Dublin and Lagos both read 16:07 (+1) then, but they are not the same zone.
+    process.env.TZ = 'Europe/Dublin'
+    vi.advanceTimersByTime(2000)
+    const dublin = formatTime(ts)
+    process.env.TZ = 'Asia/Tokyo'
+    vi.advanceTimersByTime(2000)
+    expect(formatTime(ts)).not.toBe(dublin)
+    expect(formatTime(ts)).toBe('00:07')
+    process.env.TZ = 'Europe/Dublin'
+    vi.advanceTimersByTime(2000)
+    expect(formatTime(ts)).toBe(dublin)
+    // Same offset in July, different rules in winter.
+    const winter = Math.floor(Date.UTC(2026, 0, 4, 15, 7) / 1000)
+    const dublinWinter = formatTime(winter)
+    process.env.TZ = 'Africa/Lagos'
+    vi.advanceTimersByTime(2000)
+    expect(formatTime(ts)).toBe(dublin)
+    expect(formatTime(winter)).not.toBe(dublinWinter)
+  })
+
+  it('leaves a time that is no date as it always was', () => {
+    expect(formatTime(NaN)).toBe('Invalid Date')
+  })
+})
+
+describe('short dates in a narrow column (#353)', () => {
+  const ts = Math.floor(new Date(2026, 8, 24, 12).getTime() / 1000)
+
+  it('falls back to digits where the named month is wider than the column', () => {
+    const named = new Date(ts * 1000).toLocaleDateString('de', { month: 'short', day: 'numeric' })
+    expect(named.length).toBeGreaterThan(6)
+    expect(shortDate(ts, 'de')).toBe('24.9.')
+  })
+
+  it('keeps the named month when it fits', () => {
+    expect(shortDate(ts, 'en-US')).toBe('Sep 24')
+  })
+
+  it('stays within six characters in a handful of locales (Korean digits alone run to seven)', () => {
+    for (const loc of ['en-US', 'en-GB', 'de', 'fr', 'es', 'it', 'pt-BR', 'nl', 'pl', 'ru', 'sv', 'fi', 'tr', 'ja', 'zh-CN']) {
+      for (const month of [0, 2, 5, 8, 11]) {
+        const t = Math.floor(new Date(2026, month, 24, 12).getTime() / 1000)
+        expect(shortDate(t, loc).length, `${loc} month ${month}`).toBeLessThanOrEqual(6)
+      }
+    }
   })
 })
