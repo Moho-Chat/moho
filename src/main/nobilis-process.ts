@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { app } from 'electron'
+import { daemonSpawnEnv } from './diagnostics'
 import { log } from './log'
 import { parseNobilisTracingLine } from './log-export'
 
@@ -31,7 +32,7 @@ export class NobilisProcess {
 
   readonly binaryPath: string
 
-  constructor() {
+  constructor(private devMode = false) {
     this.binaryPath = app.isPackaged
       ? path.join(process.resourcesPath, DAEMON_BINARY)
       : NobilisProcess.builtDaemon()
@@ -92,7 +93,8 @@ export class NobilisProcess {
       return
     }
 
-    const child = spawn(this.binaryPath, [], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const env = daemonSpawnEnv(process.env, this.devMode)
+    const child = spawn(this.binaryPath, [], { stdio: ['ignore', 'pipe', 'pipe'], env })
     this.child = child
 
     const forwardDaemonLine = (line: string, fallback: 'info' | 'warn'): void => {

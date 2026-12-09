@@ -56,10 +56,21 @@ import {
 } from './log-export'
 import { checkPasteGg, deleteFromPasteGg, LogUploadStore, toPublicUpload, uploadToPasteGg, type PasteGgFetch } from './paste-gg'
 import type { Account, Buffer as ChatBuffer } from '../shared/wire'
+import { createStartupTimer, formatStartupBanner, isDevMode } from './diagnostics'
 import { log } from './log'
 
 declare const __APP_VERSION__: string
 declare const __BUILD_COMMIT__: string
+declare const __BUILD_DATE__: string
+
+const devMode = isDevMode({
+  isPackaged: app.isPackaged,
+  argv: process.argv,
+  env: process.env
+})
+const startupTimer = createStartupTimer(devMode, (line) => log.info(line))
+let firstWindowTimed = false
+let firstLinkTimed = false
 import { SignalCalls } from './signal-calls'
 import { applyPolicy, applyTunnel } from './tunnel'
 import { installRoutedHandler, resetRoute } from './routed'
@@ -464,6 +475,12 @@ function createWindow(): void {
   revealOnce(mainWindow)
   recoverFromCrash(mainWindow, 'main')
   wireEditMenu(mainWindow)
+
+  if (devMode && !firstWindowTimed) {
+    firstWindowTimed = true
+    mainWindow.once('ready-to-show', () => startupTimer.mark('window-ready-to-show'))
+    mainWindow.webContents.once('did-finish-load', () => startupTimer.mark('window-did-finish-load'))
+  }
 
   // A link that arrived before this window existed - from the click that
   // launched moho - goes over once the renderer is listening for it. Cleared
@@ -1782,7 +1799,23 @@ app.whenReady().then(() => {
   // piped through `log`, and in a launched build stdout is /dev/null - so
   // without this there is no record of a backend failing, anywhere, ever.
   log.toDirectory(path.join(cacheRoot(), 'moho'))
+  log.info(
+    formatStartupBanner({
+      version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : app.getVersion(),
+      commit: typeof __BUILD_COMMIT__ === 'string' ? __BUILD_COMMIT__ : 'unknown',
+      buildDate: typeof __BUILD_DATE__ === 'string' ? __BUILD_DATE__ : undefined,
+      platform: process.platform,
+      arch: process.arch,
+      electron: process.versions.electron,
+      chrome: process.versions.chrome,
+      node: process.versions.node
+    })
+  )
   log.info('moho starting, logging to', log.file() ?? '(nowhere)')
+  if (devMode) {
+    log.info('[dev] developer diagnostics enabled (startup/RPC timings, page warnings, daemon RUST_LOG=debug)')
+    startupTimer.mark('app-ready')
+  }
 
   // Record main-process crashes and unhandled rejections synchronously before
   // Node/Electron exits or continues, without altering Node's fatal crash path.
@@ -1813,7 +1846,7 @@ app.whenReady().then(() => {
         else log.info(message)
         return
       }
-      if (level === 'error') {
+      if (level === 'error' || (devMode && level === 'warning')) {
         const pageUrl = contents.getURL()
         const ownPage =
           pageUrl.startsWith('file://') ||
@@ -1821,7 +1854,8 @@ app.whenReady().then(() => {
           pageUrl.startsWith('http://127.0.0.1:')
         if (ownPage) {
           const src = sourceId ? ` (${sourceId.split('/').pop()}:${lineNumber})` : ''
-          log.error(`[renderer] ${message}${src}`)
+          if (level === 'error') log.error(`[renderer] ${message}${src}`)
+          else log.warn(`[renderer] ${message}${src}`)
         }
       }
     })
@@ -1945,8 +1979,8 @@ app.whenReady().then(() => {
   )
 
   prefs = new Prefs()
-  nobilis = new NobilisProcess()
-  client = new NobilisClient()
+  nobilis = new NobilisProcess(devMode)
+  client = new NobilisClient(SOCKET_PATH, devMode)
 
   // Going idle when the person steps away. What it says, and to whom, is
   // decided in the daemon - which accounts are online, which are in a call -
@@ -1987,6 +2021,10 @@ app.whenReady().then(() => {
     // The tray says when the daemon is not answering.
     updateTray(lastTray)
     if (!up) return
+    if (devMode && !firstLinkTimed) {
+      firstLinkTimed = true
+      startupTimer.mark('rpc-link-up')
+    }
     // A daemon that has just started knows nothing of this.
     if (idleWatcher.isIdle()) void client.request('setUserIdle', { idle: true }).catch(() => {})
     // Before anything is fetched for the window: whether its own traffic goes
@@ -2039,12 +2077,17 @@ app.whenReady().then(() => {
   })
 
   wireIpc()
+  startupTimer.mark('prefs-and-handlers')
   // Adopt a daemon that is already listening rather than launching a second
   // one that would immediately lose the flock race and exit.
-  void nobilis.ensureRunning(SOCKET_PATH).then(() => client.start())
+  void nobilis.ensureRunning(SOCKET_PATH).then(() => {
+    startupTimer.mark('daemon-ensured')
+    client.start()
+  })
   createWindow()
   createTray()
   applyHotkey(prefs.get<string>('hotkey.toggle'))
+  startupTimer.mark('window-and-tray')
   // For the UI harness, which has no way to look inside a tray: what it shows
   // and offers, and the entries themselves to be clicked. Only when it asks.
   if (process.env.MOHO_UI_SHOTS === '1') {
@@ -2093,6 +2136,7 @@ app.on('before-quit', (event) => {
   event.preventDefault()
   quitting = true
   log.info('moho quitting')
+  client?.logTimingSummary()
   globalShortcut.unregisterAll()
   prefs?.flushNow()
   void stopDaemon()
