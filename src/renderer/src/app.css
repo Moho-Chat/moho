@@ -15835,3 +15835,137 @@ select.text-field {
 .googlechat-tool > .button {
   align-self: flex-start;
 }
+
+/* Message filters (#359): a collapsed message's line in the log. */
+.filtered-line {
+  min-width: 0;
+  max-width: calc(100% - 2 * var(--spacing-m));
+}
+
+.filtered-line .ellipsis {
+  min-width: 0;
+}
+
+.filtered-line.open {
+  font-style: normal;
+}
+
+/* ...and the settings page: groups, rules, and the regex editor. */
+.filter-account {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-s);
+}
+
+.filter-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-m);
+}
+
+.filter-count {
+  margin-left: var(--spacing-xs);
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-hover);
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-rule-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-s);
+}
+
+.filter-pattern,
+.filter-mono {
+  font-family: var(--font-mono);
+}
+
+.filter-error {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--error);
+}
+
+.filter-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-s);
+  padding: var(--spacing-m) 0;
+  border-bottom: 1px solid var(--outline-medium);
+}
+
+.filter-editor:last-child {
+  border-bottom: none;
+}
+
+.filter-editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.filter-editor-group {
+  align-self: flex-start;
+}
+
+.filter-editor-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-m);
+}
+
+.filter-pattern-input {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.filter-pattern-input .text-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.filter-pattern-input.invalid .text-field {
+  border-color: var(--error);
+}
+
+.filter-slash {
+  font-family: var(--font-mono);
+  color: var(--surface-variant-text);
+}
+
+.filter-sample {
+  resize: vertical;
+}
+
+.filter-sample-result {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--surface-variant-text);
+}
+
+.filter-sample-result.matched {
+  color: var(--success);
+}
+
+.filter-sample-preview {
+  color: var(--surface-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.filter-sample-preview mark {
+  background: var(--primary-selected);
+  color: inherit;
+  border-radius: 2px;
+}
+
+.filter-editor-buttons {
+  justify-content: flex-end;
+}

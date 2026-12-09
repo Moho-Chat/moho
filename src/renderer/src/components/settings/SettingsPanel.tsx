@@ -22,6 +22,7 @@ import { humanBytes, serviceIcon, classes } from '../../lib/util'
 import { DEFAULT_SEARCH_ENGINE, SEARCH_ENGINES, validTemplate } from '../../lib/searchengines'
 import { TunnelAllSwitch, useNetSettings } from './Tunnel'
 import { DebugSettings } from './DebugSettings'
+import { FilterSettings } from './FilterSettings'
 import type { Account, DccPrefs } from '../../../../shared/wire'
 
 /**
@@ -122,6 +123,7 @@ const CATEGORIES: { id: string; label: string; group: string; icon?: string; ser
   { id: 'general', label: 'General', group: 'App', icon: 'tune' },
   { id: 'appearance', label: 'Appearance', group: 'App', icon: 'palette' },
   { id: 'notifications', label: 'Notifications', group: 'App', icon: 'notifications' },
+  { id: 'filters', label: 'Message filters', group: 'App', icon: 'filter_alt' },
   { id: 'keybinds', label: 'Keybinds', group: 'App', icon: 'keyboard' },
   // One page per network, each only while there is an account on it.
   { id: 'irc', label: 'IRC', group: 'Networks', service: 'irc' },
@@ -238,6 +240,8 @@ function Page({ id }: { id: string }): JSX.Element | null {
       return <NotificationSettings />
     case 'keybinds':
       return <KeybindSettings />
+    case 'filters':
+      return <FilterSettings />
     case 'irc':
       return <IrcSettings />
     case 'sneedchat':

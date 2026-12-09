@@ -15,6 +15,7 @@ import { useChat, usePref, useStore } from '../state/hooks'
 import { buildChannelIndex, channelIndexKey, dayLabel, isChatKind, startsNewDay, dayOf } from '../lib/util'
 import type { ChannelIndex } from '../lib/format'
 import { applyRemoved, type RemovedMessages } from '../lib/moderation'
+import { applyFilters, FILTERS_PREF, parseFilterStore, ruleName, rulesFor, type FilterRule } from '../lib/messagefilters'
 import type { ChatMessage } from '../state/store'
 
 /**
@@ -38,6 +39,43 @@ import type { ChatMessage } from '../state/store'
  * stopped following once you had read it long enough. Height changing is the
  * thing that actually needs answering, so height is what is watched.
  */
+
+/** Stable, so a window with no filters stored does not rebuild its list on every render. */
+const NO_FILTERS = {}
+
+/**
+ * A message one of the account's filters collapsed (#359): one muted line
+ * saying which filter and whose message, that opens to the message and
+ * folds it again. Nothing is removed - the message is still in the log, the
+ * unread count and search.
+ */
+function FilteredLine({
+  rule,
+  from,
+  open,
+  onToggle
+}: {
+  rule: FilterRule
+  from: string
+  open: boolean
+  onToggle: () => void
+}): JSX.Element {
+  return (
+    <button
+      type="button"
+      className={`event-run filtered-line small${open ? ' open' : ''}`}
+      aria-expanded={open}
+      title={open ? 'Collapse this message again' : 'Show this message'}
+      onClick={onToggle}
+    >
+      <Icon name="filter_alt" size={14} />
+      <span className="ellipsis">
+        {from ? `A message from ${from}` : 'A message'} collapsed by “{ruleName(rule)}”
+      </span>
+      <span className="event-run-show">{open ? 'Collapse' : 'Show'}</span>
+    </button>
+  )
+}
 
 /**
  * How close to the bottom counts as being back at it.
@@ -241,6 +279,8 @@ export function MessageList(): JSX.Element {
   const [removedMode] = usePref<RemovedMessages>('kick.removedMessages', 'strike')
   const [showReaders] = usePref<boolean>('matrix.showReadReceipts', true)
   const [blockedNicks] = usePref<string[]>('blockedNicks', [])
+  // This account's message filters (#359): hidden ones left out below, collapsed ones drawn as one line.
+  const [storedFilters] = usePref<unknown>(FILTERS_PREF, NO_FILTERS)
   const readers = useChat((s) => s.readersByBuffer)[bufferId]
 
 
@@ -271,7 +311,8 @@ export function MessageList(): JSX.Element {
     return counts
   }, [all, told])
 
-  const messages = useMemo(() => {
+  const filterRules = useMemo(() => rulesFor(parseFilterStore(storedFilters), accountId), [storedFilters, accountId])
+  const filtered = useMemo(() => {
     const allowed: Record<string, boolean> = {
       join: showJoin,
       part: showPart,
@@ -289,7 +330,7 @@ export function MessageList(): JSX.Element {
       stream: showStream,
       moderation: showKickMod
     }
-    return applyRemoved(
+    const kept = applyRemoved(
       all.filter((m) => {
         if (accountId && blockedNicks.includes(`${accountId}|${m.from}`)) return false
         // A Mattermost account reading threads collapsed keeps replies out of the channel: they are in their thread (and Slack always).
@@ -300,12 +341,25 @@ export function MessageList(): JSX.Element {
       }),
       removedMode
     )
+    return applyFilters(kept, filterRules)
   }, [
-    all, accountId, blockedNicks, removedMode, collapsedThreads,
+    all, accountId, blockedNicks, removedMode, collapsedThreads, filterRules,
     showJoin, showPart, showNick, showTopic, showMode,
     showMxJoin, showMxInvite, showMxKick, showMxQuit,
     showRedemptions, showSubs, showRaids, showPolls, showStream, showKickMod
   ])
+  const messages = filtered.shown
+  const collapsedBy = filtered.collapsed
+  /** Collapsed messages the reader opened; forgotten on leaving the conversation. */
+  const [revealed, setRevealed] = useState<Set<string>>(new Set())
+  useEffect(() => setRevealed(new Set()), [bufferId])
+  const toggleRevealed = useCallback((id: string) => {
+    setRevealed((open) => {
+      const next = new Set(open)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
+  }, [])
 
   /**
    * Every channel this client could open, by the service's own id.
@@ -941,6 +995,15 @@ export function MessageList(): JSX.Element {
                   onFill={() => void store.loadNewerHistory(bufferId)}
                 />
               )}
+              {collapsedBy.has(msg.id) && (
+                <FilteredLine
+                  rule={collapsedBy.get(msg.id)!}
+                  from={msg.from}
+                  open={revealed.has(msg.id)}
+                  onToggle={() => toggleRevealed(msg.id)}
+                />
+              )}
+              {(!collapsedBy.has(msg.id) || revealed.has(msg.id)) && (
               <MessageRow
                 message={msg}
                 bufferId={bufferId}
@@ -949,7 +1012,15 @@ export function MessageList(): JSX.Element {
                 // The first drawn row starts its own run whatever came
                 // before it: the message it would group with is not on the
                 // page, so hiding this one's name would leave it unattributed.
-                grouped={comfy !== 'classic' && offset > 0 && isGrouped(messages, i)}
+                // Nor does a collapsed message opened, or the one after a collapsed message: the filter's line
+                // between them is not a name.
+                grouped={
+                  comfy !== 'classic' &&
+                  offset > 0 &&
+                  !collapsedBy.has(msg.id) &&
+                  isGrouped(messages, i) &&
+                  !(collapsedBy.has(messages[i - 1].id) && !revealed.has(messages[i - 1].id))
+                }
                 mode={comfy}
                 // The newest message is always the end of its own run.
                 lastInRun={i === messages.length - 1 || !isGrouped(messages, i + 1)}
@@ -961,6 +1032,7 @@ export function MessageList(): JSX.Element {
                 threadReplies={threadReplies[msg.id]}
                 shared={shared}
               />
+              )}
             </div>
             )
           })}
