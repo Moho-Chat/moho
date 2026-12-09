@@ -30,7 +30,8 @@ import { Prefs } from './prefs'
 import { Notifier } from './notifications'
 import { IdleWatcher } from './idle'
 import { NOTHING_WAITING, PAUSED_FOREVER, isPaused, pauseEnd, trayIconFile, trayMenu, trayTooltip, type TrayMode, type TrayState, type TrayStatus, type TrayWaiting } from './tray'
-import { browserLogin, LOGIN_FLOWS, mattermostFlow, rocketchatSsoLogin, slackSignIn } from './browser-login'
+import { browserLogin, flowFor, rocketchatSsoLogin, slackSignIn } from './browser-login'
+import { signInRouted } from './signin-route'
 import { googleSignIn } from './google-signin'
 import { registerGoogleMeetBridge } from './google-meet'
 import { feedTwitchSignIn, twitchSignIn } from './twitch-signin'
@@ -1652,7 +1653,8 @@ function wireIpc(): void {
    * whether it worked comes back. Nothing in this path is logged: an error
    * from the daemon is passed through, but the token never appears in one.
    */
-  ipcMain.handle(IPC.browserLogin, async (_e, service: string, accountId?: string, options?: { useTor?: boolean; server?: string }) => {
+  const ask = (method: string, params?: Record<string, unknown>): Promise<unknown> => client.request(method, params ?? {})
+  ipcMain.handle(IPC.browserLogin, async (_e, service: string, accountId?: string, options?: { useTor?: boolean; routed?: boolean; server?: string }) => {
     // Google refuses to sign in from any window of moho's, so its sign-in happens in Firefox (google-signin.ts). The
     // session goes from there straight to the daemon, as every other sign-in's does.
     if (service === 'googlechat') {
@@ -1673,7 +1675,13 @@ function wireIpc(): void {
     // Slack: every workspace signed in to on Slack's page becomes an account (or signs an existing one in again). The
     // sessions go from that window straight to the daemon; only how many worked comes back.
     if (service === 'slack') {
-      const outcome = await slackSignIn((m) => log.info(`[slack-signin] ${m}`))
+      let routed: boolean
+      try {
+        routed = await signInRouted(ask, accountId, options)
+      } catch (e) {
+        return { ok: false, error: `Could not tell how this account connects: ${(e as Error).message}` }
+      }
+      const outcome = await slackSignIn((m) => log.info(`[slack-signin] ${m}`), { routed, request: ask })
       if (!outcome.ok || !outcome.sessions || !outcome.cookie) return { ok: false, error: outcome.error }
       let added = 0
       let error = ''
@@ -1695,9 +1703,17 @@ function wireIpc(): void {
     }
     // A Mattermost server is wherever the person says, so its flow is made for that server.
     const server = service === 'mattermost' && typeof options?.server === 'string' ? options.server : ''
-    const flow = service === 'mattermost' ? mattermostFlow(server) : LOGIN_FLOWS[service]
+    // For an account on Tor or a proxy, the window goes the same way (#360) - and Kiwi Farms' starts on its onion.
+    let routed: boolean
+    try {
+      routed = await signInRouted(ask, accountId, options)
+    } catch (e) {
+      return { ok: false, error: `Could not tell how this account connects: ${(e as Error).message}` }
+    }
+    const flow = flowFor(service, { routed, server })
     if (!flow) return { ok: false, error: service === 'mattermost' ? 'Type the address of the Mattermost server first' : `No browser sign-in is defined for ${service}` }
-    const outcome = await browserLogin(service, { flow })
+    log.info(`[browser-login] ${service}: ${routed ? 'through the route' : 'not routed'}`)
+    const outcome = await browserLogin(service, { flow, route: { routed, request: ask } })
     if (!outcome.ok || !outcome.value) return { ok: false, error: outcome.error }
     try {
       await client.request(flow.finish.method, {
@@ -1728,7 +1744,7 @@ function wireIpc(): void {
   ipcMain.handle(
     IPC.rocketchatSsoLogin,
     async (_e, serverUrl: string, options?: { useTor?: boolean }) => {
-      const outcome = await rocketchatSsoLogin(serverUrl)
+      const outcome = await rocketchatSsoLogin(serverUrl, { routed: options?.useTor === true, request: ask })
       if (!outcome.ok || !outcome.token) return { ok: false, error: outcome.error }
       try {
         await client.request('addRocketChatAccountToken', {

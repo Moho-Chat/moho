@@ -41,7 +41,7 @@ const api = {
   browserLogin(
     service: string,
     accountId?: string,
-    options?: { useTor?: boolean; server?: string }
+    options?: { useTor?: boolean; routed?: boolean; server?: string }
   ): Promise<{ ok: boolean; error?: string }> {
     return ipcRenderer.invoke(IPC.browserLogin, service, accountId, options)
   },

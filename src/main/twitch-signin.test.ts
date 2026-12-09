@@ -61,4 +61,19 @@ describe('Twitch sign-in as one action', () => {
     release({ ok: true })
     await first
   })
+
+  it("sends the window through the daemon's route for an account on Tor, and not otherwise (#360)", async () => {
+    const request = vi.fn(async (method: string) => (method === 'startTwitchLogin' ? { loginId: 'L4' } : { socks: '127.0.0.1:1' }))
+    login.browserLogin.mockResolvedValue({ ok: false, error: 'cancelled' })
+    await twitchSignIn(request, { useTor: true })
+    const routed = login.browserLogin.mock.calls.at(-1)?.[1] as { route: { routed: boolean; request: (m: string) => Promise<unknown> } }
+    expect(routed.route.routed).toBe(true)
+    // The route is asked of the daemon itself.
+    await expect(routed.route.request('netRoute')).resolves.toEqual({ socks: '127.0.0.1:1' })
+    expect(request).toHaveBeenCalledWith('netRoute', {})
+    await twitchSignIn(request, { useTor: false })
+    expect((login.browserLogin.mock.calls.at(-1)?.[1] as { route: { routed: boolean } }).route.routed).toBe(false)
+    await twitchSignIn(request, {})
+    expect((login.browserLogin.mock.calls.at(-1)?.[1] as { route: { routed: boolean } }).route.routed).toBe(false)
+  })
 })
