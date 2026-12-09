@@ -23,6 +23,7 @@ import {
   type MenuItemConstructorOptions
 } from 'electron'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
+import { resolveCacheRoot } from './cache-root'
 import { defaultSocketPath, NobilisClient } from './nobilis-client'
 import { NobilisProcess } from './nobilis-process'
 import { Prefs } from './prefs'
@@ -515,24 +516,23 @@ function createWindow(): void {
 }
 
 /**
- * The directory this machine keeps throwaway files in.
- *
- * Asked of Electron, which knows the platform's answer - `~/.cache`,
- * `%LOCALAPPDATA%`, `~/Library/Caches` - but does not list `cache` among the
- * names in `getPath`'s typings, hence the widened signature and the guard.
- *
- * The fallback is the XDG rule, and it is a fallback rather than the rule
- * because on Windows it produces `C:\Users\<name>\.cache`: a dotfile
- * directory in the profile root, which works and is not where anything else on
- * that system looks. nobilis learned that one the hard way with its own data
- * directory - see `default_data_dir` there.
+ * The directory this machine keeps throwaway files in - see `resolveCacheRoot`
+ * for the rules, and why Windows is not simply Electron's `cache` path.
  */
 function cacheRoot(): string {
+  let electronCache: string | undefined
+  let appData: string | undefined
   try {
-    return (app.getPath as (name: string) => string)('cache')
+    electronCache = (app.getPath as (name: string) => string)('cache')
   } catch {
-    return process.env['XDG_CACHE_HOME'] || path.join(app.getPath('home'), '.cache')
+    // `cache` is not in every Electron's list of names.
   }
+  try {
+    appData = app.getPath('appData')
+  } catch {
+    // Unknown on this platform; the resolver has other answers.
+  }
+  return resolveCacheRoot({ platform: process.platform, env: process.env, electronCache, appData, home: app.getPath('home') })
 }
 
 function loadRenderer(win: BrowserWindow): void {
