@@ -23,13 +23,15 @@ import {
   type MenuItemConstructorOptions
 } from 'electron'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
+import { resolveCacheRoot } from './cache-root'
 import { defaultSocketPath, NobilisClient } from './nobilis-client'
 import { NobilisProcess } from './nobilis-process'
 import { Prefs } from './prefs'
 import { Notifier } from './notifications'
 import { IdleWatcher } from './idle'
 import { NOTHING_WAITING, PAUSED_FOREVER, isPaused, pauseEnd, trayIconFile, trayMenu, trayTooltip, type TrayMode, type TrayState, type TrayStatus, type TrayWaiting } from './tray'
-import { browserLogin, LOGIN_FLOWS, mattermostFlow, rocketchatSsoLogin, slackSignIn } from './browser-login'
+import { browserLogin, flowFor, rocketchatSsoLogin, slackSignIn } from './browser-login'
+import { signInRouted } from './signin-route'
 import { googleSignIn } from './google-signin'
 import { registerGoogleMeetBridge } from './google-meet'
 import { feedTwitchSignIn, twitchSignIn } from './twitch-signin'
@@ -54,10 +56,21 @@ import {
 } from './log-export'
 import { checkPasteGg, deleteFromPasteGg, LogUploadStore, toPublicUpload, uploadToPasteGg, type PasteGgFetch } from './paste-gg'
 import type { Account, Buffer as ChatBuffer } from '../shared/wire'
+import { createStartupTimer, formatStartupBanner, isDevMode } from './diagnostics'
 import { log } from './log'
 
 declare const __APP_VERSION__: string
 declare const __BUILD_COMMIT__: string
+declare const __BUILD_DATE__: string
+
+const devMode = isDevMode({
+  isPackaged: app.isPackaged,
+  argv: process.argv,
+  env: process.env
+})
+const startupTimer = createStartupTimer(devMode, (line) => log.info(line))
+let firstWindowTimed = false
+let firstLinkTimed = false
 import { SignalCalls } from './signal-calls'
 import { applyPolicy, applyTunnel } from './tunnel'
 import { installRoutedHandler, resetRoute } from './routed'
@@ -463,6 +476,12 @@ function createWindow(): void {
   recoverFromCrash(mainWindow, 'main')
   wireEditMenu(mainWindow)
 
+  if (devMode && !firstWindowTimed) {
+    firstWindowTimed = true
+    mainWindow.once('ready-to-show', () => startupTimer.mark('window-ready-to-show'))
+    mainWindow.webContents.once('did-finish-load', () => startupTimer.mark('window-did-finish-load'))
+  }
+
   // A link that arrived before this window existed - from the click that
   // launched moho - goes over once the renderer is listening for it. Cleared
   // as it goes, so it is acted on once rather than again on every reload.
@@ -515,24 +534,23 @@ function createWindow(): void {
 }
 
 /**
- * The directory this machine keeps throwaway files in.
- *
- * Asked of Electron, which knows the platform's answer - `~/.cache`,
- * `%LOCALAPPDATA%`, `~/Library/Caches` - but does not list `cache` among the
- * names in `getPath`'s typings, hence the widened signature and the guard.
- *
- * The fallback is the XDG rule, and it is a fallback rather than the rule
- * because on Windows it produces `C:\Users\<name>\.cache`: a dotfile
- * directory in the profile root, which works and is not where anything else on
- * that system looks. nobilis learned that one the hard way with its own data
- * directory - see `default_data_dir` there.
+ * The directory this machine keeps throwaway files in - see `resolveCacheRoot`
+ * for the rules, and why Windows is not simply Electron's `cache` path.
  */
 function cacheRoot(): string {
+  let electronCache: string | undefined
+  let appData: string | undefined
   try {
-    return (app.getPath as (name: string) => string)('cache')
+    electronCache = (app.getPath as (name: string) => string)('cache')
   } catch {
-    return process.env['XDG_CACHE_HOME'] || path.join(app.getPath('home'), '.cache')
+    // `cache` is not in every Electron's list of names.
   }
+  try {
+    appData = app.getPath('appData')
+  } catch {
+    // Unknown on this platform; the resolver has other answers.
+  }
+  return resolveCacheRoot({ platform: process.platform, env: process.env, electronCache, appData, home: app.getPath('home') })
 }
 
 function loadRenderer(win: BrowserWindow): void {
@@ -1652,7 +1670,8 @@ function wireIpc(): void {
    * whether it worked comes back. Nothing in this path is logged: an error
    * from the daemon is passed through, but the token never appears in one.
    */
-  ipcMain.handle(IPC.browserLogin, async (_e, service: string, accountId?: string, options?: { useTor?: boolean; server?: string }) => {
+  const ask = (method: string, params?: Record<string, unknown>): Promise<unknown> => client.request(method, params ?? {})
+  ipcMain.handle(IPC.browserLogin, async (_e, service: string, accountId?: string, options?: { useTor?: boolean; routed?: boolean; server?: string }) => {
     // Google refuses to sign in from any window of moho's, so its sign-in happens in Firefox (google-signin.ts). The
     // session goes from there straight to the daemon, as every other sign-in's does.
     if (service === 'googlechat') {
@@ -1673,7 +1692,13 @@ function wireIpc(): void {
     // Slack: every workspace signed in to on Slack's page becomes an account (or signs an existing one in again). The
     // sessions go from that window straight to the daemon; only how many worked comes back.
     if (service === 'slack') {
-      const outcome = await slackSignIn((m) => log.info(`[slack-signin] ${m}`))
+      let routed: boolean
+      try {
+        routed = await signInRouted(ask, accountId, options)
+      } catch (e) {
+        return { ok: false, error: `Could not tell how this account connects: ${(e as Error).message}` }
+      }
+      const outcome = await slackSignIn((m) => log.info(`[slack-signin] ${m}`), { routed, request: ask })
       if (!outcome.ok || !outcome.sessions || !outcome.cookie) return { ok: false, error: outcome.error }
       let added = 0
       let error = ''
@@ -1695,9 +1720,17 @@ function wireIpc(): void {
     }
     // A Mattermost server is wherever the person says, so its flow is made for that server.
     const server = service === 'mattermost' && typeof options?.server === 'string' ? options.server : ''
-    const flow = service === 'mattermost' ? mattermostFlow(server) : LOGIN_FLOWS[service]
+    // For an account on Tor or a proxy, the window goes the same way (#360) - and Kiwi Farms' starts on its onion.
+    let routed: boolean
+    try {
+      routed = await signInRouted(ask, accountId, options)
+    } catch (e) {
+      return { ok: false, error: `Could not tell how this account connects: ${(e as Error).message}` }
+    }
+    const flow = flowFor(service, { routed, server })
     if (!flow) return { ok: false, error: service === 'mattermost' ? 'Type the address of the Mattermost server first' : `No browser sign-in is defined for ${service}` }
-    const outcome = await browserLogin(service, { flow })
+    log.info(`[browser-login] ${service}: ${routed ? 'through the route' : 'not routed'}`)
+    const outcome = await browserLogin(service, { flow, route: { routed, request: ask } })
     if (!outcome.ok || !outcome.value) return { ok: false, error: outcome.error }
     try {
       await client.request(flow.finish.method, {
@@ -1728,7 +1761,7 @@ function wireIpc(): void {
   ipcMain.handle(
     IPC.rocketchatSsoLogin,
     async (_e, serverUrl: string, options?: { useTor?: boolean }) => {
-      const outcome = await rocketchatSsoLogin(serverUrl)
+      const outcome = await rocketchatSsoLogin(serverUrl, { routed: options?.useTor === true, request: ask })
       if (!outcome.ok || !outcome.token) return { ok: false, error: outcome.error }
       try {
         await client.request('addRocketChatAccountToken', {
@@ -1766,7 +1799,23 @@ app.whenReady().then(() => {
   // piped through `log`, and in a launched build stdout is /dev/null - so
   // without this there is no record of a backend failing, anywhere, ever.
   log.toDirectory(path.join(cacheRoot(), 'moho'))
+  log.info(
+    formatStartupBanner({
+      version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : app.getVersion(),
+      commit: typeof __BUILD_COMMIT__ === 'string' ? __BUILD_COMMIT__ : 'unknown',
+      buildDate: typeof __BUILD_DATE__ === 'string' ? __BUILD_DATE__ : undefined,
+      platform: process.platform,
+      arch: process.arch,
+      electron: process.versions.electron,
+      chrome: process.versions.chrome,
+      node: process.versions.node
+    })
+  )
   log.info('moho starting, logging to', log.file() ?? '(nowhere)')
+  if (devMode) {
+    log.info('[dev] developer diagnostics enabled (startup/RPC timings, page warnings, daemon RUST_LOG=debug)')
+    startupTimer.mark('app-ready')
+  }
 
   // Record main-process crashes and unhandled rejections synchronously before
   // Node/Electron exits or continues, without altering Node's fatal crash path.
@@ -1797,7 +1846,7 @@ app.whenReady().then(() => {
         else log.info(message)
         return
       }
-      if (level === 'error') {
+      if (level === 'error' || (devMode && level === 'warning')) {
         const pageUrl = contents.getURL()
         const ownPage =
           pageUrl.startsWith('file://') ||
@@ -1805,7 +1854,8 @@ app.whenReady().then(() => {
           pageUrl.startsWith('http://127.0.0.1:')
         if (ownPage) {
           const src = sourceId ? ` (${sourceId.split('/').pop()}:${lineNumber})` : ''
-          log.error(`[renderer] ${message}${src}`)
+          if (level === 'error') log.error(`[renderer] ${message}${src}`)
+          else log.warn(`[renderer] ${message}${src}`)
         }
       }
     })
@@ -1929,8 +1979,8 @@ app.whenReady().then(() => {
   )
 
   prefs = new Prefs()
-  nobilis = new NobilisProcess()
-  client = new NobilisClient()
+  nobilis = new NobilisProcess(devMode)
+  client = new NobilisClient(SOCKET_PATH, devMode)
 
   // Going idle when the person steps away. What it says, and to whom, is
   // decided in the daemon - which accounts are online, which are in a call -
@@ -1971,6 +2021,10 @@ app.whenReady().then(() => {
     // The tray says when the daemon is not answering.
     updateTray(lastTray)
     if (!up) return
+    if (devMode && !firstLinkTimed) {
+      firstLinkTimed = true
+      startupTimer.mark('rpc-link-up')
+    }
     // A daemon that has just started knows nothing of this.
     if (idleWatcher.isIdle()) void client.request('setUserIdle', { idle: true }).catch(() => {})
     // Before anything is fetched for the window: whether its own traffic goes
@@ -2023,12 +2077,17 @@ app.whenReady().then(() => {
   })
 
   wireIpc()
+  startupTimer.mark('prefs-and-handlers')
   // Adopt a daemon that is already listening rather than launching a second
   // one that would immediately lose the flock race and exit.
-  void nobilis.ensureRunning(SOCKET_PATH).then(() => client.start())
+  void nobilis.ensureRunning(SOCKET_PATH).then(() => {
+    startupTimer.mark('daemon-ensured')
+    client.start()
+  })
   createWindow()
   createTray()
   applyHotkey(prefs.get<string>('hotkey.toggle'))
+  startupTimer.mark('window-and-tray')
   // For the UI harness, which has no way to look inside a tray: what it shows
   // and offers, and the entries themselves to be clicked. Only when it asks.
   if (process.env.MOHO_UI_SHOTS === '1') {
@@ -2077,6 +2136,7 @@ app.on('before-quit', (event) => {
   event.preventDefault()
   quitting = true
   log.info('moho quitting')
+  client?.logTimingSummary()
   globalShortcut.unregisterAll()
   prefs?.flushNow()
   void stopDaemon()

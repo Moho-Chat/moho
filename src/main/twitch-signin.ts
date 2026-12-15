@@ -73,6 +73,8 @@ export async function twitchSignIn(request: Request, options: { useTor?: boolean
     w.loginId = started.loginId
 
     const outcome = await browserLogin('twitch', {
+      // Through the daemon's route when the account will be (#360).
+      route: { routed: options.useTor === true, request: (method, params) => request(method, params ?? {}) },
       trace: (m) => log.info(`twitch sign-in: ${m}`),
       hold: async (token, win) => {
         // To the daemon, for the account the code is about to become. Never anywhere else.

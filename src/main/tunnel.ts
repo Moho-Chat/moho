@@ -52,10 +52,19 @@ export async function routeSession(ses: Session): Promise<void> {
   await routeOne(ses)
 }
 
+/** Pages routed on their own - a sign-in window for an account on Tor - whatever the window as a whole does. */
+const routedContents = new WeakSet<Electron.WebContents>()
+
+/** Holds a page to the routed WebRTC rule for as long as it lives, tunnelled or not (#360). */
+export function pinRouted(contents: Electron.WebContents): void {
+  routedContents.add(contents)
+  applyPolicy(contents)
+}
+
 /** The WebRTC rule for a page, as things stand. */
 export function applyPolicy(contents: Electron.WebContents): void {
   try {
-    contents.setWebRTCIPHandlingPolicy(tunnelled ? 'disable_non_proxied_udp' : 'default')
+    contents.setWebRTCIPHandlingPolicy(tunnelled || routedContents.has(contents) ? 'disable_non_proxied_udp' : 'default')
   } catch {
     // A page already gone.
   }

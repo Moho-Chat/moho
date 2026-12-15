@@ -17,6 +17,8 @@ describe('the media scheme boundary', () => {
 
   const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])
   let stickers: string
+  // Windows without Developer Mode or admin refuses to make a symlink. Only the checks that need one may be skipped there (#348).
+  let linked = false
 
   beforeAll(() => {
     // Not under the system temp directory - the scheme used to serve all of
@@ -38,7 +40,12 @@ describe('the media scheme boundary', () => {
     fs.writeFileSync(path.join(stickers, '1.json'), '{"v":"5.7"}')
     fs.writeFileSync(path.join(cache, '2.json'), '{"v":"5.7"}')
     fs.writeFileSync(outside, PNG)
-    fs.symlinkSync(outside, path.join(cache, 'link.png'))
+    try {
+      fs.symlinkSync(outside, path.join(cache, 'link.png'))
+      linked = true
+    } catch (e) {
+      if (!['EPERM', 'EACCES', 'ENOTSUP'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e
+    }
     process.env.XDG_CACHE_HOME = path.join(home, 'cache')
     process.env.XDG_CONFIG_HOME = path.join(home, 'config')
   })
@@ -51,7 +58,7 @@ describe('the media scheme boundary', () => {
     expect(isInCacheFolder(path.join(cache, 'a.png'))).toBe(true)
     expect(isInCacheFolder(path.join(cache, 'not-yet.pdf'))).toBe(true)
     expect(isInCacheFolder(path.join(cache, 'nested', 'b.png'))).toBe(false)
-    expect(isInCacheFolder(path.join(cache, 'link.png'))).toBe(false)
+    if (linked) expect(isInCacheFolder(path.join(cache, 'link.png'))).toBe(false)
     expect(isInCacheFolder(path.join(cache, '..', 'escape.png'))).toBe(false)
     expect(isInCacheFolder(outside)).toBe(false)
     expect(isInCacheFolder(path.join(home, 'config', 'nobilis', 'scrollback.png'))).toBe(false)
@@ -140,7 +147,7 @@ describe('the media scheme boundary', () => {
     expect(isAllowed(path.join(cache, 'accounts.png'))).toBe(false)
     expect(isCachedFile(path.join(cache, 'a.png'))).toBe(true)
     expect(isCachedFile(path.join(cache, 'nested', 'b.png'))).toBe(false)
-    expect(isCachedFile(path.join(cache, 'link.png'))).toBe(false)
+    if (linked) expect(isCachedFile(path.join(cache, 'link.png'))).toBe(false)
     expect(isCachedFile(path.join(cache, 'nested'))).toBe(false)
     expect(isCachedFile(outside)).toBe(false)
     expect(isCachedFile(path.join(home, 'config', 'nobilis', 'scrollback.png'))).toBe(false)
@@ -156,7 +163,8 @@ describe('the media scheme boundary', () => {
     expect(attachmentName(undefined)).toBe('attachment')
   })
 
-  it('refuses a link planted inside that points out', () => {
+  it('refuses a link planted inside that points out', (ctx) => {
+    if (!linked) ctx.skip()
     expect(isAllowed(path.join(cache, 'link.png'))).toBe(false)
   })
 

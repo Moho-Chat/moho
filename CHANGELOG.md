@@ -17,6 +17,34 @@ Each section has two parts:
   that made it, including dependency updates
   (`node scripts/changelog-deps.mjs <previous tag>` lists those).
 
+## [1.6.3]
+
+### Major features
+
+- **Message filters**: each account keeps its own list of regular-expression rules, matched against a message's text and/or its sender; a rule hides the message, folds it to one line naming the filter (open and close with a click), or is switched off. Patterns are checked before use (syntax errors are explained, patterns that match nothing or can backtrack without end are refused), your own messages are never filtered, and nothing in the daemon's history, unread counts or mentions changes (issue #359).
+
+### Fixes, patches and changes
+
+- Security: credentials are sealed at rest - accounts, Telegram sessions and secret chats, and OMEMO keys are stored encrypted rather than in the clear, under a key of their own for each data folder (wrapped by DPAPI on Windows) (#357) ([moho `d3fc59c`](https://github.com/Moho-Chat/moho/commit/d3fc59c), [nobilis `5de5803`](https://github.com/Moho-Chat/nobilis/commit/5de5803))
+- Security, Discord: voice's DAVE encryption no longer builds on libcrux releases with known defects (RUSTSEC-2026-0207, -0208, -0212) (#250) ([moho `995fab0`](https://github.com/Moho-Chat/moho/commit/995fab0), [nobilis `57ef416`](https://github.com/Moho-Chat/nobilis/commit/57ef416))
+- Security: RSA for Discord QR sign-in, Rocket.Chat end-to-end encryption and Steam sign-in moves to aws-lc-rs, off the `rsa` crate, which is open to the Marvin timing attack (RUSTSEC-2023-0071) (#252) ([moho `18d79b9`](https://github.com/Moho-Chat/moho/commit/18d79b9), [nobilis `0dfd098`](https://github.com/Moho-Chat/nobilis/commit/0dfd098))
+- Security: Tor's C directory decompressors are dropped and the default rustls provider disabled (#254) ([moho `d3fc59c`](https://github.com/Moho-Chat/moho/commit/d3fc59c), [nobilis `9c9603f`](https://github.com/Moho-Chat/nobilis/commit/9c9603f))
+- Security: a browser sign-in for an account set to connect through Tor now goes through that route, WebRTC held to proxied UDP, and does not open at all without one; Kiwi Farms' sign-in starts on its onion address (#360) ([moho `4615307`](https://github.com/Moho-Chat/moho/commit/4615307))
+- Security: the advisories nobilis cannot yet fix because their crates are upstream's are written down in `.cargo/audit.toml`, and a release is gated on `cargo audit` (#253) ([moho `439dfb1`](https://github.com/Moho-Chat/moho/commit/439dfb1), [nobilis `69357e7`](https://github.com/Moho-Chat/nobilis/commit/69357e7))
+- Discord voice: lost-packet concealment and error recovery are handed a single 20 ms frame at a time (#251) ([moho `18d79b9`](https://github.com/Moho-Chat/moho/commit/18d79b9), [nobilis `78c7f8f`](https://github.com/Moho-Chat/nobilis/commit/78c7f8f))
+- Windows: a native MSVC build script, `npm run build:windows` (#355) ([moho `ae1b447`](https://github.com/Moho-Chat/moho/commit/ae1b447))
+- Windows: the daemon's tests build and pass; clearing history shrinks the database at once instead of leaving its log larger; unsafe code is denied in the daemon (#256, #347, #349, #350, #351) ([moho `995fab0`](https://github.com/Moho-Chat/moho/commit/995fab0), [nobilis `83ed753`](https://github.com/Moho-Chat/nobilis/commit/83ed753))
+- Windows: media-scheme tests survive no symlinks, and `moho.log` goes to the local application data folder (#348, #352, #354) ([moho `cc6770a`](https://github.com/Moho-Chat/moho/commit/cc6770a))
+- Sneedchat: a lone reactor is named instead of counted, and who reacted is read again once the chat's session has run out (#363) ([moho `5100e10`](https://github.com/Moho-Chat/moho/commit/5100e10), [nobilis `d83d0b6`](https://github.com/Moho-Chat/nobilis/commit/d83d0b6))
+- Sneedchat: emoticon and reaction pictures that stopped drawing come back (#364) ([moho `5fd12cb`](https://github.com/Moho-Chat/moho/commit/5fd12cb), [nobilis `d24bcda`](https://github.com/Moho-Chat/nobilis/commit/d24bcda))
+- Renderer: one channel index and one set of date formatters, so nothing redraws every message when an unread count moves; a short date wider than its column falls back to the numeric form (#353, #361, #362) ([moho `c78ad9d`](https://github.com/Moho-Chat/moho/commit/c78ad9d))
+- Diagnostics: the startup log names moho's and nobilis's version, commit and build, and `--moho-dev` / `MOHO_DEV=1` switches on development behaviour (#356, #358) ([moho `543a52b`](https://github.com/Moho-Chat/moho/commit/543a52b), [nobilis `87b93a0`](https://github.com/Moho-Chat/nobilis/commit/87b93a0))
+- Added Rust crate aws-lc-rs 1.18.0 ([nobilis `0dfd098`](https://github.com/Moho-Chat/nobilis/commit/0dfd098))
+- Added Rust crate windows-sys 0.61.2 ([nobilis `5de5803`](https://github.com/Moho-Chat/nobilis/commit/5de5803))
+- Added Rust crate zeroize 1.9.0 ([nobilis `5de5803`](https://github.com/Moho-Chat/nobilis/commit/5de5803))
+- Updated Rust crate davey from 0.1.4 to 0.1.5 ([nobilis `57ef416`](https://github.com/Moho-Chat/nobilis/commit/57ef416))
+- Removed Rust crate rsa 0.9.10 ([nobilis `0dfd098`](https://github.com/Moho-Chat/nobilis/commit/0dfd098))
+
 ## [1.6.2]
 
 ### Major features

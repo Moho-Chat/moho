@@ -26,6 +26,30 @@ export function bufferDisplayName(name: string): string {
   return idx === -1 ? name : name.slice(idx + 1)
 }
 
+type ChannelSource = { id: string; name: string; remoteId?: string }
+
+/**
+ * What `buildChannelIndex` reads from a buffer list, as one string: remoteId, id and name of each buffer that has a
+ * remoteId. The list itself is replaced whenever an unread count moves in any chat, so memoising on it rebuilt the
+ * index - and re-rendered every message row - far more often than the index changed; this stays equal until it does.
+ */
+export function channelIndexKey(buffers: readonly ChannelSource[]): string {
+  let key = ''
+  for (const b of buffers) {
+    if (b.remoteId) key += `${b.remoteId}\u0000${b.id}\u0000${b.name}\u0001`
+  }
+  return key
+}
+
+/** Every channel by the service's own id, for turning a channel mention into a link. */
+export function buildChannelIndex(buffers: readonly ChannelSource[]): Record<string, { bufferId: string; name: string }> {
+  const index: Record<string, { bufferId: string; name: string }> = {}
+  for (const b of buffers) {
+    if (b.remoteId) index[b.remoteId] = { bufferId: b.id, name: bufferDisplayName(b.name) }
+  }
+  return index
+}
+
 /** The guild half of a Discord buffer name, or "" for anything else. */
 export function guildOf(name: string): string {
   const idx = name.lastIndexOf('/')
@@ -424,22 +448,86 @@ function hour12Option(): { hour12?: boolean } {
   return hourFormat === 'auto' ? {} : { hour12: hourFormat === '12' }
 }
 
-export function formatTime(ts: number): string {
+/**
+ * Intl formatters, built once. `toLocaleTimeString(…, options)` and friends
+ * construct a whole `Intl.DateTimeFormat` on every call, which is slow enough
+ * that a startup backfill - thousands of rows, each with a time - pinned a
+ * core on it. A formatter is bound to the zone and locale it was built in, and
+ * the clock setting changes its options, so all three are in the cache key: the
+ * IANA zone name rather than the offset, because two zones can share an offset
+ * and still disagree about when daylight saving starts.
+ */
+type FormatKind = 'time' | 'time-12h' | 'full' | 'short-date' | 'short-date-numeric' | 'long-date'
+
+function formatOptions(kind: FormatKind): Intl.DateTimeFormatOptions {
+  switch (kind) {
+    case 'time':
+      return { hour: hourFormat === '12' ? 'numeric' : '2-digit', minute: '2-digit', ...hour12Option() }
+    case 'time-12h':
+      return { hour: 'numeric', minute: '2-digit', ...hour12Option() }
+    case 'full':
+      // By the clock chosen in Appearance, as every other time is.
+      return { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', ...hour12Option() }
+    case 'short-date':
+      return { month: 'short', day: 'numeric' }
+    case 'short-date-numeric':
+      return { month: 'numeric', day: 'numeric' }
+    case 'long-date':
+      return { year: 'numeric', month: 'long', day: 'numeric' }
+  }
+}
+
+/** The date kinds do not depend on the clock setting, so it stays out of their key. */
+function usesClock(kind: FormatKind): boolean {
+  return kind === 'time' || kind === 'time-12h' || kind === 'full'
+}
+
+const ZONE_RECHECK_MS = 1000
+let zoneCache: { locale: string; timeZone: string; at: number } | null = null
+/**
+ * The zone and locale the system is in now. Asking costs a formatter of its own, so it is asked at most once a
+ * second - a zone change is still picked up, without paying for the question on every row.
+ */
+function currentZone(): { locale: string; timeZone: string } {
+  const now = Date.now()
+  if (!zoneCache || now - zoneCache.at >= ZONE_RECHECK_MS || now < zoneCache.at) {
+    const resolved = new Intl.DateTimeFormat().resolvedOptions()
+    zoneCache = { locale: resolved.locale, timeZone: resolved.timeZone, at: now }
+  }
+  return zoneCache
+}
+
+const formatterCache = new Map<string, Intl.DateTimeFormat>()
+function formatterFor(kind: FormatKind, locale?: string): Intl.DateTimeFormat {
+  const zone = currentZone()
+  const loc = locale ?? zone.locale
+  const key = `${loc}|${zone.timeZone}|${usesClock(kind) ? hourFormat : '-'}|${kind}`
+  let formatter = formatterCache.get(key)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(loc, { ...formatOptions(kind), timeZone: zone.timeZone })
+    formatterCache.set(key, formatter)
+  }
+  return formatter
+}
+
+/** Drops the cached formatters and the remembered zone; for tests that change the zone underneath. */
+export function resetTimeFormatCache(): void {
+  formatterCache.clear()
+  zoneCache = null
+}
+
+/** What `toLocale…String` said for a time that is no date at all, rather than a RangeError from `format`. */
+function formatWith(kind: FormatKind, ts: number, locale?: string): string {
   const d = new Date(ts * 1000)
-  return d.toLocaleTimeString([], { hour: hourFormat === '12' ? 'numeric' : '2-digit', minute: '2-digit', ...hour12Option() })
+  return Number.isNaN(d.getTime()) ? 'Invalid Date' : formatterFor(kind, locale).format(d)
+}
+
+export function formatTime(ts: number): string {
+  return formatWith('time', ts)
 }
 
 export function formatFullTime(ts: number): string {
-  return new Date(ts * 1000).toLocaleString([], {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    // By the clock chosen in Appearance, as every other time is.
-    ...hour12Option()
-  })
+  return formatWith('full', ts)
 }
 
 /**
@@ -452,10 +540,9 @@ export function formatRelativeTime(ts: number, now = Date.now()): string {
   if (secs < 60) return 'just now'
   if (secs < 3600) return `${Math.floor(secs / 60)}m ago`
   if (secs < 23 * 3600) return `${Math.floor(secs / 3600)}h ago`
-  const d = new Date(ts * 1000)
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', ...hour12Option() })
+  const time = formatWith('time-12h', ts)
   if (secs < 47 * 3600) return `Yesterday at ${time}`
-  return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} at ${time}`
+  return `${formatWith('short-date', ts)} at ${time}`
 }
 
 /** The calendar day a time falls on, in this person's own time zone, as a comparable number. */
@@ -473,7 +560,7 @@ export function dayLabel(ts: number, now = Date.now()): string {
   const day = dayOf(ts)
   if (day === dayOf(Math.floor(now / 1000))) return 'Today'
   if (day === dayOf(Math.floor(now / 1000) - 86400)) return 'Yesterday'
-  return new Date(ts * 1000).toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' })
+  return formatWith('long-date', ts)
 }
 
 /**
@@ -503,7 +590,19 @@ export function formatRelativeShort(ts: number, now = Date.now()): string {
   if (secs < 3600) return `${Math.floor(secs / 60)}m`
   if (secs < 23 * 3600) return `${Math.floor(secs / 3600)}h`
   if (secs < 47 * 3600) return 'Yest'
-  return new Date(ts * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })
+  return shortDate(ts)
+}
+
+/** The widest a date may be in the column before it falls back to digits. */
+export const SHORT_DATE_MAX = 6
+
+/**
+ * "Mar 3", or - where the named month is too wide for the column, as in German
+ * ("24. Sept.") - the numeric form ("24.9."). `locale` is for tests; the system's is used otherwise.
+ */
+export function shortDate(ts: number, locale?: string): string {
+  const named = formatWith('short-date', ts, locale)
+  return named.length > SHORT_DATE_MAX ? formatWith('short-date-numeric', ts, locale) : named
 }
 
 export function classes(...parts: (string | false | null | undefined)[]): string {

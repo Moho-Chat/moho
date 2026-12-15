@@ -1,0 +1,174 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+// Electron's window and session are stood in for: what is under test is which session a sign-in gets, where it is
+// pointed, and which address it starts on.
+const electron = vi.hoisted(() => {
+  const sessions: Array<{ partition: string; setProxy: ReturnType<typeof vi.fn>; closeAllConnections: ReturnType<typeof vi.fn> }> = []
+  const windows: Array<{ url: string; contents: unknown }> = []
+  return { sessions, windows }
+})
+const tunnel = vi.hoisted(() => ({ routeSession: vi.fn(async () => undefined), pinRouted: vi.fn() }))
+
+vi.mock('./tunnel', () => tunnel)
+vi.mock('electron', () => {
+  class BrowserWindow {
+    webContents = {
+      on: () => undefined,
+      getURL: () => '',
+      executeJavaScript: async () => null,
+      setWindowOpenHandler: () => undefined
+    }
+    constructor() {
+      electron.windows.push({ url: '', contents: this.webContents })
+    }
+    on(): void {}
+    setTitle(): void {}
+    isDestroyed(): boolean {
+      return false
+    }
+    destroy(): void {}
+    close(): void {}
+    focus(): void {}
+    async loadURL(url: string): Promise<void> {
+      electron.windows[electron.windows.length - 1].url = url
+      // Never loads: the test only wants to know where it would have gone.
+      throw new Error('stop here')
+    }
+  }
+  return {
+    BrowserWindow,
+    session: {
+      fromPartition: (partition: string) => {
+        const ses = {
+          partition,
+          setProxy: vi.fn(async () => undefined),
+          closeAllConnections: vi.fn(async () => undefined),
+          clearStorageData: async () => undefined,
+          cookies: { on: () => undefined, get: async () => [], removeAllListeners: () => undefined },
+          webRequest: { onBeforeSendHeaders: () => undefined, onBeforeRequest: () => undefined }
+        }
+        electron.sessions.push(ses)
+        return ses
+      }
+    }
+  }
+})
+
+import { browserLogin, flowFor, LOGIN_FLOWS, rocketchatSsoLogin, sneedchatFlow } from './browser-login'
+import { KIWIFARMS_ONION } from '../shared/clearnet'
+
+const ONION = `https://${KIWIFARMS_ONION}`
+
+describe("Kiwi Farms' sign-in address", () => {
+  it('starts on kiwifarms.st and takes its cookies there when not routed', () => {
+    const flow = sneedchatFlow(false)
+    expect(flow.url).toBe('https://kiwifarms.st/login/')
+    expect(flow.capture).toMatchObject({ kind: 'cookies', url: 'https://kiwifarms.st/' })
+    expect(LOGIN_FLOWS.sneedchat.url).toBe('https://kiwifarms.st/login/')
+  })
+
+  it("starts on the forum's onion and takes its cookies there when routed over Tor", () => {
+    const flow = sneedchatFlow(true)
+    expect(flow.url).toBe(`${ONION}/login/`)
+    expect(flow.capture).toMatchObject({ kind: 'cookies', url: `${ONION}/` })
+    // Everything else about the sign-in is the same.
+    expect(flow.finish).toEqual(LOGIN_FLOWS.sneedchat.finish)
+    expect(flow.alsoRead).toEqual(LOGIN_FLOWS.sneedchat.alsoRead)
+  })
+
+  it('is chosen by routing, and only for Kiwi Farms', () => {
+    expect(flowFor('sneedchat', { routed: true })?.url).toBe(`${ONION}/login/`)
+    expect(flowFor('sneedchat', { routed: false })?.url).toBe('https://kiwifarms.st/login/')
+    expect(flowFor('sneedchat')?.url).toBe('https://kiwifarms.st/login/')
+    for (const service of ['discord', 'kick', 'twitch']) {
+      expect(flowFor(service, { routed: true })).toBe(LOGIN_FLOWS[service])
+      expect(flowFor(service, { routed: false })).toBe(LOGIN_FLOWS[service])
+    }
+    expect(flowFor('mattermost', { routed: true, server: 'chat.example.org' })?.url).toBe('https://chat.example.org/login')
+    expect(flowFor('mattermost', { server: '' })).toBeNull()
+    expect(flowFor('nothing')).toBeNull()
+  })
+})
+
+describe('which way a sign-in window goes', () => {
+  beforeEach(() => {
+    electron.sessions.length = 0
+    electron.windows.length = 0
+    tunnel.routeSession.mockClear()
+    tunnel.pinRouted.mockClear()
+  })
+
+  it('goes the way the whole window does when the account is not routed', async () => {
+    const request = vi.fn()
+    await browserLogin('discord', { route: { routed: false, request } })
+    expect(request).not.toHaveBeenCalled()
+    expect(tunnel.routeSession).toHaveBeenCalledWith(electron.sessions[0])
+    expect(electron.sessions[0].setProxy).not.toHaveBeenCalled()
+    expect(tunnel.pinRouted).not.toHaveBeenCalled()
+    expect(electron.windows[0].url).toBe('https://discord.com/login')
+  })
+
+  it('is unchanged when no route is given at all', async () => {
+    await browserLogin('kick')
+    expect(tunnel.routeSession).toHaveBeenCalledTimes(1)
+    expect(electron.windows[0].url).toBe('https://kick.com/')
+  })
+
+  it.each(['discord', 'kick', 'twitch'])("goes through the daemon's route for a routed %s account", async (service) => {
+    const request = vi.fn(async () => ({ socks: '127.0.0.1:40001' }))
+    await browserLogin(service, { route: { routed: true, request } })
+    expect(request).toHaveBeenCalledWith('netRoute')
+    const ses = electron.sessions[0]
+    expect(ses.partition).toMatch(new RegExp(`^moho-login-${service}-\\d+$`))
+    expect(ses.setProxy).toHaveBeenCalledWith({ proxyRules: 'socks5://127.0.0.1:40001', proxyBypassRules: '' })
+    // Not handed to the tunnel, which would point it back at direct on the next settings change.
+    expect(tunnel.routeSession).not.toHaveBeenCalled()
+    expect(tunnel.pinRouted).toHaveBeenCalledWith(electron.windows[0].contents)
+    expect(electron.windows[0].url).toBe(LOGIN_FLOWS[service].url)
+  })
+
+  it("opens a routed Kiwi Farms sign-in on the onion, through the route", async () => {
+    const request = vi.fn(async () => ({ socks: '127.0.0.1:40002' }))
+    await browserLogin('sneedchat', { flow: flowFor('sneedchat', { routed: true })!, route: { routed: true, request } })
+    expect(electron.sessions[0].setProxy).toHaveBeenCalledWith({ proxyRules: 'socks5://127.0.0.1:40002', proxyBypassRules: '' })
+    expect(electron.windows[0].url).toBe(`${ONION}/login/`)
+  })
+
+  it('routes a Mattermost server of its own', async () => {
+    const request = vi.fn(async () => ({ socks: '127.0.0.1:40003' }))
+    await browserLogin('mattermost', { flow: flowFor('mattermost', { server: 'https://mm.example.org/' })!, route: { routed: true, request } })
+    expect(electron.sessions[0].setProxy).toHaveBeenCalled()
+    expect(electron.windows[0].url).toBe('https://mm.example.org/login')
+  })
+
+  it('opens no window at all when a routed sign-in has no route', async () => {
+    const request = vi.fn(async () => {
+      throw new Error('starting Tor: no network')
+    })
+    const outcome = await browserLogin('discord', { route: { routed: true, request } })
+    expect(outcome.ok).toBe(false)
+    expect(outcome.error).toMatch(/not opened.*no network/)
+    expect(electron.windows).toHaveLength(0)
+    expect(tunnel.routeSession).not.toHaveBeenCalled()
+  })
+
+  it('routes a Rocket.Chat single sign-on window too, and holds it back without a route', async () => {
+    const ok = vi.fn(async () => ({ socks: '127.0.0.1:40004' }))
+    await rocketchatSsoLogin('https://rc.example.org', { routed: true, request: ok })
+    expect(electron.sessions[0].setProxy).toHaveBeenCalledWith({ proxyRules: 'socks5://127.0.0.1:40004', proxyBypassRules: '' })
+    expect(tunnel.pinRouted).toHaveBeenCalled()
+    expect(electron.windows[0].url).toBe('https://rc.example.org/home')
+
+    electron.windows.length = 0
+    const none = vi.fn(async () => ({}))
+    const outcome = await rocketchatSsoLogin('https://rc.example.org', { routed: true, request: none })
+    expect(outcome.ok).toBe(false)
+    expect(electron.windows).toHaveLength(0)
+  })
+
+  it('leaves a direct Rocket.Chat sign-in as it was', async () => {
+    await rocketchatSsoLogin('https://rc.example.org')
+    expect(tunnel.routeSession).toHaveBeenCalledTimes(1)
+    expect(electron.sessions[0].setProxy).not.toHaveBeenCalled()
+  })
+})

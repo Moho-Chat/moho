@@ -1,6 +1,6 @@
 {
   "name": "moho",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "description": "Unified desktop chat client for IRC, Discord, Sneedchat and Matrix",
   "author": "Salastil <salastil@cock.li>",
   "license": "GPL-3.0-or-later",
@@ -34,7 +34,9 @@
     "tidy": "./scripts/tidy.sh",
     "deploy": "./scripts/tidy.sh && npm run pack && ./scripts/install-desktop.sh",
     "daemon:win": "./scripts/build-daemon-win.sh",
-    "pack:win": "npm run daemon:win && npm run build && MOHO_BUILD=$(git rev-parse --short HEAD)$(git diff --quiet HEAD || echo -dirty) electron-builder --win nsis"
+    "pack:win": "npm run daemon:win && npm run build && MOHO_BUILD=$(git rev-parse --short HEAD)$(git diff --quiet HEAD || echo -dirty) electron-builder --win nsis",
+    "build:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1",
+    "build:windows:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Dev"
   },
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.1",

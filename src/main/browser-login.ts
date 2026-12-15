@@ -1,6 +1,8 @@
-import { routeSession } from './tunnel'
+import { pinRouted, routeSession } from './tunnel'
 import { BrowserWindow, session } from 'electron'
 import type { Session } from 'electron'
+import { KIWIFARMS_CLEARNET, KIWIFARMS_ONION } from '../shared/clearnet'
+import { routeSignInSession, type SignInRoute } from './signin-route'
 
 /**
  * Signing in by letting the service's own login page do it.
@@ -106,35 +108,7 @@ export const LOGIN_FLOWS: Record<string, LoginFlow> = {
     capture: { kind: 'header', name: 'authorization' },
     finish: { method: 'addDiscordAccountToken', param: 'token' }
   },
-  sneedchat: {
-    label: 'Kiwi Farms',
-    // The clearnet host rather than the onion this account may be configured
-    // for: this window is Chromium with no Tor of its own, and the session it
-    // comes back with is the forum's, not one host's. The daemon goes on
-    // reaching the site however it was told to.
-    url: 'https://kiwifarms.st/login/',
-    // Nothing. The credential here is a cookie the site sets, not a request
-    // this needs to read - so no request is read.
-    watch: [],
-    // XenForo marks its own <html> when somebody is signed in, which is the
-    // same signal the daemon trusts over a cookie's mere presence.
-    capture: {
-      kind: 'cookies',
-      url: 'https://kiwifarms.st/',
-      signedIn: "document.documentElement.getAttribute('data-logged-in') === 'true'"
-    },
-    finish: { method: 'setSneedChatCookies', param: 'cookies' },
-    // Who just signed in, as the forum's own navigation writes it. Wanted
-    // because moho decides what counts as a mention of you by name, and
-    // because an account has to be called something - with the login form
-    // gone there is nowhere else left to ask. Best-effort: a page that does
-    // not answer leaves an already-added account's name alone.
-    alsoRead: {
-      param: 'username',
-      script:
-        "(document.querySelector('.p-navgroup-user-linkText') || document.querySelector('.p-navgroup-link--user .p-navgroup-linkText'))?.textContent?.trim() || null"
-    }
-  },
+  sneedchat: sneedchatFlow(false),
   twitch: {
     label: 'Twitch',
     url: 'https://www.twitch.tv/login',
@@ -161,6 +135,75 @@ export const LOGIN_FLOWS: Record<string, LoginFlow> = {
     capture: { kind: 'header', name: 'authorization' },
     finish: { method: 'addKickAccount', param: 'token' }
   }
+}
+
+/**
+ * Kiwi Farms' sign-in, on the address the account reaches the forum at.
+ *
+ * On the open internet that is kiwifarms.st. An account routed through Tor reaches the forum at its onion address,
+ * and so does its sign-in window now (#360): the window goes through the same route, starts on the onion's own login
+ * page, and its cookies are taken from there - where the daemon will go on using them. The session is the forum's,
+ * not one host's, so either works for the account afterwards.
+ */
+export function sneedchatFlow(onion: boolean): LoginFlow {
+  const origin = onion ? `https://${KIWIFARMS_ONION}` : KIWIFARMS_CLEARNET
+  return {
+    label: 'Kiwi Farms',
+    url: `${origin}/login/`,
+    // Nothing. The credential here is a cookie the site sets, not a request
+    // this needs to read - so no request is read.
+    watch: [],
+    // XenForo marks its own <html> when somebody is signed in, which is the
+    // same signal the daemon trusts over a cookie's mere presence.
+    capture: {
+      kind: 'cookies',
+      url: `${origin}/`,
+      signedIn: "document.documentElement.getAttribute('data-logged-in') === 'true'"
+    },
+    finish: { method: 'setSneedChatCookies', param: 'cookies' },
+    // Who just signed in, as the forum's own navigation writes it. Wanted
+    // because moho decides what counts as a mention of you by name, and
+    // because an account has to be called something - with the login form
+    // gone there is nowhere else left to ask. Best-effort: a page that does
+    // not answer leaves an already-added account's name alone.
+    alsoRead: {
+      param: 'username',
+      script:
+        "(document.querySelector('.p-navgroup-user-linkText') || document.querySelector('.p-navgroup-link--user .p-navgroup-linkText'))?.textContent?.trim() || null"
+    }
+  }
+}
+
+/**
+ * The flow a service signs in with, routed or not: the table's, a Mattermost server's own, or Kiwi Farms' onion.
+ * `null` where there is none.
+ */
+export function flowFor(service: string, options: { routed?: boolean; server?: string } = {}): LoginFlow | null {
+  if (service === 'mattermost') return mattermostFlow(options.server ?? '')
+  if (service === 'sneedchat') return sneedchatFlow(!!options.routed)
+  return LOGIN_FLOWS[service] ?? null
+}
+
+/**
+ * A memory-only session for one sign-in window, pointed where that sign-in goes: through the daemon's route for an
+ * account on Tor or a proxy, otherwise wherever the window as a whole goes (direct, or everything tunnelled). Throws
+ * when a routed sign-in has no route, and then no window opens.
+ */
+async function signInSession(service: string, route: SignInRoute | undefined): Promise<{ partition: string; ses: Session }> {
+  // A partition with no "persist:" prefix is memory-only: cookies, storage and
+  // cache exist while the window does and are gone with it. That is the whole
+  // security story here - an abandoned sign-in leaves nothing behind, and
+  // neither does a completed one.
+  const partition = `moho-login-${service}-${Date.now()}`
+  const ses = session.fromPartition(partition)
+  if (route?.routed) {
+    // Not handed to the tunnel, which would point it back at "direct" the next time the settings change.
+    await routeSignInSession(ses, route.request)
+  } else {
+    // Through Tor or the proxy when everything is tunnelled, like the window.
+    await routeSession(ses)
+  }
+  return { partition, ses }
 }
 
 /**
@@ -224,6 +267,8 @@ export async function browserLogin(
     trace?: (message: string) => void
     /** The flow, where it is made for one server rather than listed: a Mattermost server is wherever the person says. */
     flow?: LoginFlow
+    /** Through the daemon's route, for an account on Tor or a proxy (#360). */
+    route?: SignInRoute
   }
 ): Promise<LoginOutcome> {
   const flow = options?.flow ?? LOGIN_FLOWS[service]
@@ -233,14 +278,13 @@ export async function browserLogin(
     return { ok: false, error: 'A sign-in window is already open' }
   }
 
-  // A partition with no "persist:" prefix is memory-only: cookies, storage and
-  // cache exist while the window does and are gone with it. That is the whole
-  // security story here - an abandoned sign-in leaves nothing behind, and
-  // neither does a completed one.
-  const partition = `moho-login-${service}-${Date.now()}`
-  const ses = session.fromPartition(partition)
-  // Through Tor or the proxy when everything is tunnelled, like the window.
-  await routeSession(ses)
+  let partition: string
+  let ses: Session
+  try {
+    ;({ partition, ses } = await signInSession(service, options?.route))
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
 
   const win = new BrowserWindow({
     width: 520,
@@ -260,6 +304,8 @@ export async function browserLogin(
     }
   })
   openWindow = win
+  // Calls are no more routed than Tor or SOCKS5 carries them: no UDP that does not go through the route.
+  if (options?.route?.routed) pinRouted(win.webContents)
 
   // This window has no address bar, so the title is the only thing that says
   // where you are - which matters, because typing a password into a page you
@@ -463,7 +509,8 @@ function detach(ses: Session): void {
  * (and `Meteor.userId`) from `localStorage` once signed in, then discards the session.
  */
 export async function rocketchatSsoLogin(
-  rawServerUrl: string
+  rawServerUrl: string,
+  route?: SignInRoute
 ): Promise<{ ok: boolean; token?: string; userId?: string; error?: string }> {
   const base = rawServerUrl.trim().replace(/\/+$/, '')
   if (!/^https?:\/\//i.test(base)) {
@@ -474,9 +521,13 @@ export async function rocketchatSsoLogin(
     return { ok: false, error: 'A sign-in window is already open' }
   }
 
-  const partition = `moho-login-rocketchat-${Date.now()}`
-  const ses = session.fromPartition(partition)
-  await routeSession(ses)
+  let partition: string
+  let ses: Session
+  try {
+    ;({ partition, ses } = await signInSession('rocketchat', route))
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
 
   const win = new BrowserWindow({
     width: 540,
@@ -494,6 +545,7 @@ export async function rocketchatSsoLogin(
     }
   })
   openWindow = win
+  if (route?.routed) pinRouted(win.webContents)
 
   return await new Promise((resolve) => {
     let settled = false
@@ -567,15 +619,20 @@ export function slackSessionsIn(raw: string | null): SlackSession[] {
  * app's window, so a workspace's email sign-in (a code by email) or its own SSO is the way.
  */
 export async function slackSignIn(
-  trace?: (message: string) => void
+  trace?: (message: string) => void,
+  route?: SignInRoute
 ): Promise<{ ok: boolean; sessions?: SlackSession[]; cookie?: string; jar?: string; error?: string }> {
   if (openWindow && !openWindow.isDestroyed()) {
     openWindow.focus()
     return { ok: false, error: 'A sign-in window is already open' }
   }
-  const partition = `moho-login-slack-${Date.now()}`
-  const ses = session.fromPartition(partition)
-  await routeSession(ses)
+  let partition: string
+  let ses: Session
+  try {
+    ;({ partition, ses } = await signInSession('slack', route))
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
   const win = new BrowserWindow({
     width: 560,
     height: 800,
@@ -585,6 +642,7 @@ export async function slackSignIn(
     webPreferences: { partition, preload: undefined, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true }
   })
   openWindow = win
+  if (route?.routed) pinRouted(win.webContents)
   // No address bar, so the title says where the window is, and the page may not rename it.
   const retitle = (): void => {
     let host = ''

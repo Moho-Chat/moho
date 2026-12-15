@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
 import type { NobilisEvent } from '../shared/wire'
+import { RpcTimingTracker } from './diagnostics'
 import { log } from './log'
 
 /**
@@ -52,6 +53,7 @@ function explain(error: string): string {
 
 interface Pending {
   method: string
+  startedAt?: number
   resolve: (value: any) => void
   reject: (reason: Error) => void
 }
@@ -73,12 +75,18 @@ export class NobilisClient extends EventEmitter {
   private queue: string[] = []
   private reconnectDelay = RECONNECT_MIN_MS
   private reconnectTimer: NodeJS.Timeout | null = null
+  private summaryTimer: NodeJS.Timeout | null = null
+  private timingTracker: RpcTimingTracker | null
   private stopped = false
 
   linkUp = false
 
-  constructor(private socketPath: string = defaultSocketPath()) {
+  constructor(
+    private socketPath: string = defaultSocketPath(),
+    devMode = false
+  ) {
     super()
+    this.timingTracker = devMode ? new RpcTimingTracker() : null
   }
 
   start(): void {
@@ -90,9 +98,18 @@ export class NobilisClient extends EventEmitter {
     this.stopped = true
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
     this.reconnectTimer = null
+    if (this.summaryTimer) clearTimeout(this.summaryTimer)
+    this.summaryTimer = null
+    this.logTimingSummary()
     this.socket?.destroy()
     this.socket = null
     this.setLink(false)
+  }
+
+  /** Logs a compact RPC timing summary when dev mode is enabled. */
+  logTimingSummary(): void {
+    const summary = this.timingTracker?.formatSummary()
+    if (summary) log.info(summary)
   }
 
   private connect(): void {
@@ -140,8 +157,16 @@ export class NobilisClient extends EventEmitter {
   private setLink(up: boolean): void {
     if (this.linkUp === up) return
     this.linkUp = up
-    if (up) log.info('[nobilis] rpc link up')
-    else log.warn('[nobilis] rpc link down')
+    if (up) {
+      log.info('[nobilis] rpc link up')
+      if (this.timingTracker && !this.summaryTimer) {
+        this.summaryTimer = setTimeout(() => {
+          this.summaryTimer = null
+          this.logTimingSummary()
+        }, 10_000)
+        this.summaryTimer.unref()
+      }
+    } else log.warn('[nobilis] rpc link down')
     this.emit('link', up)
   }
 
@@ -171,7 +196,17 @@ export class NobilisClient extends EventEmitter {
     const pending = this.pending.get(msg.id)
     if (!pending) return
     this.pending.delete(msg.id)
-    if (msg.error) {
+    const failed = Boolean(msg.error)
+    if (this.timingTracker && pending.startedAt !== undefined) {
+      const elapsedMs = performance.now() - pending.startedAt
+      const { slow } = this.timingTracker.record(pending.method, elapsedMs, failed)
+      if (slow) {
+        log.warn(
+          `[dev] slow rpc: ${pending.method} took ${elapsedMs.toFixed(1)}ms${failed ? ' (failed)' : ''}`
+        )
+      }
+    }
+    if (failed) {
       const errText = explain(String(msg.error))
       log.warn(`[rpc] ${pending.method} failed:`, errText)
       pending.reject(new Error(errText))
@@ -181,8 +216,9 @@ export class NobilisClient extends EventEmitter {
   request(method: string, params: Record<string, unknown> = {}): Promise<any> {
     const id = this.nextId++
     const line = JSON.stringify({ id, method, params }) + '\n'
+    const startedAt = this.timingTracker ? performance.now() : undefined
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { method, resolve, reject })
+      this.pending.set(id, { method, startedAt, resolve, reject })
       if (this.linkUp && this.socket) this.socket.write(line)
       else this.queue.push(line)
     })

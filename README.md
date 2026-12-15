@@ -101,6 +101,27 @@ without them there is no Electron to run:
 npm install-scripts approve electron esbuild
 ```
 
+### Build it on Windows
+
+`npm run pack:win` is a Linux cross-build (and POSIX shell syntax, so it does not run from
+`cmd.exe` or PowerShell). To build the installer natively on Windows with MSVC, install
+[Rust](https://rustup.rs) (the MSVC toolchain), Node 22, git, Visual Studio or its Build Tools with
+the *Desktop development with C++* workload, and then:
+
+```powershell
+winget install Kitware.CMake NASM.NASM Google.Protobuf LLVM.LLVM
+git submodule update --init --recursive
+npm run build:windows        # release daemon + installer in dist\
+npm run build:windows:dev    # debug daemon: much faster to build, slower to run
+```
+
+[`scripts/build-windows.ps1`](scripts/build-windows.ps1) (Windows PowerShell 5.1 or 7+) finds each tool, tells
+you which one is missing, and sets up `PATH`, `LIBCLANG_PATH`, `CMAKE`, `NASM` and `protoc` itself; run
+from a plain PowerShell window, it loads the Visual Studio environment too. It installs `node_modules`
+with `--ignore-scripts`, fetches only RingRTC (checked against its pinned SHA-256) and Electron, builds
+`nobilis`, then the window, then the NSIS installer. For quicker rounds pass `-SkipDaemon` or
+`-SkipInstaller` after `--`, e.g. `npm run build:windows -- -SkipInstaller`. The installer is not signed.
+
 ## Test it
 
 ```bash

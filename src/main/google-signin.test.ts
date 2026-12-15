@@ -66,7 +66,8 @@ describe('the Google sign-in in Firefox', () => {
     for (const n of ['epiphany', 'falkon', 'konqueror', 'org.gnome.Epiphany']) expect(engineOf(n)).toBeNull()
   })
 
-  it('gives a Flatpak or Snap a profile where its sandbox can reach it', () => {
+  // The profile paths are POSIX; `path.join` writes them with backslashes on Windows, and Flatpak and Snap exist only on Linux (#352).
+  it.skipIf(process.platform !== 'linux')('gives a Flatpak or Snap a profile where its sandbox can reach it', () => {
     const flat = browserFromCommand(parseExec('/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=brave com.brave.Browser @@u %u @@'), 'Brave', true, '/home/u')
     expect(flat).toMatchObject({ engine: 'chromium', profileBase: '/home/u/.var/app/com.brave.Browser' })
     expect(flat?.command).toEqual(['/usr/bin/flatpak', 'run', '--branch=stable', '--arch=x86_64', '--command=brave', 'com.brave.Browser'])

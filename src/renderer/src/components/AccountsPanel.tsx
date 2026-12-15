@@ -3618,7 +3618,7 @@ function TorWarning({ service }: { service: Account['service'] }): JSX.Element |
       <span>
         {text}
         {(service === 'discord' || service === 'kick') &&
-          ' The sign-in window is not routed unless everything is tunnelled in Settings → Tor.'}
+          ' The sign-in window goes the same way, so it may be refused as well.'}
       </span>
     </div>
   )
@@ -3634,15 +3634,15 @@ function TorWarning({ service }: { service: Account['service'] }): JSX.Element |
  * site's own login page; what comes back from it is the session, which is all
  * the daemon ever wanted a password for.
  *
- * The window reaches the site over the ordinary internet rather than through
- * moho's Tor client, since Chromium has no Tor of its own. The session it
- * returns belongs to the forum rather than to one of its addresses, so the
- * daemon goes on connecting however it was configured to.
+ * For an account on Tor the window goes through the daemon's route as well -
+ * moho's Tor, or the proxy set in Settings → Tor - and signs in on the forum's
+ * onion address, which is where the account then connects (#360). Without
+ * Tor it reaches kiwifarms.st directly, as the chat does.
  *
  * `useTor` is the account's choice - or, on the add form, the choice about
- * to be made - and decides whether that difference needs a warning. It is
- * sent along for a new account, so the account the window creates connects
- * the way the form said.
+ * to be made. It is sent along for a new account, so the account the window
+ * creates connects the way the form said; for an existing one, main reads the
+ * account's own setting.
  */
 function SneedChatBrowserLogin({ accountId, useTor }: { accountId?: string; useTor: boolean }): JSX.Element {
   const store = useStore()
@@ -3682,22 +3682,10 @@ function SneedChatBrowserLogin({ accountId, useTor }: { accountId?: string; useT
         It opens their login page in a window; moho keeps the session that comes back, and your
         password goes into their form rather than through moho.
       </div>
-      {/* Said loudly and before the click rather than in the paragraph above,
-          because it is the one thing here that changes what a person is
-          exposing: the chat connection is tunnelled through Tor and this one
-          window is not, so somebody who chose Tor for a reason has to know
-          which half of this is which - before they use it rather than after.
-          Only for Tor: on the open internet the window and the chat reach
-          the site the same way, and there is nothing to warn about. */}
       {useTor && (
-        <div className="warning-note">
-          <Icon name="warning" size={16} />
-          <span>
-            Your chat is tunnelled through Tor — this sign-in is not. The browser window has no
-            Tor of its own, so it reaches the site directly: your real IP address arrives at the
-            site, and your provider can see you visited it. Once you are signed in, moho goes
-            back through Tor for everything else.
-          </span>
+        <div className="small muted">
+          The sign-in window goes through Tor too, and opens the forum at its onion address, so
+          the site never sees your own address. It can take a minute to load while Tor starts.
         </div>
       )}
     </>
