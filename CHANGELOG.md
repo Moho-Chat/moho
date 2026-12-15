@@ -17,7 +17,9 @@ Each section has two parts:
   that made it, including dependency updates
   (`node scripts/changelog-deps.mjs <previous tag>` lists those).
 
-## [1.6.3]
+## [1.6.4]
+
+1.6.3 was tagged but never published: the release gate (`cargo audit`) found 31 advisories that had appeared in the RustSec database since 1.6.2. Everything 1.6.3 was to hold is here, with the fixes for those.
 
 ### Major features
 
@@ -39,9 +41,18 @@ Each section has two parts:
 - Sneedchat: emoticon and reaction pictures that stopped drawing come back (#364) ([moho `5fd12cb`](https://github.com/Moho-Chat/moho/commit/5fd12cb), [nobilis `d24bcda`](https://github.com/Moho-Chat/nobilis/commit/d24bcda))
 - Renderer: one channel index and one set of date formatters, so nothing redraws every message when an unread count moves; a short date wider than its column falls back to the numeric form (#353, #361, #362) ([moho `c78ad9d`](https://github.com/Moho-Chat/moho/commit/c78ad9d))
 - Diagnostics: the startup log names moho's and nobilis's version, commit and build, and `--moho-dev` / `MOHO_DEV=1` switches on development behaviour (#356, #358) ([moho `543a52b`](https://github.com/Moho-Chat/moho/commit/543a52b), [nobilis `87b93a0`](https://github.com/Moho-Chat/nobilis/commit/87b93a0))
+- Security: dependencies updated for the 31 advisories the release gate found - rustls, rustls-webpki, quinn-proto, quinn-udp, serde_json, url, snow, vodozemac, webpki-roots and others - and the four with no fix available yet are written down in `.cargo/audit.toml` with the reason each cannot be reached (#253) ([nobilis `c5af26a`](https://github.com/Moho-Chat/nobilis/commit/c5af26a))
+- Security, Matrix: a content link whose server name is 250 bytes or longer, or a key ID with its colon past byte 255, no longer panics; a homeserver chooses both (RUSTSEC-2026-0588, -0589) ([nobilis `c5af26a`](https://github.com/Moho-Chat/nobilis/commit/c5af26a))
 - Added Rust crate aws-lc-rs 1.18.0 ([nobilis `0dfd098`](https://github.com/Moho-Chat/nobilis/commit/0dfd098))
 - Added Rust crate windows-sys 0.61.2 ([nobilis `5de5803`](https://github.com/Moho-Chat/nobilis/commit/5de5803))
 - Added Rust crate zeroize 1.9.0 ([nobilis `5de5803`](https://github.com/Moho-Chat/nobilis/commit/5de5803))
+- Updated Rust crate curve25519-dalek from 5.0.0 to 5.1.0 ([nobilis `c5af26a`](https://github.com/Moho-Chat/nobilis/commit/c5af26a))
+- Updated Rust crate rqrr from 0.10.1 to 0.11.0 ([nobilis `c5af26a`](https://github.com/Moho-Chat/nobilis/commit/c5af26a))
+- Updated Rust crate rustls from 0.23.45 to 0.23.49 ([nobilis `c5af26a`](https://github.com/Moho-Chat/nobilis/commit/c5af26a))
+- Updated Rust crate serde from 1.0.229 to 1.0.230 ([nobilis `c5af26a`](https://github.com/Moho-Chat/nobilis/commit/c5af26a))
+- Updated Rust crate serde_json from 1.0.151 to 1.0.157 ([nobilis `c5af26a`](https://github.com/Moho-Chat/nobilis/commit/c5af26a))
+- Updated Rust crate url from 2.5.8 to 2.5.9 ([nobilis `c5af26a`](https://github.com/Moho-Chat/nobilis/commit/c5af26a))
+- Updated Rust crate webpki-roots from 1.0.9 to 1.0.12 ([nobilis `c5af26a`](https://github.com/Moho-Chat/nobilis/commit/c5af26a))
 - Updated Rust crate davey from 0.1.4 to 0.1.5 ([nobilis `57ef416`](https://github.com/Moho-Chat/nobilis/commit/57ef416))
 - Removed Rust crate rsa 0.9.10 ([nobilis `0dfd098`](https://github.com/Moho-Chat/nobilis/commit/0dfd098))
 
