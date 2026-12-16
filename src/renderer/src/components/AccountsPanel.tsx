@@ -3710,6 +3710,7 @@ function SneedChatBrowserLogin({ accountId, useTor }: { accountId?: string; useT
 function SneedChatForm(): JSX.Element {
   const store = useStore()
   const status = useChat((s) => s.sneedChatLoginStatus)
+  const pending = useChat((s) => s.sneedChatLoginPending)
   const [useTor, setUseTor] = useState(false)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -3720,13 +3721,20 @@ function SneedChatForm(): JSX.Element {
       <div className="field-row">
         <label className="field">
           <span className="small muted">Username</span>
-          <input className="text-field" value={username} onChange={(e) => setUsername(e.target.value)} />
+          <input
+            className="text-field"
+            autoComplete="username"
+            spellCheck={false}
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+          />
         </label>
         <label className="field">
           <span className="small muted">Password</span>
           <input
             className="text-field"
             type="password"
+            autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
@@ -3734,24 +3742,37 @@ function SneedChatForm(): JSX.Element {
       </div>
       <label className="field">
         <span className="small muted">TOTP secret (optional, if 2FA is on)</span>
-        <input className="text-field" value={totpSecret} onChange={(e) => setTotpSecret(e.target.value)} />
+        <input
+          className="text-field"
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          value={totpSecret}
+          onChange={(e) => setTotpSecret(e.target.value)}
+        />
       </label>
       <TorSwitch service="sneedchat" on={useTor} onChange={setUseTor} />
       <button
         type="button"
         className="button"
-        disabled={!username || !password}
-        onClick={() =>
+        disabled={pending || !username.trim() || !password}
+        onClick={() => {
+          // Pending from the click, not from the answer: the answer is only
+          // "started", and a second click before it would start a second
+          // sign-in grinding through the same gate and captcha.
+          store.setSneedChatLoginStatus(useTor ? 'Bootstrapping Tor…' : 'Connecting…', true)
           void window.moho
             .rpc('addSneedChatAccount', {
-              username,
+              username: username.trim(),
               password,
               useTor,
-              ...(totpSecret ? { totpSecret } : {})
+              ...(totpSecret.trim() ? { totpSecret: totpSecret.trim() } : {})
             })
-            .then(() => store.setSneedChatLoginStatus(useTor ? 'Bootstrapping Tor…' : 'Connecting…'))
-            .catch((e: Error) => store.toast('error', e.message))
-        }
+            .catch((e: Error) => {
+              store.setSneedChatLoginStatus('')
+              store.toast('error', e.message)
+            })
+        }}
       >
         Connect
       </button>
