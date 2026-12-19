@@ -865,6 +865,9 @@ export interface ChatState {
   /** The account being re-authenticated, or '' for a brand-new one. */
   discordReauthAccountId: string
   sneedChatLoginStatus: string
+  /** A password sign-in is under way: Connect is not offered a second time
+   * while the first is still grinding through the gate and the captcha. */
+  sneedChatLoginPending: boolean
   matrixLoginStatus: string
 }
 
@@ -1023,6 +1026,7 @@ const INITIAL: ChatState = {
   discordLoginStatus: '',
   discordReauthAccountId: '',
   sneedChatLoginStatus: '',
+  sneedChatLoginPending: false,
   matrixLoginStatus: ''
 }
 
@@ -5736,7 +5740,7 @@ export class ChatStore {
         this.set({ sneedChatLoginStatus: data.detail || '' })
         break
       case 'sneedChatLoginResult':
-        this.set({ sneedChatLoginStatus: data.error || '' })
+        this.set({ sneedChatLoginStatus: data.error || '', sneedChatLoginPending: false })
         // Refreshed either way. The daemon now saves the account before it
         // attempts the login, so a wrong password or a Tor bootstrap that
         // never finished leaves an account sitting there to correct and
@@ -7430,8 +7434,8 @@ export class ChatStore {
     })
   }
 
-  setSneedChatLoginStatus(status: string): void {
-    this.set({ sneedChatLoginStatus: status })
+  setSneedChatLoginStatus(status: string, pending = false): void {
+    this.set({ sneedChatLoginStatus: status, sneedChatLoginPending: pending })
   }
   setMatrixLoginStatus(status: string): void {
     this.set({ matrixLoginStatus: status })
