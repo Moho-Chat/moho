@@ -17,6 +17,12 @@ Each section has two parts:
   that made it, including dependency updates
   (`node scripts/changelog-deps.mjs <previous tag>` lists those).
 
+## [1.6.5]
+
+### Fixes, patches and changes
+
+- Sneedchat: the username and password form is back on the add-account page. nobilis now answers the forum's gate and its login form's captcha without a browser, on the open internet and over Tor alike, so Connect works with a username and password alone (a TOTP secret is optional, for accounts with 2FA on); "Sign in with a browser" stays under the form as the fallback. The sign-in runs once per account at a time and Connect stays off until it answers (#340) ([moho `aa3ba84`](https://github.com/Moho-Chat/moho/commit/aa3ba84), [moho `326c04a`](https://github.com/Moho-Chat/moho/commit/326c04a), [nobilis `745fe2a`](https://github.com/Moho-Chat/nobilis/commit/745fe2a), [nobilis `52073fb`](https://github.com/Moho-Chat/nobilis/commit/52073fb))
+
 ## [1.6.4]
 
 1.6.3 was tagged but never published: the release gate (`cargo audit`) found 31 advisories that had appeared in the RustSec database since 1.6.2. Everything 1.6.3 was to hold is here, with the fixes for those.
