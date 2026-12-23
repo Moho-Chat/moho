@@ -237,8 +237,22 @@ called `subscribe` for that buffer.
   fetched on demand into a cache, reactions, pins, polls, search in a chat or everywhere, members and profiles,
   threads and a channel's comments, join by @name or link, administrator actions, and a mute that follows the
   account. Also stickers, group bot commands, forum topics with their own unread counts, sign-in by QR code, and
-  folders kept in step with moho's categories both ways. Not supported: secret chats, calls, stories, payments,
-  drafts and scheduled messages. The code is `nobilis/src/backend/telegram/`.
+  folders kept in step with moho's categories both ways; one-to-one secret chats; and calls. Not supported:
+  stories, payments, drafts and scheduled messages. The code is `nobilis/src/backend/telegram/`.
+
+  *One-to-one calls* are split at the key. The daemon places, answers and ends them (`calls_flow.rs`, whose head
+  documents the `telegramCall` request and event a frontend uses), agrees the key and derives the four emoji from it,
+  and seals and opens the signaling messages (`calls.rs`); the key never leaves it. The window that took the call has
+  the WebRTC connection (`lib/telegramcall.ts`) and hands the daemon plain messages: descriptions, candidates, who is
+  muted or showing what. `lib/telegramsdp.ts` turns those into the SDP a browser wants, after Telegram Web A.
+  *Voice chats* (`voicechat.rs`, `lib/telegramvoice.ts`) carry voices, cameras and shared screens through Telegram's
+  own media server. A shared screen is a second connection. Both kinds draw on the stage every other call uses. An
+  account that goes through Tor or a proxy is refused calls and voice chats, since their media would go around it. A
+  call in the history is a message with an embed of kind `call`.
+
+  `scripts/check-telegram-call.mjs` runs two ends of a call against each other in one hidden page, with made-up
+  devices and the daemon's own sealing between them (`--web-a <telegram-tt checkout>` makes one end Telegram's own web
+  client); `scripts/shot-telegram-calls.mjs` photographs it all with invented people.
 
 - **Stoat** (formerly Revolt; on the `protocol/stoat` branch, not yet released) - the REST api plus the events
   websocket, for the official instance or a self-hosted one the account names. Sign-in by email and password

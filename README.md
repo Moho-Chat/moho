@@ -34,7 +34,7 @@ stream's chat going past at forty lines a minute you're able to be part of the c
 | **Twitch** | ✅ | ✅ | - | - | - | - | - | ✅ |
 | **Sneedchat** | ✅ | ✅* | ✅ | ✅* | - | - | - | ✅ |
 | **Steam** | ✅ | ✅ | ✅ | ✅ | ✅ | - | - | ✅ |
-| **Telegram** | ✅ | ✅ | ✅ | ✅ | ✅* | ❌* | ✅* | ✅ |
+| **Telegram** | ✅ | ✅ | ✅ | ✅ | ✅* | ✅* | ✅* | ✅ |
 | **Signal** | ✅ | ✅ | ✅ | ✅ | ✅* | ✅* | ✅ | ✅ |
 | **Fluxer** | ✅ | ✅ | ✅ | ✅ | ✅* | ✅* | - | ✅ |
 | **Stoat** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | - | ✅ |
@@ -51,7 +51,7 @@ stream's chat going past at forty lines a minute you're able to be part of the c
 - **IRC reactions** are the IRCv3 `+draft/react` tag, offered only on networks that relay it, so they are not uniform across the ecosystem.
 - **Discord** chat is not end-to-end encrypted; its calls are.
 - **Sneedchat** direct messages are the site's side rooms, and reactions are the site's own set.
-- **Telegram** voice is its group voice chats, and encryption is its secret chats (one-to-one only). Its one-to-one calls and video are not built.
+- **Telegram** encryption is its secret chats and its one-to-one calls. Calls and voice chats are refused on an account routed through Tor, since their media would go around it.
 - **Signal** calls are Signal's own engine, RingRTC: one-to-one, in groups and by call link, with screen sharing. They are refused on an account routed through Tor, since their media would go around it.
 - **Fluxer** voice and video work in a community's voice channels and in direct messages; peer-to-peer calls are refused.
 - **XMPP** calls are refused on an account routed through Tor, since their media would go around it.
