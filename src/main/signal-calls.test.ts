@@ -93,4 +93,94 @@ describe('signal calls', () => {
     expect(asked.find(([m]) => m === 'signalCallLinkSave')?.[1]).toEqual({ accountId: 'a', rootKey: 'BwcHBwcHBwcHBwcHBwcHBw==', adminPasskey: 'CQk=' })
     expect(asked.find(([m]) => m === 'signalCallLinkCreateInfo')?.[1]).toEqual({ accountId: 'a', rootKey: 'BwcHBwcHBwcHBwcHBwcHBw==', roomId: 'AQ==' })
   })
+
+  /** RingRTC as far as one-to-one calls need it, and what the daemon was asked. */
+  function engine(fail: { start?: boolean } = {}) {
+    const sent: [string, Record<string, unknown>][] = []
+    const events: { state: string }[] = []
+    let nextId = 1n
+    class Message {
+      constructor(
+        readonly callId: bigint,
+        readonly type?: number
+      ) {}
+    }
+    const makeCall = (remoteUserId: string, isVideoCall: boolean, isIncoming: boolean) => ({ callId: nextId++, remoteUserId, isVideoCall, isIncoming, state: 'prering', endedReason: undefined, handleStateChanged: () => {}, muted: undefined as boolean | undefined, setOutgoingVideoMuted(m: boolean) { this.muted = m }, setOutgoingAudioMuted() {}, setOutgoingVideoIsScreenShare() {} })
+    const calls = [] as ReturnType<typeof makeCall>[]
+    const RingRTC = {
+      setSelfUuid: () => {},
+      handleCallingMessage: () => {},
+      startOutgoingCall: (remote: string, video: boolean) => {
+        if (fail.start) throw new Error('no microphone')
+        const call = makeCall(remote, video, false)
+        calls.push(call)
+        return call
+      }
+    } as unknown as {
+      handleOutgoingSignaling: (to: string, message: unknown) => Promise<boolean>
+      handleIncomingCall: (call: unknown) => Promise<boolean>
+    }
+    const rtc = { RingRTC, CallingMessage: class {}, OfferMessage: Message, CallState: { Ringing: 'ringing', Accepted: 'connected', Reconnecting: 'reconnecting', Ended: 'ended' }, CallEndReason: {}, CallLogLevel: { Warn: 1 } }
+    const signal = new SignalCalls({
+      request: async (method, params) => {
+        sent.push([method, params])
+        return { ownAci: ME, deviceId: 2, iceServers: [] }
+      },
+      emit: (_event, data) => events.push(data as { state: string }),
+      frame: () => {},
+      load: () => rtc as never
+    })
+    return { signal, RingRTC, sent, events, calls, makeCall }
+  }
+  const ME = '00000000-0000-4000-8000-000000000001'
+  const ALICE = '11111111-1111-4111-8111-111111111111'
+  const BOB = '22222222-2222-4222-8222-222222222222'
+  const offerFrom = (accountId: string, sender: string) => ({ accountId, ownAci: ME, localDeviceId: 2, sender, senderDeviceId: 1, ageSec: 0, receivedAtMs: 0, senderIdentityKey: '', receiverIdentityKey: '', bufferId: null, message: { offer: { callId: '9', type: 0 } } })
+  const hangup = { hangup: { callId: 1n, type: 0, deviceId: 2 } }
+
+  it('sends the hangup after the call is over here, and a busy signal from the account that was called', async () => {
+    const { signal, RingRTC, sent, calls } = engine()
+    await signal.start('one', 'b', ALICE, false)
+    signal.arrived(offerFrom('two', BOB))
+    expect(await RingRTC.handleOutgoingSignaling(BOB, { busy: { callId: 9n } })).toBe(true)
+    calls[0].state = 'ended'
+    calls[0].handleStateChanged()
+    expect(signal.current()).toBeNull()
+    expect(await RingRTC.handleOutgoingSignaling(ALICE, hangup)).toBe(true)
+    const out = sent.filter(([m]) => m === 'signalSendCallMessage').map(([, p]) => [p.accountId, p.to])
+    expect(out).toEqual([['two', BOB], ['one', ALICE]])
+  })
+
+  it('is free for the next call when one could not be started, and starts one at a time', async () => {
+    const broken = engine({ start: true })
+    await expect(broken.signal.start('one', 'b', ALICE, false)).rejects.toThrow('no microphone')
+    await expect(broken.signal.start('one', 'b', ALICE, false)).rejects.toThrow('no microphone')
+    const { signal, calls } = engine()
+    const both = await Promise.allSettled([signal.start('one', 'b', ALICE, false), signal.start('one', 'b', ALICE, false)])
+    expect(both.map((r) => r.status)).toEqual(['fulfilled', 'rejected'])
+    expect(calls).toHaveLength(1)
+  })
+
+  it('takes their call when both called at once, and the first says nothing more about it', async () => {
+    const { signal, RingRTC, calls, makeCall } = engine()
+    await signal.start('one', 'b', ALICE, false)
+    signal.arrived(offerFrom('one', ALICE))
+    calls[0].state = 'ended'
+    calls[0].handleStateChanged()
+    const theirs = makeCall(ALICE, false, true)
+    expect(await RingRTC.handleIncomingCall(theirs)).toBe(true)
+    expect(signal.current()).toMatchObject({ remote: ALICE, incoming: true, state: 'ringing' })
+    calls[0].handleStateChanged()
+    expect(signal.current()?.state).toBe('ringing')
+  })
+
+  it('keeps the shared screen on while the camera is turned off', async () => {
+    const { signal, calls } = engine()
+    await signal.start('one', 'b', ALICE, true)
+    signal.share(true)
+    signal.mute(undefined, true)
+    expect(calls[0].muted).toBe(false)
+    signal.share(false)
+    expect(calls[0].muted).toBe(true)
+  })
 })
