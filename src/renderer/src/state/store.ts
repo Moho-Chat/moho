@@ -1301,6 +1301,11 @@ function xmppRequest(q: { jid: string; text: string; server?: string }): FriendR
   return { id: q.jid, name: q.jid, detail: parts.join(' · ') }
 }
 
+/** Whether an event is about this verification. The id alone does not say so: two accounts can hold the same one. */
+function isVerification(held: MatrixVerification | null, data: { accountId?: string; verificationId?: string }): boolean {
+  return !!held && held.accountId === data.accountId && held.verificationId === data.verificationId
+}
+
 export class ChatStore {
   private state: ChatState = INITIAL
   private listeners = new Set<() => void>()
@@ -1973,6 +1978,16 @@ export class ChatStore {
     )
   }
 
+  /** A request to verify that came while another account's check was on screen. */
+  private verificationWaiting: MatrixVerification | null = null
+
+  /** Takes a verification off the screen, if it is the one there, and puts up the one that waited for it. */
+  private verificationOver(which: { accountId?: string; verificationId?: string }): void {
+    if (!isVerification(this.state.matrixVerification, which)) return
+    this.set({ matrixVerification: this.verificationWaiting })
+    this.verificationWaiting = null
+  }
+
   /**
    * Answers an invitation, from any service.
    *
@@ -2032,7 +2047,7 @@ export class ChatStore {
       return
     }
     this.set(this.withoutInvitation(invitation))
-    if (!accept && invitation.kind === 'verification') this.set({ matrixVerification: null })
+    if (!accept && invitation.kind === 'verification') this.verificationOver({ accountId, verificationId: id })
     // A Steam group is opened at its first room, which is not found by who it is with.
     if (steamGroupJoined && (await this.openSteamGroup(steamGroupJoined))) return
     // A verification continues in its own dialog once it is accepted, and that
@@ -5987,18 +6002,21 @@ export class ChatStore {
       // handled this, so a request arriving from another session - or from
       // another person, now that those reach here at all - was recorded by
       // the daemon and shown nowhere.
-      case 'matrixVerificationIncoming':
-        this.set({
-          matrixVerification: {
-            accountId: data.accountId,
-            verificationId: data.verificationId,
-            state: 'requested',
-            incoming: true,
-            otherUser: data.fromUser,
-            otherDevice: data.fromDevice,
-            isSelf: data.isSelf
-          }
-        })
+      case 'matrixVerificationIncoming': {
+        const asked: MatrixVerification = {
+          accountId: data.accountId,
+          verificationId: data.verificationId,
+          state: 'requested',
+          incoming: true,
+          otherUser: data.fromUser,
+          otherDevice: data.fromDevice,
+          isSelf: data.isSelf
+        }
+        // Not in front of a check that is on screen: it is offered when that one is over. (The daemon holds one back
+        // within an account; this is the same between accounts.)
+        const running = this.state.matrixVerification
+        if (running && !running.incoming && running.state !== 'done' && !isVerification(running, data)) this.verificationWaiting = asked
+        else this.set({ matrixVerification: asked })
         this.toast(
           'info',
           data.isSelf === false
@@ -6006,39 +6024,45 @@ export class ChatStore {
             : 'Another of your sessions wants to verify'
         )
         break
+      }
 
       // Both of these only happen once the request has been accepted, so
       // neither can still be waiting on the Invitations tile - and neither
       // carries the flag itself, so without clearing it here a push that
       // beat the accept call's reply left the check hidden for good.
+      //
+      // Added to what is held only where it is the same verification. Emoji
+      // of one under the id of another would have "They match" vouch for
+      // whoever the second one is with.
       case 'matrixVerificationStatus':
-        this.set({
-          matrixVerification: { ...(this.state.matrixVerification || {}), ...data, incoming: false }
-        })
-        break
-      case 'matrixVerificationEmoji':
+      case 'matrixVerificationEmoji': {
+        const held = this.state.matrixVerification
         this.set({
           matrixVerification: {
-            ...(this.state.matrixVerification || {}),
+            ...(isVerification(held, data) ? held : {}),
             ...data,
             incoming: false,
-            state: 'emoji'
+            ...(event === 'matrixVerificationEmoji' ? { state: 'emoji' } : {})
           }
         })
         break
-      case 'matrixVerificationResult':
+      }
+      case 'matrixVerificationResult': {
+        const shown = isVerification(this.state.matrixVerification, data)
+        if (this.verificationWaiting && isVerification(this.verificationWaiting, data)) this.verificationWaiting = null
         if (data.success) {
           this.toast('info', 'Session verified')
-          this.set({ matrixVerification: { ...data, state: 'done' } })
+          if (shown) this.set({ matrixVerification: { ...data, state: 'done' } })
           // Clear the banner shortly after, once the panel has reacted to
           // "done" by refetching the (now verified) device list.
-          setTimeout(() => this.set({ matrixVerification: null }), 1500)
+          if (shown) setTimeout(() => this.verificationOver(data), 1500)
         } else {
           this.toast('error', `Verification failed: ${data.error || 'cancelled'}`)
-          this.set({ matrixVerification: null })
+          this.verificationOver(data)
         }
         void this.refreshAccounts()
         break
+      }
 
       // Stoat says who has asked an account to be their friend, whenever that changes.
       case 'stoatFriendRequests': {

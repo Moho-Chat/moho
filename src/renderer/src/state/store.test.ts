@@ -121,6 +121,31 @@ describe('a verification request that was accepted', () => {
     expect(held()?.incoming).toBe(false)
     expect(held()?.emoji).toHaveLength(1)
   })
+
+  it('never puts the emoji of one verification under the id of another', () => {
+    const { held, push } = asked()
+    push('matrixVerificationEmoji', { emoji: [{ symbol: 'x', description: 'x' }], otherUser: '@a:b' })
+    for (const other of [{ verificationId: 'flow2' }, { accountId: 'matrix:@c:d' }]) {
+      push('matrixVerificationStatus', { state: 'started', otherUser: '@mallory:example.org', ...other })
+      expect(held()).toMatchObject({ otherUser: '@mallory:example.org', ...other })
+      expect(held()?.emoji).toBeUndefined()
+      push('matrixVerificationEmoji', { emoji: [{ symbol: 'x', description: 'x' }], otherUser: '@a:b' })
+      expect(held()).toMatchObject({ verificationId, accountId, otherUser: '@a:b' })
+    }
+  })
+
+  it('keeps the check on screen when another one is asked for or ends, and offers the waiting one after it', () => {
+    const { held, push } = asked()
+    push('matrixVerificationEmoji', { emoji: [{ symbol: 'x', description: 'x' }] })
+    const other = { accountId: 'matrix:@c:d', verificationId: 'flow2' }
+    push('matrixVerificationResult', { success: false, error: 'cancelled', verificationId: 'flow0' })
+    push('matrixVerificationIncoming', { fromUser: '@e:f', fromDevice: 'E', isSelf: false, ...other })
+    expect(held()).toMatchObject({ verificationId, accountId, state: 'emoji' })
+    push('matrixVerificationResult', { success: false, error: 'cancelled' })
+    expect(held()).toMatchObject({ ...other, incoming: true, otherUser: '@e:f' })
+    push('matrixVerificationResult', { success: false, error: 'cancelled', ...other })
+    expect(held()).toBeNull()
+  })
 })
 
 describe('a message we send on IRC, and the server echoing it', () => {
