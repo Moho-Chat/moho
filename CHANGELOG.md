@@ -17,6 +17,20 @@ Each section has two parts:
   that made it, including dependency updates
   (`node scripts/changelog-deps.mjs <previous tag>` lists those).
 
+## [Unreleased]
+
+### Major features
+
+- **Google Chat calls**: voice calls, video calls and screen sharing from a direct message's or a space's header, held in moho on Google Meet, with names, who is speaking, people asking to be let in, and ringing for a one-to-one call. Huddles (Google Workspace) are shown, joined and ended as Google says, untested for want of a Workspace account. Refused for an account that goes through Tor or a proxy.
+
+### Fixes, patches and changes
+
+- Google Chat: a Workspace space's permissions are shown in its settings, and a space only its managers may post in is read-only for the rest (#30)
+- Google Chat: the settings page shows the status and Do Not Disturb the account has, where Save used to clear a status it had not shown (#30)
+- Google Chat: an account Google answers with 403 asks to sign in again and stops reconnecting, as with 401 (#30)
+- Google Chat: the session a call is held with is no longer left on disk (#30)
+- Calls: the ring around whoever is speaking shows over their picture, on every service; it was drawn behind it (#30)
+
 ## [1.6.5]
 
 ### Fixes, patches and changes

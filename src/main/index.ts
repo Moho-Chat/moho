@@ -1213,7 +1213,7 @@ function wireIpc(): void {
   })
 
   // Bridges Google Meet / Huddle calls headlessly into moho's own CallStage instead of opening the Meet website.
-  registerGoogleMeetBridge(client)
+  registerGoogleMeetBridge(client, app.getPath('userData'))
 
   // Where to write something the app is about to produce - a key export, so
   // far. Separate from pickFile because the two dialogs ask opposite

@@ -375,7 +375,7 @@ called `subscribe` for that buffer.
   (`calls`, `call_links`). Not possible for a linked device: removing another device, which only the phone may do. The
   code is `nobilis/src/backend/signal/`; what has and has not been run against a real account is Gitea issue #35.
 
-- **Google Chat** (on the `protocol/googlechat` branch, Alpha) - Google's private web-client protocol ("Dynamite") for
+- **Google Chat** (Beta) - Google's private web-client protocol ("Dynamite") for
   both consumer `@gmail.com` and Google Workspace accounts (`googlechat:<gaia id>`). Google offers third-party clients
   no OAuth for Chat, so sign-in opens Google's own Chat sign-in page in the person's default browser (Firefox family or
   Chromium family, Linux and Windows) with a throwaway profile — handling 2-Step Verification, passkeys, and Workspace
@@ -392,12 +392,21 @@ called `subscribe` for that buffer.
   DMs/Spaces, Space renaming/descriptions, member invite/kick, and pending Space invitations. History off (24-hour
   messages): each message's `retention_settings.expiry_timestamp` is noted in the store's `message_expiry` table and a
   sweep removes it from scrollback when Google deletes it (`retention.rs`). Space settings (emoji, name, description,
-  guidelines, history) are one dialog (`space_settings.rs`); access level and permission settings are Workspace-only
-  and not built. A signed-out session
-  stops reconnecting and prompts to sign in again. Native WebRTC for Google Chat Huddles / Google Meet is not
-  available to third-party clients (Google's Meet Media API / SFU auth is proprietary), so incoming Meet cards render
-  with one-click browser join and Accounts → Google Chat offers a browser Meet launcher. The code is
-  `nobilis/src/backend/googlechat/`; plan and checklist are in Gitea issue #30.
+  guidelines, history) are one dialog (`space_settings.rs`), which also shows a Workspace space's permissions; saving
+  those, and the access level, are not built, since no published schema says how. A session Google refuses (401, or 403
+  on a request about the account itself) stops reconnecting and prompts to sign in again.
+
+  Calls and huddles are Google Meet meetings. `calls.rs` reads which is going on in a conversation (a message's Meet
+  link, a huddle's own message, or the conversation's `SpaceIntegrationPayload`), rings a one-to-one conversation for 45
+  seconds (`incomingCall`, as Slack's huddles do), and starts one with `create_video_call`. Google lets no third-party
+  client into Meet's media, so main opens Meet's own page hidden (`src/main/google-meet.ts`: a session in memory, that
+  account's cookies, no permission granted, nothing but Google reachable) and injects `src/shared/meetpage.js` into it.
+  That script stands in for the page's camera, microphone and screen, reads who is there from the page's own
+  connections, and hands sound and pictures to and from the window over a loopback `RTCPeerConnection`
+  (`src/renderer/src/lib/googlemeetcall.ts`); what it and its host say to each other is written at its top, and nothing
+  in it is Electron's. Main asks the daemon (`callsAllowed`) before any page opens, so a routed account is refused. The
+  check is `scripts/check-googlemeet.mjs`, against a page of our own that behaves as Meet's does; it never goes to
+  Google. The code is `nobilis/src/backend/googlechat/`; plan and checklist are in Gitea issue #30.
 
 ### Notifications are cards
 

@@ -45,8 +45,27 @@ const REACTIONS: [string, string][] = [
 function CallSays(): JSX.Element {
   const reactions = useChat((s) => s.callReactions)
   const captions = useChat((s) => s.callCaptions)
+  const knocks = useChat((s) => s.activeCall?.knocks)
+  const store = useStore()
   return (
     <>
+      {knocks && knocks.length > 0 && (
+        <div className="call-knocks">
+          {knocks.map((k) => (
+            <div key={k.id}>
+              <span className="small ellipsis">
+                <b>{k.name}</b> asks to join
+              </span>
+              <button type="button" className="button primary" onClick={() => store.answerMeetKnock(k.id, true)}>
+                Let in
+              </button>
+              <button type="button" className="button subtle" onClick={() => store.answerMeetKnock(k.id, false)}>
+                Turn away
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="call-reactions" aria-live="polite">
         {reactions.map((r) => {
           const own = serviceEmojiOf(r.emoji)
@@ -116,14 +135,16 @@ export function CallStage({ mode = 'inline' }: { mode?: 'inline' | 'pip' | 'wind
             t.id === current[i].id &&
             t.hasVideo === current[i].hasVideo &&
             t.speaking === current[i].speaking &&
-            t.muted === current[i].muted
+            t.muted === current[i].muted &&
+            t.label === current[i].label
         )
           ? was
           : current
       )
       for (const tile of current) {
         for (const [key, el] of videos.current) {
-          if (key.startsWith(`${tile.id}#`) && tile.stream && el.srcObject !== tile.stream) el.srcObject = tile.stream
+          // The place is after the last '#': a person's shared screen has one in its own id.
+          if (key.slice(0, key.lastIndexOf('#')) === tile.id && tile.stream && el.srcObject !== tile.stream) el.srcObject = tile.stream
         }
       }
     }
@@ -151,7 +172,7 @@ export function CallStage({ mode = 'inline' }: { mode?: 'inline' | 'pip' | 'wind
 
   const where = buffers.find((b) => b.id === call.bufferId)?.name ?? ''
   const phase =
-    call.phase === 'ringing' ? 'Ringing…' : call.phase === 'connecting' ? 'Connecting…' : 'Connected'
+    call.phase === 'ringing' ? 'Ringing…' : call.phase === 'connecting' ? (call.note ?? 'Connecting…') : 'Connected'
 
   /**
    * A video element for one person in one place. Always muted: the call's
@@ -514,47 +535,40 @@ export function StoatCallBar({ bufferId }: { bufferId: string }): JSX.Element | 
   )
 }
 
-/**
- * An active Google Chat Huddle (Meet-backed audio-first call) in a DM or Space.
- * Displays active participants and joins the call inside moho's own CallStage.
- */
+/** A call or huddle going on in a Google Chat conversation, and the way into it. */
 export function GoogleChatHuddleBar({ bufferId }: { bufferId: string }): JSX.Element | null {
   const store = useStore()
   const buffer = useChat((s) => s.buffers).find((b) => b.id === bufferId)
   const huddle = useChat((s) => s.googleChatHuddles[bufferId])
   const activeCall = useChat((s) => s.activeCall)
-  const routed = useChat((s) => s.accounts.find((a) => a.id === buffer?.accountId)?.useTor ?? false)
+  const routed = useChat((s) => s.tunnelAll || (s.accounts.find((a) => a.id === buffer?.accountId)?.useTor ?? false))
   if (!buffer?.accountId.startsWith('googlechat:') || !huddle || !huddle.active || activeCall?.bufferId === bufferId) return null
 
-  const names = huddle.participants.map((p) => p.name).filter(Boolean)
-  const who =
-    names.length === 0
-      ? 'Huddle in progress'
-      : names.length === 1
-        ? `${names[0]} is in a Huddle`
-        : `${names.length} people in Huddle: ${names.join(', ')}`
+  // Google Chat says a call was started and by whom, and never who is in it.
+  const what = huddle.kind === 'huddle' ? 'huddle' : 'call'
+  const who = huddle.starterName ? `${huddle.starterName} started a ${what}` : `A ${what} is going on`
   const code = huddle.meetingCode || huddle.meetingUrl.replace(/^https?:\/\//, '')
 
   return (
     <div className="room-call-bar huddle-bar">
       <span className="huddle-badge" aria-hidden="true">
-        <Icon name="headphones" size={16} />
+        <Icon name={huddle.kind === 'huddle' ? 'headphones' : 'videocam'} size={16} />
       </span>
       <div className="huddle-info">
         <span className="small ellipsis huddle-who">{who}</span>
         {code && <span className="small muted ellipsis">{code}</span>}
       </div>
       {routed ? (
-        <span className="small muted">Huddles go around Tor and would reveal your real IP address</span>
+        <span className="small muted">Calls are off for this account because it goes through Tor: a call would go around Tor and show your real IP address</span>
       ) : (
         <div className="huddle-actions">
           <button
             type="button"
             className="icon-button"
-            title="Copy Huddle link"
+            title="Copy the link to the call"
             onClick={() => {
               void window.moho.copyText(huddle.meetingUrl)
-              store.toast('info', 'Huddle link copied')
+              store.toast('info', 'Link copied')
             }}
           >
             <Icon name="content_copy" size={15} />
@@ -564,7 +578,7 @@ export function GoogleChatHuddleBar({ bufferId }: { bufferId: string }): JSX.Ele
             className="button primary"
             onClick={() => void store.joinGoogleChatHuddle(bufferId, false)}
           >
-            Join Huddle
+            {`Join ${what}`}
           </button>
           <button
             type="button"
@@ -576,7 +590,7 @@ export function GoogleChatHuddleBar({ bufferId }: { bufferId: string }): JSX.Ele
           <button
             type="button"
             className="icon-button"
-            title="Dismiss Huddle banner"
+            title="Put this away"
             onClick={() => void store.dismissGoogleChatHuddle(bufferId)}
           >
             <Icon name="close" size={15} />
