@@ -230,15 +230,24 @@ called `subscribe` for that buffer.
 
 - **Telegram** - MTProto through grammers (a pure-Rust client, pinned), with each account carrying its own
   `api_id` and `api_hash` from my.telegram.org (moho embeds none, so no install shares a key) and one saved
-  session per account in a private file that is never re-created on a hiccup. Sign-in by phone, code and cloud
-  password. Chats are read from the dialog list and become buffers under Direct Messages, Groups and Channels
-  (a channel the account cannot write in shows the lock message instead of the message box); history, live
-  messages, edits and deletions, formatting both ways, replies and forwards, service messages as cards, media
-  fetched on demand into a cache, reactions, pins, polls, search in a chat or everywhere, members and profiles,
-  threads and a channel's comments, join by @name or link, administrator actions, and a mute that follows the
-  account. Also stickers, group bot commands, forum topics with their own unread counts, sign-in by QR code, and
-  folders kept in step with moho's categories both ways; one-to-one secret chats; and calls. Not supported:
-  stories, payments, drafts and scheduled messages. The code is `nobilis/src/backend/telegram/`.
+  session per account in a private sealed file that is never re-created on a hiccup. Sign-in by phone, code and
+  cloud password, or by QR code. Chats are read from the dialog list and become buffers under Direct Messages, Bots
+  and Channels, with groups on the server rail (a channel the account cannot write in shows the lock message instead
+  of the message box); history, live messages, edits and deletions, formatting both ways, replies (also to another
+  chat) and forwards, service messages as cards, media fetched on demand into a cache, link cards and Instant View
+  articles, reactions, pins, polls, search in a chat or everywhere, members and profiles, threads and a channel's
+  comments, join by @name or link (`t.me` and `tg://`), administrator actions, blocking and reporting, and a mute
+  that follows the account. Also stickers and GIFs, bots' menus, inline buttons and group commands, forum topics as
+  conversations of their own, folders kept in step with moho's categories both ways, the account's own profile and
+  sessions, making groups and channels and changing their settings, secret chats, and calls. Left out by decision:
+  drafts, scheduled messages, reply keyboards, Mini Apps, bots' inline mode, stories, payments and Premium features.
+  The code is `nobilis/src/backend/telegram/`.
+
+  *Secret chats* are the daemon's alone: a window sees an ordinary conversation. `secret.rs` has the cryptography,
+  the numbering and what is kept (keys and all, sealed in `telegram/<user_id>.secret`), `secret_tl.rs` the types of
+  the end-to-end schema that the api's own schema does not have, and `secret_flow.rs` everything that happens. One
+  account's secret chats are behind one lock, held from a message's being numbered to its being sent, because the
+  other side ends a chat whose numbers do not add up.
 
   *One-to-one calls* are split at the key. The daemon places, answers and ends them (`calls_flow.rs`, whose head
   documents the `telegramCall` request and event a frontend uses), agrees the key and derives the four emoji from it,
