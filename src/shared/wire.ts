@@ -627,7 +627,8 @@ export interface Embed {
    * picture that was linked, drawn as the picture and not as a card; and
    * "kicks" and "gift-sub" for what somebody did on a Kick stream - `author`
    * is who, `title` the amount, and for a gift `description` is who received
-   * it, one name to a line - drawn as the card Kick draws it.
+   * it, one name to a line - drawn as the card Kick draws it. "call" is a call in the history: `title` how it went,
+   * `description` how long it lasted, `icon` its glyph and `target` "voice" or "video", the same as the body says.
    */
   kind?: string
   /** For a "gif": the video or image to play as it stands, which is not the page that was linked. */

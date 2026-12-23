@@ -14,7 +14,7 @@ import { ContextMenu, useContextMenu, type MenuEntry } from './ContextMenu'
 import { MediaEmbed } from './MediaEmbed'
 import { LinkCard } from './LinkCard'
 import { isPlainEmoji } from '../lib/recents'
-import { KickEventCard, NotificationCard, isKickEvent } from './KickEventCard'
+import { CallCard, KickEventCard, NotificationCard, isKickEvent } from './KickEventCard'
 import { InviteCard } from './InviteCard'
 import { COMMON_EMOJI, EmojiPicker, readRecent, type StickerEntry } from './EmojiPicker'
 import { isLocalIrcId, reactionLabel, reactorsSentence, sneedchatReactionOf, serviceEmojiOf } from '../lib/reactions'
@@ -547,6 +547,7 @@ function MessageRowBody({
   const kickEvent = (message.embeds ?? []).find(isKickEvent)
   // Any other line the service wrote rather than somebody saying it - a join, a topic, a notice - is drawn as the
   // same card the events are, whatever protocol it came from (see ARCHITECTURE.md, "Notifications are cards").
+  const callEmbed = (message.embeds ?? []).find((e) => e.kind === 'call')
   const systemCard = isSystem && !kickEvent && !!message.body
   // Both of the modes that draw an avatar column. Bubbles is otherwise
   // nothing like comfy, but it wants the same picture beside the same first
@@ -1496,6 +1497,8 @@ function MessageRowBody({
             </div>
           ) : kickEvent ? (
             <KickEventCard embed={kickEvent} bufferId={bufferId} />
+          ) : callEmbed ? (
+            <CallCard embed={callEmbed} bufferId={bufferId} />
           ) : systemCard && isRoomEvent(message) ? (
             // Somebody coming or going is the least of what a room says: one quiet line, not a plate as
             // heavy as a message (#339).
@@ -1524,7 +1527,7 @@ function MessageRowBody({
           ))}
 
           {(message.embeds || []).map((embed, i) =>
-            embed.kind === 'gif' || isKickEvent(embed) ? null : embed.kind === 'invite' ? (
+            embed.kind === 'gif' || embed.kind === 'call' || isKickEvent(embed) ? null : embed.kind === 'invite' ? (
               <InviteCard key={`e${i}`} embed={embed} accountId={store.accountFor(bufferId)?.id ?? ''} />
             ) : embed.kind === 'meet' || embed.provider === 'Google Meet' ? (
               <div key={`e${i}`} className="invite-card meet-card selectable">

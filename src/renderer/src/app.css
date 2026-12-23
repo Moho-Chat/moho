@@ -12240,6 +12240,23 @@ html[data-reduce-motion] *::after {
   font-style: normal;
 }
 
+/* A call in the history is something that happened between two people, not a notice: said plainly, in the accent. */
+.kick-event.notification.call:not(.warning) {
+  --kick-accent: var(--primary);
+}
+
+.kick-event.notification.call .kick-event-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-s);
+  font-style: normal;
+}
+
+.kick-event.notification.call:not(.warning) .kick-event-line {
+  color: inherit;
+}
+
 /* A moderation card that is not a penalty - a room's mode, someone let back, a shoutout - takes the accent of
    the window rather than the red of a ban. */
 .kick-event.moderation.soft {
