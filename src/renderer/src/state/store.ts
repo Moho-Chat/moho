@@ -58,6 +58,7 @@ import { isNewerVersion } from '../lib/version'
 import { ask } from '../lib/ask'
 import { steamRoomIds, type SteamChatGroup } from '../lib/steamchat'
 import { SteamVoice, type SteamRing, type SteamVoicePhase, type SteamVoiceTarget } from '../lib/steamvoice'
+import { TelegramCall, type TelegramCallInfo } from '../lib/telegramcall'
 import { TelegramVoice, type TelegramVoiceParticipant, type TelegramVoicePhase } from '../lib/telegramvoice'
 
 /**
@@ -523,6 +524,12 @@ export interface ChatState {
     speakers: string[]
     forcedMute: boolean
   } | null
+  /** Each Telegram account's one-to-one call as its daemon last said, ringing or going, by account. */
+  telegramCalls: Record<string, TelegramCallInfo>
+  /** Which of them has its media in this window. */
+  telegramCallHere: { accountId: string; callId: string } | null
+  /** A call that has just ended and that Telegram asks to have rated. */
+  telegramRating: { accountId: string; callId: string; name: string } | null
   /** Whether each Telegram conversation has a voice chat going, as Telegram last said, by buffer. */
   telegramVoiceCalls: Record<string, boolean>
   /** A group somebody has asked to leave, waiting on the confirmation. */
@@ -916,6 +923,9 @@ const INITIAL: ChatState = {
   steamRings: [],
   steamVoiceNow: null,
   telegramVoiceNow: null,
+  telegramCalls: {},
+  telegramCallHere: null,
+  telegramRating: null,
   telegramVoiceCalls: {},
   leaveRequest: null,
   incomingCalls: [],
@@ -1320,7 +1330,7 @@ export class ChatStore {
   /** Who is talking in a call this window is holding. */
   private levels = new Levels()
   /** The Stoat call this window is in, which is held on a media server like Element's. */
-  private stoatCall: { sfu: SfuCall | MattermostCall | GoogleMeetCall | SlackHuddle; bufferId: string; people: SfuParticipant[]; local: MediaStream | null } | null = null
+  private stoatCall: { sfu: SfuCall | MattermostCall | GoogleMeetCall | SlackHuddle | TelegramCall | TelegramVoice; bufferId: string; people: SfuParticipant[]; local: MediaStream | null } | null = null
   /**
    * The Discord screen share, while one is running.
    *
@@ -2505,6 +2515,187 @@ export class ChatStore {
             }
           : null
     })
+    // On the stage as every call is, with the voices played by the chat itself.
+    const ours = this.stoatCall?.sfu === v
+    if (v.active && v.target) {
+      if (!ours) this.stoatCall = { sfu: v, bufferId: v.target.bufferId, people: [], local: null }
+      const call = this.stoatCall
+      if (!call) return
+      call.people = v.tiles()
+      call.local = v.local
+      this.set({
+        ...(ours ? {} : { callMinimized: false }),
+        activeCall: {
+          accountId: v.target.accountId,
+          bufferId: v.target.bufferId,
+          phase: v.phase === 'connected' ? 'connected' : 'connecting',
+          video: false,
+          muted: v.forcedMute || this.voiceSilenced(),
+          sharingScreen: v.sharingScreen,
+          cameraOn: v.cameraOn,
+          onServer: true
+        }
+      })
+    } else if (ours) {
+      this.stoatCall = null
+      this.levels.dispose()
+      this.set({ activeCall: null })
+    }
+  }
+
+  // --- Telegram's one-to-one calls --------------------------------------------------------------------------------
+  // The daemon has the call (backend/telegram/calls_flow.rs); the window that placed or answered it has the media.
+
+  /** Whether a call can be started here now; says why not. */
+  private freeToCall(): boolean {
+    if (!this.state.activeCall && !this.stoatCall) return true
+    this.toast('info', 'Leave the call you are in first')
+    return false
+  }
+
+  /** Calls the person a Telegram conversation is with. */
+  async callTelegram(bufferId: string, video: boolean): Promise<void> {
+    const buffer = this.state.buffers.find((b) => b.id === bufferId)
+    if (!buffer) return
+    // They are calling already: that is the call.
+    const ringing = this.state.telegramCalls[buffer.accountId]
+    if (ringing?.state === 'incoming' && ringing.bufferId === bufferId) return this.answerTelegramCall(buffer.accountId, video)
+    if (!this.freeToCall()) return
+    const waiting = { accountId: buffer.accountId, bufferId, phase: 'connecting' as const, video, muted: this.voiceSilenced(), sharingScreen: false, cameraOn: false, onServer: false }
+    this.set({ callMinimized: false, activeCall: waiting })
+    try {
+      const info = await window.moho.rpc<TelegramCallInfo>('telegramCall', { op: 'start', bufferId, video })
+      if (this.state.activeCall !== waiting) {
+        // Given up on before Telegram had even placed it.
+        void window.moho.rpc('telegramCall', { op: 'hangup', accountId: buffer.accountId, callId: info.id }).catch(() => {})
+        return
+      }
+      this.holdTelegramCall(buffer.accountId, info, video)
+    } catch (e) {
+      if (this.state.activeCall === waiting) this.set({ activeCall: null })
+      this.toast('error', (e as Error).message)
+    }
+  }
+
+  /** Picks up a Telegram call that is ringing, with or without this end's camera. */
+  async answerTelegramCall(accountId: string, video: boolean): Promise<void> {
+    const info = this.state.telegramCalls[accountId]
+    if (!info || info.state !== 'incoming' || !this.freeToCall()) return
+    // Held before Telegram is told, so nothing the other app says next is missed.
+    this.holdTelegramCall(accountId, { ...info, state: 'exchanging' }, video)
+    if (info.bufferId) void this.selectBuffer(info.bufferId, true)
+    try {
+      await window.moho.rpc('telegramCall', { op: 'answer', accountId, callId: info.id })
+    } catch (e) {
+      this.dropTelegramCall(info.id)
+      this.toast('error', (e as Error).message)
+    }
+  }
+
+  /** Turns a ringing Telegram call down. */
+  async declineTelegramCall(accountId: string): Promise<void> {
+    const info = this.state.telegramCalls[accountId]
+    if (!info) return
+    this.forgetTelegramCall(accountId)
+    await window.moho.rpc('telegramCall', { op: 'hangup', accountId, callId: info.id }).catch((e: Error) => this.toast('error', e.message))
+  }
+
+  private forgetTelegramCall(accountId: string): void {
+    const { [accountId]: _, ...rest } = this.state.telegramCalls
+    this.set({ telegramCalls: rest })
+  }
+
+  /** Rates the call that has just ended, or does not (null). */
+  async rateTelegramCall(rating: number | null, comment = ''): Promise<void> {
+    const asked = this.state.telegramRating
+    this.set({ telegramRating: null })
+    if (!asked || rating === null) return
+    await window.moho.rpc('telegramCall', { op: 'rate', accountId: asked.accountId, callId: asked.callId, rating, comment }).catch((e: Error) => this.toast('error', `Couldn't rate the call: ${e.message}`))
+  }
+
+  private holdTelegramCall(accountId: string, info: TelegramCallInfo, video: boolean): void {
+    const op = (op: string, more: Record<string, unknown> = {}): void => {
+      void window.moho.rpc('telegramCall', { op, accountId, callId: info.id, ...more }).catch(() => {})
+    }
+    const call = new TelegramCall(
+      info.id,
+      accountId,
+      { userId: info.userId, name: info.name },
+      {
+        say: (message) => op('signal', { message }),
+        onConnected: (connected) => {
+          if (this.stoatCall?.sfu !== call) return
+          if (connected) {
+            op('connected')
+            if (this.state.activeCall) this.set({ activeCall: { ...this.state.activeCall, phase: 'connected' } })
+          } else {
+            this.toast('error', 'The connection was lost, so the call ended')
+            op('hangup', { reason: 'disconnect' })
+            this.dropTelegramCall(info.id)
+          }
+        },
+        onChange: () => {
+          if (this.stoatCall?.sfu !== call) return
+          this.stoatCall.people = call.people()
+          this.stoatCall.local = call.local
+          const now = this.state.activeCall
+          if (now) this.set({ activeCall: { ...now, cameraOn: call.cameraOn, sharingScreen: call.sharingScreen } })
+        },
+        onError: (message) => this.toast('error', message)
+      }
+    )
+    this.stoatCall = { sfu: call, bufferId: info.bufferId ?? '', people: call.people(), local: null }
+    this.set({
+      callMinimized: false,
+      telegramCallHere: { accountId, callId: info.id },
+      activeCall: { accountId, bufferId: info.bufferId ?? '', phase: 'connecting', video, muted: this.voiceSilenced(), sharingScreen: false, cameraOn: false, onServer: false }
+    })
+    // What came before this had anywhere to go is the state now.
+    const known = this.state.telegramCalls[accountId]
+    this.telegramCallIs(accountId, known?.id === info.id && known.state !== 'incoming' ? known : info)
+  }
+
+  /** The daemon's word on a call. */
+  private telegramCallIs(accountId: string, info: TelegramCallInfo): void {
+    const call = this.stoatCall?.sfu
+    const here = call instanceof TelegramCall && call.callId === info.id && call.accountId === accountId ? call : null
+    if (info.state === 'ended') {
+      if (this.state.telegramCalls[accountId]?.id === info.id) this.forgetTelegramCall(accountId)
+      if (!here) return
+      this.dropTelegramCall(info.id)
+      if (info.words) this.toast('info', `${info.name}: ${info.words}`)
+      if (info.needsRating) this.set({ telegramRating: { accountId, callId: info.id, name: info.name } })
+      return
+    }
+    this.set({ telegramCalls: { ...this.state.telegramCalls, [accountId]: info } })
+    if (!here || !this.state.activeCall) return
+    if (info.state === 'ringing') this.set({ activeCall: { ...this.state.activeCall, phase: 'ringing' } })
+    if (info.state !== 'active') return
+    if (this.state.activeCall.phase === 'ringing') this.set({ activeCall: { ...this.state.activeCall, phase: 'connecting' } })
+    void here
+      .start({ outgoing: info.outgoing, video: this.state.activeCall.video, p2p: info.p2p, iceServers: info.iceServers, muted: this.voiceSilenced() })
+      .catch((e: Error) => {
+        this.toast('error', `The call did not connect: ${e.message}`)
+        void window.moho.rpc('telegramCall', { op: 'hangup', accountId, callId: info.id, reason: 'disconnect' }).catch(() => {})
+        this.dropTelegramCall(info.id)
+      })
+  }
+
+  /** Lets go of the media and the stage of a Telegram call. */
+  private dropTelegramCall(callId: string): void {
+    const call = this.stoatCall?.sfu
+    if (!(call instanceof TelegramCall) || call.callId !== callId) return
+    this.stoatCall = null
+    void call.leave()
+    this.levels.dispose()
+    this.forgetTelegramCall(call.accountId)
+    this.set({ activeCall: null, telegramCallHere: null })
+  }
+
+  private telegramCallEvent(data: { accountId: string; kind: string; call?: TelegramCallInfo; callId?: string; message?: unknown }): void {
+    if (data.kind === 'state' && data.call) this.telegramCallIs(data.accountId, data.call)
+    const call = this.stoatCall?.sfu
+    if (data.kind === 'signal' && call instanceof TelegramCall && call.callId === data.callId) call.receive(data.message as never)
   }
 
   private telegramVoice: TelegramVoice = new TelegramVoice({
@@ -2517,7 +2708,7 @@ export class ChatStore {
   /** Joins a Telegram group's or channel's voice chat, as it is now. */
   async joinTelegramVoice(bufferId: string): Promise<void> {
     const buffer = this.state.buffers.find((b) => b.id === bufferId)
-    if (!buffer) return
+    if (!buffer || !this.freeToCall()) return
     try {
       const info = await window.moho.rpc<{ active: boolean; call?: string; title?: string; participants?: TelegramVoiceParticipant[] }>('telegramVoice', { op: 'info', bufferId })
       if (!info.active || !info.call) {
@@ -2595,6 +2786,10 @@ export class ChatStore {
       // A window opened while a transfer is already running should show it,
       // not start from empty and only notice the next one.
       this.set({ transfers: await window.moho.rpc<DccTransfer[]>('listTransfers') })
+      for (const { id } of this.state.accounts.filter((a) => a.service === 'telegram')) {
+        const call = await window.moho.rpc<TelegramCallInfo | null>('telegramCall', { op: 'current', accountId: id })
+        if (call?.state === 'incoming') this.telegramCallIs(id, call)
+      }
     } catch {
       // An older daemon has no such method; no calls is the honest answer.
       this.set({ incomingCalls: [] })
@@ -4494,6 +4689,8 @@ export class ChatStore {
 
   /** Somebody's name in a Stoat, Mattermost, or Google Meet call. */
   private stoatCallName(bufferId: string, userId: string): string {
+    const telegram = this.stoatCall?.sfu
+    if (telegram instanceof TelegramCall || telegram instanceof TelegramVoice) return telegram.nameFor(userId) ?? 'Somebody'
     if (this.stoatCall?.sfu instanceof GoogleMeetCall) {
       return this.stoatCall.sfu.nameFor(userId) ?? this.state.googleChatHuddles[bufferId]?.starterName ?? 'Participant'
     }
@@ -4501,6 +4698,12 @@ export class ChatStore {
   }
 
   hangUpMatrixCall(): void {
+    if (this.stoatCall?.sfu instanceof TelegramCall) {
+      const { accountId, callId } = this.stoatCall.sfu
+      this.dropTelegramCall(callId)
+      void window.moho.rpc('telegramCall', { op: 'hangup', accountId, callId }).catch(() => {})
+      return
+    }
     if (this.stoatCall) {
       const call = this.stoatCall
       this.stoatCall = null
@@ -4508,6 +4711,11 @@ export class ChatStore {
       // Fluxer keeps the voice connection until it is told it is over.
       if (call.bufferId.startsWith('fluxer:')) void window.moho.rpc('leaveFluxerCall', { bufferId: call.bufferId }).catch(() => {})
       this.levels.dispose()
+      this.set({ activeCall: null })
+      return
+    }
+    // A Telegram call given up on while Telegram was still being asked to place it.
+    if (this.state.activeCall?.accountId.startsWith('telegram:')) {
       this.set({ activeCall: null })
       return
     }
@@ -4683,6 +4891,7 @@ export class ChatStore {
           label: this.stoatCallName(stoat.bufferId, person.userId),
           stream: person.stream,
           hasVideo: person.hasVideo,
+          muted: person.muted,
           soundOnly: person.soundOnly,
           speaking: person.speaking ?? this.levels.speaking(person.key)
         })
@@ -5105,6 +5314,9 @@ export class ChatStore {
         this.telegramVoice.handle(data as never)
         // A voice chat starting or ending where nobody here is in one: the header's button reads it again.
         if ((data as { kind?: string }).kind === 'call') this.set({ telegramVoiceCalls: { ...this.state.telegramVoiceCalls, [String((data as { data: { bufferId?: string } }).data.bufferId ?? '')]: !!(data as { data: { active?: boolean } }).data.active } })
+        break
+      case 'telegramCall':
+        this.telegramCallEvent(data as never)
         break
       // Removed from a Steam group by somebody else.
       case 'steamGroupRemoved':

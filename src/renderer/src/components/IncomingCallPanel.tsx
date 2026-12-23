@@ -45,6 +45,8 @@ export function IncomingCallPanel({ silent = false }: { silent?: boolean } = {})
   const accounts = useChat((s) => s.accounts)
   const signalCall = useChat((s) => s.signalCall)
   const groupRings = useChat((s) => s.signalGroupRings)
+  const telegramCalls = useChat((s) => s.telegramCalls)
+  const telegramHere = useChat((s) => s.telegramCallHere)
   const ringtone = useRef<Ringtone>()
 
   const rings: Ring[] = [
@@ -86,6 +88,21 @@ export function IncomingCallPanel({ silent = false }: { silent?: boolean } = {})
         silenceOnly: call.answerElsewhere && !takenHere
       }
     }),
+    ...Object.entries(telegramCalls)
+      .filter(([, call]) => call.state === 'incoming' && call.id !== telegramHere?.callId)
+      .map(([accountId, call]): Ring => {
+        const account = accounts.find((a) => a.id === accountId)
+        return {
+          key: `t:${call.id}`,
+          name: call.name,
+          avatarUrl: call.avatarUrl ?? undefined,
+          accountId,
+          detail: `${call.video ? 'Video' : 'Voice'} call${account ? ` · ${account.displayName || account.id}` : ''}`,
+          answer: () => void store.answerTelegramCall(accountId, false),
+          answerWithVideo: call.video ? () => void store.answerTelegramCall(accountId, true) : undefined,
+          decline: () => void store.declineTelegramCall(accountId)
+        }
+      }),
     ...groupRings.map((ring): Ring => {
       const buffer = buffers.find((b) => b.id === ring.bufferId)
       const caller = buffers.find((b) => b.accountId === ring.accountId && b.remoteId === `p:${ring.sender}`)

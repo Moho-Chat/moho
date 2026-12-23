@@ -40,6 +40,8 @@ export interface SfuParticipant {
   hasVideo: boolean
   /** Said by a service that knows; measured from the stream where it does not say. */
   speaking?: boolean
+  /** Their microphone is off, where the service says so. */
+  muted?: boolean
   /** Heard and not drawn: a call whose voices come mixed into one. */
   soundOnly?: boolean
 }

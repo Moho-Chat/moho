@@ -26,6 +26,7 @@ import { JoinPanel } from './components/JoinPanel'
 import { PeekBar, PeekView } from './components/PeekView'
 import { Toasts } from './components/Toasts'
 import { IncomingCallPanel } from './components/IncomingCallPanel'
+import { TelegramRating } from './components/TelegramCall'
 import { CallAudio, CallStage, ScreenPicker } from './components/CallStage'
 import { CallWindowHost } from './components/stage/CallWindowHost'
 import { StreamStage, StreamWindowHost } from './components/StreamStage'
@@ -397,6 +398,7 @@ export default function App(): JSX.Element {
 
       {/* Over everything: a call arrives while you are looking elsewhere. */}
       <IncomingCallPanel />
+      <TelegramRating />
       {/* A Matrix call rings here too, but is answered by this window rather
           than by the daemon - the media is the window's. */}
       <ScreenPicker />

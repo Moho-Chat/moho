@@ -9,6 +9,7 @@ import type { CallTile } from '../state/store'
 import { bufferDisplayName, classes, resolveMediaUrl } from '../lib/util'
 import { serviceEmojiOf } from '../lib/reactions'
 import { StagePanel } from './CallView'
+import { TelegramEmojis } from './TelegramCall'
 
 /**
  * A call with pictures in it, over the conversation it belongs to.
@@ -248,7 +249,12 @@ export function CallStage({ mode = 'inline' }: { mode?: 'inline' | 'pip' | 'wind
         where={mode}
         onPopOut={() => store.setCallPoppedOut(true)}
         onBringBack={() => store.setCallPoppedOut(false)}
-        overlay={<CallSays />}
+        overlay={
+          <>
+            <TelegramEmojis />
+            <CallSays />
+          </>
+        }
       />
     )
   }

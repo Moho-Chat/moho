@@ -8,6 +8,7 @@ import { SignalGroupSettings } from './SignalGroupSettings'
 import { TelegramChatSettings } from './TelegramChatSettings'
 import { TelegramSecretTools } from './TelegramSecretTools'
 import { TelegramVoiceChat } from './TelegramVoiceChat'
+import { TelegramCallButtons } from './TelegramCall'
 import { HeaderPopover } from './HeaderPopover'
 import { SearchPane } from './SearchPane'
 import { MattermostTools } from './MattermostTools'
@@ -1078,6 +1079,8 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
       {(buffer.accountId.startsWith('stoat:') || buffer.accountId.startsWith('fluxer:') || buffer.accountId.startsWith('slack:')) && matrixCall?.bufferId === buffer.id && (
         <IconButton name="call_end" title="Hang up" className="calling" onClick={() => store.hangUpMatrixCall()} />
       )}
+
+      {buffer.accountId.startsWith('telegram:') && isDm && !buffer.remoteId?.startsWith('secret:') && <TelegramCallButtons buffer={buffer} callsOff={callsOff} />}
 
       {(isDiscord || isSteam) && isDm && (
         <IconButton

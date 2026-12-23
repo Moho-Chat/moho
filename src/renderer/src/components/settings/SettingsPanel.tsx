@@ -1397,7 +1397,7 @@ function TelegramSettings(): JSX.Element {
 
       <SettingsSection
         title="What moho does not do"
-        description="Secret chats, voice and video calls, stories, payments and bots' inline mode are not part of moho. Signing in by QR code, folders, forum topics, drafts and scheduled messages are not done yet."
+        description="Stories, payments and bots' inline mode are not part of moho. Drafts and scheduled messages are not done yet."
       />
     </>
   )

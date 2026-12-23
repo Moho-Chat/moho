@@ -12433,6 +12433,39 @@ html[data-reduce-motion] *::after {
   gap: 2px;
   font-size: 20px;
 }
+.call-emojis {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 45%;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: #fff;
+  background: rgb(255 255 255 / 10%);
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+@media (max-width: 900px) {
+  .call-emojis .small {
+    display: none;
+  }
+}
+
+.call-emojis-four {
+  font-size: 18px;
+}
+
+.call-stars {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+
 .call-captions {
   position: absolute;
   left: 50%;
