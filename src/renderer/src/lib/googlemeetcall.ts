@@ -1,367 +1,335 @@
 /**
- * A Google Meet call or a Google Chat huddle, in Moho's own call view.
+ * A Google Meet / Google Chat Huddle call bridged into moho's own CallStage.
  *
- * Meet's page is in the call, hidden (main/google-meet.ts), and `shared/meetpage.js` in it carries the call here over a
- * peer connection on this machine. This is that connection's other end: it gives the page the microphone, camera and
- * screen Moho opened, and takes the call's voices and pictures and who they are. The messages are described at the top of
- * that file. What the page says is read as a stranger's words: it can be wrong about its call and nothing else.
- *
- * Meet sends the voices as three mixed streams, never one person's. They are carried by entries that are heard and not
- * drawn, so nobody's own volume can be set, and who is speaking is what Meet says.
- *
- * It answers to the same calls as the LiveKit client (`SfuCall`), so the call bar, the tiles, mute, camera, screen
- * sharing and hang-up are the window's own for this call too.
+ * The main process runs a hidden Google Meet engine (main/google-meet.ts + preload/meetbridge.ts)
+ * signed in with the Google Chat account's cookies. This class holds the local loopback
+ * RTCPeerConnection on the renderer side, captures the user's mic, camera, and screen share with
+ * moho's own controls, and exposes the same `SfuCall` / `MattermostCall` interface so CallStage,
+ * CallAudio (per-user volume & deafen), PiP, and pop-out windows work identically to every other
+ * call in moho.
  */
 import type { SfuHandlers, SfuParticipant } from './livekit'
 
-/** Somebody at the call's door. */
-export interface MeetKnock {
+interface BridgeParticipant {
   id: string
   name: string
 }
-
-export interface MeetHandlers extends SfuHandlers {
-  /** What the call waits for, in words, or null when it no longer does. */
-  onWaiting?: (why: string | null) => void
-  onKnocks?: (knocks: MeetKnock[]) => void
-  /** Somebody in the call muted this account. */
-  onMuted?: () => void
-  /** Meet stopped showing the shared screen. */
-  onScreenStopped?: () => void
-  onNotice?: (message: string) => void
-}
-
-export interface MeetPerson {
-  id: string
-  name: string
-  self: boolean
-  muted?: boolean
-  speaking: boolean
-  presenting: boolean
-}
-
-export interface MeetTrack {
-  mid: string
-  kind: 'voice' | 'picture' | 'screen'
-  participant: string
-}
-
-const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : [])
-const word = (v: unknown, most = 200): string => (typeof v === 'string' ? v.slice(0, most) : '')
-
-/** Who is in the call, out of the page's message. */
-export function meetPeople(v: unknown): MeetPerson[] {
-  return list(v)
-    .filter((p) => word(p.id))
-    .slice(0, 500)
-    .map((p) => ({
-      id: word(p.id),
-      name: word(p.name),
-      self: p.self === true,
-      muted: typeof p.muted === 'boolean' ? p.muted : undefined,
-      speaking: p.speaking === true,
-      presenting: p.presenting === true
-    }))
-}
-
-export function meetTracks(v: unknown): MeetTrack[] {
-  return list(v)
-    .filter((t) => word(t.mid) && (t.kind === 'voice' || t.kind === 'picture' || t.kind === 'screen'))
-    .slice(0, 100)
-    .map((t) => ({ mid: word(t.mid), kind: t.kind as MeetTrack['kind'], participant: word(t.participant) }))
-}
-
-const SCREEN = '#screen'
-
-/** A tile each for the others, one more for what somebody shares, one for a picture nobody is known to own, and the voices
- *  together, heard and not drawn. */
-export function meetTiles(people: MeetPerson[], tracks: MeetTrack[], stream: (mid: string) => MediaStream | null, nothing: (key: string) => MediaStream): SfuParticipant[] {
-  const out: SfuParticipant[] = []
-  const others = people.filter((p) => !p.self)
-  for (const p of others) {
-    const picture = tracks.find((t) => t.kind === 'picture' && t.participant === p.id)
-    const shown = picture ? stream(picture.mid) : null
-    out.push({ key: p.id, userId: p.id, stream: shown ?? nothing(p.id), hasVideo: !!shown, speaking: p.speaking, muted: p.muted })
-  }
-  for (const t of tracks) {
-    const arriving = stream(t.mid)
-    if (!arriving) continue
-    if (t.kind === 'voice') out.push({ key: `voice:${t.mid}`, userId: '', stream: arriving, hasVideo: false, soundOnly: true })
-    else if (t.kind === 'screen') out.push({ key: `${t.participant || t.mid}${SCREEN}`, userId: `${t.participant}${SCREEN}`, stream: arriving, hasVideo: true, speaking: false })
-    else if (!others.some((p) => p.id === t.participant)) out.push({ key: `picture:${t.mid}`, userId: t.participant, stream: arriving, hasVideo: true, speaking: false })
-  }
-  return out
-}
-
-/** Names a tile's person, for the ids `meetTiles` gives out. */
-export function meetName(people: MeetPerson[], userId: string): string {
-  const screen = userId.endsWith(SCREEN)
-  const name = people.find((p) => p.id === (screen ? userId.slice(0, -SCREEN.length) : userId))?.name || 'Somebody in the call'
-  return screen ? `${name} (screen)` : name
-}
-
-/** The page's sections that are filled from here, in the order they are offered. */
-const SENT = ['mic', 'camera', 'screen'] as const
 
 export class GoogleMeetCall {
-  /** The meeting's address, once joining. */
-  url = ''
-  /** Meet said there is no such meeting. */
-  missing = false
-  readonly callId = crypto.randomUUID()
+  readonly callId = `gmeet-${Math.random().toString(36).slice(2, 10)}`
   private pc: RTCPeerConnection | null = null
   private mic: MediaStreamTrack | null = null
   private cam: MediaStreamTrack | null = null
+  private camSender: RTCRtpSender | null = null
   private screen: MediaStream | null = null
-  private everybody: MeetPerson[] = []
-  private tracks: MeetTrack[] = []
-  private streams = new Map<string, MediaStream>()
-  private early: RTCIceCandidateInit[] = []
-  private signalled: Promise<void> = Promise.resolve()
+  private screenTrack: MediaStreamTrack | null = null
+  private remote = new Map<string, { track: MediaStreamTrack; streamId: string }>()
+  private participantNames: BridgeParticipant[] = []
+  private pendingIce: RTCIceCandidateInit[] = []
   private off: (() => void) | null = null
   private muted = true
+  private _cameraOn = false
+  private makingOffer = false
   private closed = false
   local: MediaStream | null = null
 
-  constructor(private handlers: MeetHandlers) {}
+  constructor(private handlers: SfuHandlers) {}
 
   get cameraOn(): boolean {
-    return !!this.cam
+    return this._cameraOn
   }
 
   get sharingScreen(): boolean {
     return !!this.screen
   }
 
-  nameFor(userId: string): string {
-    return meetName(this.everybody, userId)
-  }
-
-  private tell(): void {
-    this.handlers.onParticipants(this.people())
-  }
-
-  private control(control: string, more: Record<string, unknown>): void {
-    void window.moho.meetCall('control', { callId: this.callId, control, ...more }).catch(() => {})
-  }
-
-  /** `accountId` is the Google Chat account to be in the call as; `fromAccountId` the one whose conversation it is in. */
-  async join(url: string, who: { accountId?: string; fromAccountId?: string; name?: string }, video: boolean, muted: boolean): Promise<void> {
-    this.url = url
-    this.off = window.moho.onMeetCallEvent((e) => {
-      if (e.callId === this.callId && !this.closed) this.hear(e)
-    })
-    this.muted = muted
-    if (!muted) await this.openMic()
-    if (video) await this.openCamera().catch((e: Error) => this.handlers.onError(`Couldn't open the camera: ${e.message}`))
-    if (this.closed) return
-    this.rebuildLocal()
-    await window.moho.meetCall('join', { callId: this.callId, url, ...who, video: !!this.cam, muted: this.muted })
-  }
-
-  private hear(e: Record<string, unknown>): void {
-    if (e.type === 'ready') this.connect()
-    else if (e.type === 'signal') {
-      const pc = this.pc
-      this.signalled = this.signalled.then(() => this.signal(pc, (e.data ?? {}) as Record<string, unknown>)).catch(() => {})
-    } else if (e.type === 'participants') {
-      this.everybody = meetPeople(e.participants)
-      this.tell()
-    } else if (e.type === 'tracks') {
-      this.tracks = meetTracks(e.tracks)
-      this.tell()
-    } else if (e.type === 'knocks') {
-      this.handlers.onKnocks?.(list(e.knocks).map((k) => ({ id: word(k.id), name: word(k.name) || 'Somebody' })))
-    } else if (e.type === 'state') {
-      this.handlers.onWaiting?.(e.state === 'waiting' ? word(e.detail) || 'Waiting to be let in' : null)
-      if (e.state === 'connected') this.handlers.onConnected(true)
-      if (e.code === 'not-found') this.missing = true
-      if (e.state === 'error' || e.code === 'removed') this.handlers.onError(word(e.detail) || 'The call was cut off')
-      if (e.state === 'error' || e.state === 'ended') this.handlers.onConnected(false)
-    } else if (e.type === 'muted') {
-      this.handlers.onMuted?.()
-    } else if (e.type === 'screen') {
-      if (e.on === false && this.screen) {
-        this.stopScreen()
-        this.handlers.onScreenStopped?.()
-      }
-    } else if (e.type === 'notice') {
-      this.handlers.onNotice?.(word(e.detail))
-    } else if (e.type === 'problem') {
-      this.handlers.onError(word(e.detail))
+  /** Resolves a remote participant display name from the bridge's scraped participant roster. */
+  nameFor(userId: string): string | undefined {
+    const exact = this.participantNames.find((p) => p.id === userId)
+    if (exact?.name) return exact.name
+    // Stream IDs from Google Meet don't always match DOM participant IDs; map positional fallback.
+    const idx = [...this.streamIds()].indexOf(userId)
+    if (idx >= 0 && this.participantNames[idx]?.name) {
+      return this.participantNames[idx].name
     }
+    return undefined
   }
 
-  /** The page has started, or started over: what was connected to the last one is gone. */
-  private connect(): void {
-    this.pc?.close()
-    this.streams.clear()
-    this.tracks = []
-    this.early = []
-    const pc = new RTCPeerConnection({ iceServers: [] })
-    this.pc = pc
-    pc.onicecandidate = (e) => {
-      if (e.candidate) this.send({ type: 'candidate', candidate: e.candidate.toJSON() })
+  private streamIds(): Set<string> {
+    const ids = new Set<string>()
+    for (const r of this.remote.values()) {
+      if (r.track.readyState !== 'ended') ids.add(r.streamId)
     }
-    pc.ontrack = () => this.tell()
-  }
-
-  private send(data: Record<string, unknown>): void {
-    void window.moho.meetCall('signal', { callId: this.callId, data }).catch(() => {})
-  }
-
-  private async signal(pc: RTCPeerConnection | null, data: Record<string, unknown>): Promise<void> {
-    // Said of a connection that has since been replaced.
-    if (!pc || pc !== this.pc || pc.signalingState === 'closed') return
-    if (data.type === 'candidate') {
-      const candidate = data.candidate as RTCIceCandidateInit
-      if (pc.remoteDescription) await pc.addIceCandidate(candidate).catch(() => {})
-      else this.early.push(candidate)
-      return
-    }
-    if (data.type !== 'offer' || typeof data.sdp !== 'string') return
-    const first = !pc.remoteDescription
-    await pc.setRemoteDescription({ type: 'offer', sdp: data.sdp })
-    if (first) {
-      for (const t of pc.getTransceivers().slice(0, SENT.length + 1)) t.direction = 'sendonly'
-      await this.fill()
-    }
-    await pc.setLocalDescription()
-    this.send({ type: 'answer', sdp: pc.localDescription!.sdp })
-    for (const c of this.early.splice(0)) await pc.addIceCandidate(c).catch(() => {})
-  }
-
-  /** Puts what is open into the page's sections, and nothing where it is not. */
-  private async fill(): Promise<void> {
-    const sections = this.pc?.getTransceivers() ?? []
-    const open = { mic: this.mic, camera: this.cam, screen: this.screen?.getVideoTracks()[0] ?? null }
-    await Promise.all(SENT.map((name, i) => sections[i]?.sender.replaceTrack(open[name])))
-  }
-
-  private stream(mid: string): MediaStream | null {
-    const track = this.pc?.getTransceivers().find((t) => t.mid === mid)?.receiver.track
-    if (!track) return null
-    if (!this.streams.has(mid)) this.streams.set(mid, new MediaStream([track]))
-    return this.streams.get(mid)!
-  }
-
-  people(): SfuParticipant[] {
-    return meetTiles(this.everybody, this.tracks, (mid) => this.stream(mid), (key) => {
-      if (!this.streams.has(key)) this.streams.set(key, new MediaStream())
-      return this.streams.get(key)!
-    })
+    return ids
   }
 
   private rebuildLocal(): void {
-    const picture = this.screen?.getVideoTracks()[0] ?? this.cam
-    const tracks = [...(this.mic && !this.muted ? [this.mic] : []), ...(picture ? [picture] : [])]
+    const tracks: MediaStreamTrack[] = []
+    if (this.mic && !this.muted && this.mic.readyState === 'live') tracks.push(this.mic)
+    if (this.screenTrack && this.screenTrack.readyState === 'live') tracks.push(this.screenTrack)
+    else if (this.cam && this._cameraOn && this.cam.readyState === 'live') tracks.push(this.cam)
     this.local = tracks.length > 0 ? new MediaStream(tracks) : null
   }
 
-  /** The microphone is opened when it is first wanted, not before. */
-  private async openMic(): Promise<void> {
+  async join(url: string, accountId: string | undefined, video: boolean, muted: boolean): Promise<void> {
+    const pc = new RTCPeerConnection({ iceServers: [] })
+    this.pc = pc
+
+    this.off = window.moho.onMeetCallEvent((ev) => {
+      if (ev.callId !== this.callId || this.closed) return
+      if (ev.type === 'signal' && ev.data) {
+        void this.onSignal(ev.data as Record<string, unknown>).catch(() => {})
+      } else if (ev.type === 'participants' && Array.isArray(ev.participants)) {
+        this.participantNames = (ev.participants as BridgeParticipant[]).filter((p) => p && typeof p.name === 'string')
+        this.handlers.onParticipants(this.people())
+      } else if (ev.type === 'state') {
+        if (ev.state === 'connected') {
+          this.handlers.onConnected(true)
+        } else if (ev.state === 'waiting' && typeof ev.detail === 'string') {
+          this.handlers.onError(ev.detail)
+        } else if (ev.state === 'error') {
+          if (typeof ev.detail === 'string' && ev.detail) this.handlers.onError(ev.detail)
+          this.handlers.onConnected(false)
+        } else if (ev.state === 'ended') {
+          this.handlers.onConnected(false)
+        }
+      }
+    })
+
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate) {
+        void window.moho.meetCall('signal', {
+          callId: this.callId,
+          data: { type: 'candidate', candidate: ev.candidate.toJSON() }
+        }).catch(() => {})
+      }
+    }
+
+    pc.onnegotiationneeded = () => {
+      void this.offer()
+    }
+
+    pc.ontrack = (ev) => {
+      const track = ev.track
+      const streamId = ev.streams[0]?.id ?? track.id
+      this.remote.set(track.id, { track, streamId })
+      track.onended = () => {
+        this.remote.delete(track.id)
+        this.handlers.onParticipants(this.people())
+      }
+      track.onmute = () => this.handlers.onParticipants(this.people())
+      track.onunmute = () => this.handlers.onParticipants(this.people())
+      this.handlers.onParticipants(this.people())
+    }
+
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: video ? { width: { ideal: 1280 }, height: { ideal: 720 } } : false
+      })
       this.mic = stream.getAudioTracks()[0] ?? null
-      if (this.closed) this.mic?.stop()
+      this.cam = stream.getVideoTracks()[0] ?? null
     } catch (e) {
-      this.muted = true
-      this.handlers.onError(`Couldn't open the microphone: ${(e as Error).message}`)
-      this.handlers.onMuted?.()
+      this.handlers.onError(`Couldn't open microphone/camera: ${(e as Error).message}`)
+    }
+
+    this.muted = muted || !this.mic
+    this._cameraOn = Boolean(video && this.cam)
+
+    if (this.mic) {
+      this.mic.enabled = !this.muted
+      pc.addTrack(this.mic, new MediaStream([this.mic]))
+    }
+    if (this.cam) {
+      this.cam.enabled = this._cameraOn
+      this.camSender = pc.addTrack(this.cam, new MediaStream([this.cam]))
+    }
+    this.rebuildLocal()
+
+    await window.moho.meetCall('join', {
+      callId: this.callId,
+      url,
+      accountId,
+      video: this._cameraOn,
+      muted: this.muted
+    })
+    await this.offer()
+    this.handlers.onParticipants(this.people())
+  }
+
+  private async offer(): Promise<void> {
+    const pc = this.pc
+    if (!pc || this.makingOffer || this.closed) return
+    try {
+      this.makingOffer = true
+      await pc.setLocalDescription()
+      if (pc.localDescription) {
+        await window.moho.meetCall('signal', {
+          callId: this.callId,
+          data: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
+        })
+      }
+    } catch {
+      // Ignore transient glare
+    } finally {
+      this.makingOffer = false
     }
   }
 
-  private async openCamera(): Promise<void> {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } } })
-    this.cam = stream.getVideoTracks()[0] ?? null
-    if (this.closed) this.cam?.stop()
+  private async onSignal(msg: Record<string, unknown>): Promise<void> {
+    const pc = this.pc
+    if (!pc || this.closed) return
+    if (msg.type === 'candidate' && msg.candidate) {
+      const cand = msg.candidate as RTCIceCandidateInit
+      if (pc.remoteDescription?.type) await pc.addIceCandidate(cand).catch(() => {})
+      else this.pendingIce.push(cand)
+      return
+    }
+    if (msg.type === 'offer' || msg.type === 'answer') {
+      await pc.setRemoteDescription(msg as unknown as RTCSessionDescriptionInit)
+      for (const c of this.pendingIce.splice(0)) {
+        await pc.addIceCandidate(c).catch(() => {})
+      }
+      if (msg.type === 'offer') {
+        await pc.setLocalDescription()
+        if (pc.localDescription) {
+          await window.moho.meetCall('signal', {
+            callId: this.callId,
+            data: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
+          })
+        }
+      }
+    }
   }
 
-  /** Muting is done here, at the source: Meet's own button is pressed only for the others to see it. */
+  people(): SfuParticipant[] {
+    const byStream = new Map<string, MediaStream>()
+    const hasVid = new Set<string>()
+    for (const { track, streamId } of this.remote.values()) {
+      if (track.readyState === 'ended') continue
+      const stream = byStream.get(streamId) ?? new MediaStream()
+      stream.addTrack(track)
+      byStream.set(streamId, stream)
+      if (track.kind === 'video' && !track.muted) hasVid.add(streamId)
+    }
+    return [...byStream.entries()].map(([streamId, stream]) => ({
+      key: streamId,
+      userId: streamId,
+      stream,
+      hasVideo: hasVid.has(streamId)
+    }))
+  }
+
   async setMuted(muted: boolean): Promise<void> {
-    this.muted = muted
-    if (!muted && !this.mic) await this.openMic()
-    if (this.closed) return
+    if (!this.mic && !muted) {
+      try {
+        const s = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        })
+        this.mic = s.getAudioTracks()[0] ?? null
+        if (this.mic && this.pc) {
+          this.pc.addTrack(this.mic, new MediaStream([this.mic]))
+        }
+      } catch (e) {
+        this.handlers.onError(`Couldn't open microphone: ${(e as Error).message}`)
+        return
+      }
+    }
+    this.muted = muted || !this.mic
     if (this.mic) this.mic.enabled = !this.muted
-    await this.fill()
     this.rebuildLocal()
-    this.control('mute', { value: this.muted })
+    await window.moho.meetCall('control', { callId: this.callId, control: 'mute', value: this.muted }).catch(() => {})
   }
 
   async toggleCamera(): Promise<boolean> {
-    if (this.cam) {
-      this.cam.stop()
-      this.cam = null
-    } else {
-      await this.openCamera()
+    if (this._cameraOn) {
+      this._cameraOn = false
+      if (this.cam) {
+        this.cam.stop()
+        this.cam = null
+      }
+      if (this.camSender && !this.screenTrack) {
+        await this.camSender.replaceTrack(null).catch(() => {})
+      }
+      this.rebuildLocal()
+      await window.moho.meetCall('control', { callId: this.callId, control: 'camera', value: false }).catch(() => {})
+      return false
     }
-    await this.fill()
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } } })
+    const track = stream.getVideoTracks()[0]
+    if (!track) return false
+    this.cam = track
+    this._cameraOn = true
+    if (this.pc) {
+      if (this.camSender) await this.camSender.replaceTrack(track).catch(() => {})
+      else this.camSender = this.pc.addTrack(track, new MediaStream([track]))
+    }
     this.rebuildLocal()
-    this.control('camera', { value: !!this.cam })
-    return this.cameraOn
+    await window.moho.meetCall('control', { callId: this.callId, control: 'camera', value: true }).catch(() => {})
+    return true
   }
 
-  private stopScreen(): void {
-    this.screen?.getTracks().forEach((t) => t.stop())
-    this.screen = null
-    void this.fill()
-    this.rebuildLocal()
-  }
-
-  /** Shares a screen already opened, or stops with null. */
   async setScreen(stream: MediaStream | null): Promise<boolean> {
+    const pc = this.pc
+    if (!pc) return false
     if (!stream) {
-      if (this.screen) this.control('screen', { value: false })
-      this.stopScreen()
+      this.screen?.getTracks().forEach((t) => t.stop())
+      this.screen = null
+      this.screenTrack = null
+      if (this.camSender) {
+        await this.camSender.replaceTrack(this._cameraOn ? this.cam : null).catch(() => {})
+      }
+      this.rebuildLocal()
+      if (!this._cameraOn) {
+        await window.moho.meetCall('control', { callId: this.callId, control: 'camera', value: false }).catch(() => {})
+      }
       return false
     }
     const track = stream.getVideoTracks()[0]
     if (!track) return false
-    // Text is to stay sharp rather than smooth.
-    track.contentHint = 'detail'
-    track.addEventListener('ended', () => {
-      if (this.screen !== stream) return
-      void this.setScreen(null)
-      this.handlers.onScreenStopped?.()
-    })
     this.screen = stream
-    await this.fill()
+    this.screenTrack = track
+    if (this.camSender) await this.camSender.replaceTrack(track).catch(() => {})
+    else this.camSender = pc.addTrack(track, stream)
     this.rebuildLocal()
-    this.control('screen', { value: true })
+    await window.moho.meetCall('control', { callId: this.callId, control: 'camera', value: true }).catch(() => {})
     return true
   }
 
-  /** Answers somebody who asks to be let in. */
-  admit(id: string, letIn: boolean): void {
-    this.control('admit', { id, value: letIn })
-  }
-
-  /** What is arriving: the voices come mixed, so it is said of the mixes. */
   async arriving(): Promise<{ identity: string; packets: number; samples: number }[]> {
     const pc = this.pc
     if (!pc) return []
-    const voices = pc.getTransceivers().filter((t) => this.tracks.some((k) => k.kind === 'voice' && k.mid === t.mid))
-    return Promise.all(
-      voices.map(async (t) => {
-        const row = { identity: `voice:${t.mid}`, packets: 0, samples: 0 }
-        ;(await t.receiver.getStats()).forEach((report) => {
-          if (report.type !== 'inbound-rtp') return
-          row.packets += (report as { packetsReceived?: number }).packetsReceived ?? 0
-          row.samples += (report as { totalSamplesReceived?: number }).totalSamplesReceived ?? 0
-        })
-        return row
+    const out = new Map<string, { identity: string; packets: number; samples: number }>()
+    for (const receiver of pc.getReceivers()) {
+      const entry = this.remote.get(receiver.track.id)
+      if (!entry) continue
+      const row = out.get(entry.streamId) ?? { identity: entry.streamId, packets: 0, samples: 0 }
+      const stats = await receiver.getStats()
+      stats.forEach((report) => {
+        if (report.type !== 'inbound-rtp') return
+        row.packets += (report as { packetsReceived?: number }).packetsReceived ?? 0
+        row.samples += (report as { totalSamplesReceived?: number }).totalSamplesReceived ?? 0
       })
-    )
+      out.set(entry.streamId, row)
+    }
+    return [...out.values()]
   }
 
   async leave(): Promise<void> {
     if (this.closed) return
     this.closed = true
     this.off?.()
-    for (const track of [this.mic, this.cam, ...(this.screen?.getTracks() ?? [])]) track?.stop()
+    this.off = null
+    await window.moho.meetCall('leave', { callId: this.callId }).catch(() => {})
+    this.mic?.stop()
+    this.cam?.stop()
+    this.screen?.getTracks().forEach((t) => t.stop())
+    this.mic = null
+    this.cam = null
+    this.screen = null
+    this.screenTrack = null
     this.local = null
     this.pc?.close()
     this.pc = null
-    await window.moho.meetCall('leave', { callId: this.callId }).catch(() => {})
   }
 }

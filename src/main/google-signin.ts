@@ -295,9 +295,7 @@ interface CookieRow {
 /**
  * The cookies the web app sends to chat.google.com/u/0/, from a profile's cookie rows: Google's own on .google.com,
  * and chat.google.com's. Where a name is set on both, or at two paths, the more specific one is what a browser sends
- * first and is the one kept. The sign-in page's own three (accounts.google.com) come along: Google Meet's page asks that
- * host who is signed in, in the hidden page a call is held in (google-meet.ts). The daemon keeps them and sends them to
- * nobody.
+ * first and is the one kept.
  */
 export function chatCookies(rows: CookieRow[]): Map<string, string> {
   const applies = (r: CookieRow): boolean =>
@@ -309,13 +307,8 @@ export function chatCookies(rows: CookieRow[]): Map<string, string> {
     const held = best.get(row.name)
     if (!held || rank(row) > rank(held)) best.set(row.name, row)
   }
-  for (const row of rows) {
-    if (row.host.replace(/^\./, '') === 'accounts.google.com' && ACCOUNTS_COOKIES.includes(row.name)) best.set(row.name, row)
-  }
   return new Map([...best].map(([name, row]) => [name, row.value]))
 }
-
-const ACCOUNTS_COOKIES = ['LSID', '__Host-1PLSID', '__Host-3PLSID']
 
 /** Firefox's user agent for its version on this platform, the way Firefox writes it. */
 export function firefoxUserAgent(version: string, platform: string = process.platform): string {

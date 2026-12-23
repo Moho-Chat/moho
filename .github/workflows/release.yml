@@ -146,7 +146,7 @@ jobs:
             build-essential cmake pkg-config libasound2-dev xvfb protobuf-compiler
 
       # The image ships a stable rust, but its version floats and this tree's
-      # effective floor is 1.93 (matrix-sdk-crypto). Ask explicitly.
+      # effective floor is 1.96 (matrix-sdk-crypto). Ask explicitly.
       #
       # The version goes into the cache key below: artifacts compiled by
       # another rustc cannot be reused, and a restored target dir full of them

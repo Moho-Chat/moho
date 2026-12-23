@@ -1557,34 +1557,31 @@ function MessageRowBody({
                       <Icon name="content_copy" size={16} />
                     </button>
                   )}
-                  {/* A call that is over has nowhere to go. */}
-                  {(embed.cta?.url ?? embed.url) && (
-                    <>
-                      <button
-                        type="button"
-                        className="icon-button"
-                        title="Join with video"
-                        onClick={() => {
-                          const link = embed.cta?.url ?? embed.url
-                          const acctId = store.getSnapshot().buffers.find((b) => b.id === bufferId)?.accountId
-                          if (link) void store.joinGoogleMeetCall(bufferId, link, acctId, true)
-                        }}
-                      >
-                        <Icon name="videocam" size={16} />
-                      </button>
-                      <button
-                        type="button"
-                        className="button primary invite-card-join"
-                        onClick={() => {
-                          const link = embed.cta?.url ?? embed.url
-                          const acctId = store.getSnapshot().buffers.find((b) => b.id === bufferId)?.accountId
-                          if (link) void store.joinGoogleMeetCall(bufferId, link, acctId, false)
-                        }}
-                      >
-                        {embed.cta?.label || 'Join'}
-                      </button>
-                    </>
-                  )}
+                  <button
+                    type="button"
+                    className="icon-button"
+                    title="Join with video"
+                    disabled={!(embed.cta?.url ?? embed.url)}
+                    onClick={() => {
+                      const link = embed.cta?.url ?? embed.url
+                      const acctId = store.getSnapshot().buffers.find((b) => b.id === bufferId)?.accountId
+                      if (link) void store.joinGoogleMeetCall(bufferId, link, acctId, true)
+                    }}
+                  >
+                    <Icon name="videocam" size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className="button primary invite-card-join"
+                    disabled={!(embed.cta?.url ?? embed.url)}
+                    onClick={() => {
+                      const link = embed.cta?.url ?? embed.url
+                      const acctId = store.getSnapshot().buffers.find((b) => b.id === bufferId)?.accountId
+                      if (link) void store.joinGoogleMeetCall(bufferId, link, acctId, false)
+                    }}
+                  >
+                    {embed.cta?.label || 'Join'}
+                  </button>
                 </div>
               </div>
             ) : service === 'telegram' ? (

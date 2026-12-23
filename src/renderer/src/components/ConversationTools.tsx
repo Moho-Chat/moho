@@ -699,9 +699,7 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
   const isDm = buffer.kind === 'dm'
   // An account that goes through Tor (or the proxy) takes no calls: a call's audio and video cannot go through Tor, so they would
   // go around it and show the real address. The daemon refuses them as well; here the buttons say so before anybody presses them.
-  const routed = useChat((s) => s.tunnelAll || (s.accounts.find((a) => a.id === buffer.accountId)?.useTor ?? false))
-  // Only where Google says the call goes on: of a bare meeting link nobody knows whether anybody is still there.
-  const googleCall = useChat((s) => !!s.googleChatHuddles[buffer.id]?.stated)
+  const routed = useChat((s) => s.accounts.find((a) => a.id === buffer.accountId)?.useTor ?? false)
   const callsOff = routed ? 'Calls are off for this account because it goes through Tor: a call would go around Tor and show your real IP address' : null
   // This conversation's call, not merely a call on the same account: one
   // account can only be in one, but the button has to be right about which.
@@ -1083,16 +1081,6 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
       )}
 
       {buffer.accountId.startsWith('telegram:') && isDm && !buffer.remoteId?.startsWith('secret:') && <TelegramCallButtons buffer={buffer} callsOff={callsOff} />}
-      {/* A Google Chat direct message or space: joins the call or huddle going on there, else starts one. */}
-      {buffer.accountId.startsWith('googlechat:') && (buffer.kind === 'dm' || buffer.kind === 'channel') && !matrixCall && (
-        <>
-          <IconButton name="call" title={callsOff ?? (googleCall ? 'Join the call' : 'Voice call')} disabled={!!callsOff} onClick={() => void store.startGoogleChatHuddle(buffer.id, false)} />
-          <IconButton name="videocam" title={callsOff ?? (googleCall ? 'Join the call with video' : 'Video call')} disabled={!!callsOff} onClick={() => void store.startGoogleChatHuddle(buffer.id, true)} />
-        </>
-      )}
-      {buffer.accountId.startsWith('googlechat:') && matrixCall?.bufferId === buffer.id && (
-        <IconButton name="call_end" title="Hang up" className="calling" onClick={() => store.hangUpMatrixCall()} />
-      )}
 
       {(isDiscord || isSteam) && isDm && (
         <IconButton
@@ -1136,7 +1124,10 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
           {isSlack && (buffer.kind === 'channel' || buffer.kind === 'dm') && <SlackTools buffer={buffer} />}
           {isSlack && (buffer.kind === 'channel' || buffer.kind === 'dm') && <SlackSettings buffer={buffer} />}
           {buffer.accountId.startsWith('googlechat:') && (buffer.kind === 'channel' || buffer.kind === 'dm') && (
-            <GoogleChatSpaceSettings buffer={buffer} />
+            <>
+              <GoogleChatHuddleButton buffer={buffer} />
+              <GoogleChatSpaceSettings buffer={buffer} />
+            </>
           )}
 
           {/* Beside the pins, because it is the same kind of fact about a room:
@@ -1367,5 +1358,28 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
         />
       )}
     </div>
+  )
+}
+
+/** Header button to start or join a Google Chat Huddle (Meet-backed audio-first call) in a DM or Space. */
+function GoogleChatHuddleButton({ buffer }: { buffer: { id: string } }): JSX.Element {
+  const store = useStore()
+  const huddle = useChat((s) => s.googleChatHuddles[buffer.id])
+  const [busy, setBusy] = useState(false)
+  const active = Boolean(huddle?.active)
+  return (
+    <button
+      type="button"
+      className={classes('icon-button', active && 'huddle-btn-active')}
+      title={active ? `Join Huddle (${huddle?.participants.length ?? 1} active)` : 'Start a Huddle'}
+      disabled={busy}
+      onClick={() => {
+        setBusy(true)
+        const p = active ? store.joinGoogleChatHuddle(buffer.id) : store.startGoogleChatHuddle(buffer.id)
+        void p.finally(() => setBusy(false))
+      }}
+    >
+      <Icon name="headphones" size={18} />
+    </button>
   )
 }

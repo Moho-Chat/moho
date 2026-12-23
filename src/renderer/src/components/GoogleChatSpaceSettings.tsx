@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { IconButton } from './Icon'
 import { Asking } from './AccountList'
 import { Modal } from './Modal'
-import { ask } from '../lib/ask'
 import { useStore } from '../state/hooks'
 import type { BufferEntry } from '../state/store'
 
@@ -15,8 +14,6 @@ interface Settings {
   guidelines: string
   historyOn: boolean
   manager: boolean
-  /** Who may do what: null on a personal account, which has no such settings. */
-  permissions?: { label: string; managers: boolean; members: boolean }[] | null
 }
 
 type Field = 'emoji' | 'name' | 'description' | 'guidelines'
@@ -26,9 +23,8 @@ type Field = 'emoji' | 'name' | 'description' | 'guidelines'
  * in a space or a direct message alike - whether history is on. With history off Google deletes new messages after a
  * day, and moho deletes them from its own scrollback at the same time.
  *
- * A Google Workspace space's permissions (who may post, add people, use @all) are shown and not changed here: how the
- * web app saves them is published nowhere. A personal account's spaces have none, and no word of them. The access level
- * (restricted or discoverable) cannot even be read, so it is not mentioned.
+ * Access level and the permission settings (who may post, add people, use @all) are Google Workspace's: a personal
+ * Google account's spaces have none, so they are not offered.
  */
 export function GoogleChatSpaceSettings({ buffer }: { buffer: BufferEntry }): JSX.Element {
   const store = useStore()
@@ -39,7 +35,7 @@ export function GoogleChatSpaceSettings({ buffer }: { buffer: BufferEntry }): JS
   const [busy, setBusy] = useState(false)
 
   const call = <T,>(action: string, params: Record<string, unknown> = {}): Promise<T> =>
-    ask<T>('googlechat', { action, bufferId: buffer.id, ...params })
+    window.moho.rpc<T>('googlechat', { action, bufferId: buffer.id, ...params })
 
   const load = (): void => {
     void call<Settings>('spaceSettings')
@@ -156,23 +152,6 @@ export function GoogleChatSpaceSettings({ buffer }: { buffer: BufferEntry }): JS
                   {info.isSpace && !info.manager && (
                     <div className="small muted">You do not manage this space, so Google may not accept changes to it.</div>
                   )}
-                </div>
-              </section>
-            )}
-            {info?.isSpace && info.permissions && (
-              <section className="page-section">
-                <h4 className="section-label">Permissions</h4>
-                <div className="card card-fields">
-                  {info.permissions.map((p) => (
-                    <div key={p.label} className="space-permission">
-                      <span>{p.label}</span>
-                      <span className="small muted">{p.members ? 'All members' : p.managers ? 'Space managers' : 'Nobody'}</span>
-                    </div>
-                  ))}
-                  <div className="small muted">
-                    {info.permissions.length === 0 && 'Google sent none for this space. '}
-                    Changed in Google Chat on the web, by a space manager.
-                  </div>
                 </div>
               </section>
             )}

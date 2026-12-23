@@ -245,7 +245,7 @@ export function TelegramChatSettings({ buffer }: { buffer: BufferEntry }): JSX.E
                           label="Slow mode"
                           description="How long each member waits between messages. Administrators do not wait."
                           value={String(info.slowMode)}
-                          options={SLOW_MODE.some((o) => o.value === String(info.slowMode)) ? SLOW_MODE : [...SLOW_MODE, { value: String(info.slowMode), label: `${info.slowMode} seconds` }]}
+                          options={SLOW_MODE}
                           disabled={busy || !info.isAdmin}
                           onChange={(v) => void change({ action: 'slowMode', seconds: Number(v) })}
                         />

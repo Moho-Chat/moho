@@ -3606,7 +3606,7 @@ function TorWarning({ service }: { service: Account['service'] }): JSX.Element |
       "Telegram often challenges or limits a sign-in that comes from Tor or a VPN, and signing in from a new address can put the account's other sessions on alert. Sign in once from your usual connection, then route it if you need to."
   } else if (service === 'googlechat') {
     text =
-      'Google often challenges, or signs out, a session that is suddenly used from Tor or a proxy. The session is made in your web browser over your own connection - moho does not route your browser - so using it from Tor afterwards may end it. Calls are turned off for this account: a call would go around Tor and show your real IP address.'
+      'Google often challenges, or signs out, a session that is suddenly used from Tor or a proxy. The session is made in your web browser over your own connection - moho does not route your browser - so using it from Tor afterwards may end it.'
   } else if (service === 'irc' || service === 'matrix') {
     text = `Each ${service === 'irc' ? 'network' : 'homeserver'} has its own policy on Tor, and many block its exit points. A SOCKS5 proxy you host yourself may be accepted where Tor is not.`
   } else {
