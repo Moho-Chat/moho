@@ -184,6 +184,18 @@ describe('the media scheme boundary', () => {
     expect(isAllowed(path.join(cache, 'nested', 'b.png'))).toBe(false)
   })
 
+  // #369: the daemon opens a view-once picture one level below signal-media.
+  it('draws an opened view-once picture, and neither saves it, sends it on nor goes deeper', () => {
+    const once = path.join(home, 'cache', 'nobilis', 'signal-media', 'viewonce')
+    fs.mkdirSync(path.join(once, 'deeper'), { recursive: true })
+    fs.writeFileSync(path.join(once, 'v.png'), PNG)
+    fs.writeFileSync(path.join(once, 'deeper', 'v.png'), PNG)
+    expect(isAllowed(path.join(once, 'v.png'))).toBe(true)
+    expect(isAllowed(path.join(once, 'deeper', 'v.png'))).toBe(false)
+    expect(isCachedFile(path.join(once, 'v.png'))).toBe(false)
+    expect(isInCacheFolder(path.join(once, 'v.png'))).toBe(false)
+  })
+
   it("serves a sticker's animation, and JSON nowhere else", () => {
     expect(isAllowed(path.join(stickers, '1.json'))).toBe(true)
     expect(isAllowed(path.join(cache, '2.json'))).toBe(false)

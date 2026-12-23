@@ -161,6 +161,17 @@ const LEGACY_MEDIA_DIRS = ['matrix-media', 'sneedchat-attachments', 'sneedchat-a
 /** Where a Lottie sticker's animation is - the one place JSON is served. */
 const STICKER_DIR = 'discord-stickers'
 
+/**
+ * Where the daemon puts an opened Signal view-once picture while it is looked at (signal/viewonce.rs): one level below
+ * signal-media, so a root of its own (#369). Drawn from only: isCachedFile and isInCacheFolder leave it out, so it can
+ * be neither saved nor sent on.
+ */
+const VIEW_ONCE_DIR = path.join('signal-media', 'viewonce')
+
+function viewOnceRoots(): string[] {
+  return daemonDirs().map(({ cache }) => path.resolve(cache, 'nobilis', VIEW_ONCE_DIR) + path.sep)
+}
+
 function allowedRoots(): string[] {
   return daemonDirs()
     .flatMap(({ cache }) => [
@@ -244,7 +255,7 @@ export function isAllowed(target: string): boolean {
   if (isRemotePath(target)) return false
   const resolved = path.resolve(target)
   const own = (p: string): boolean => extraRoots.some((root) => underRoot(p + path.sep, root))
-  const roots = allowedRoots()
+  const roots = [...allowedRoots(), ...viewOnceRoots()]
   const inside = (p: string): boolean => roots.some((root) => underRoot(p + path.sep, root))
   // Judged by name first: a path that is not one of the places below is refused without the disk being asked
   // anything about it, so a request can never make this reach out to wherever the path points (#345).
