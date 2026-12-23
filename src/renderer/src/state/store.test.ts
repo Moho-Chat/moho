@@ -159,3 +159,23 @@ describe('a message we send on IRC, and the server echoing it', () => {
     expect(store.state.messagesByBuffer[bufferId].map((m) => [m.id, m.pending])).toEqual([['srv-1', undefined]])
   })
 })
+
+describe('an edit to a styled message', () => {
+  function edited(update: Record<string, unknown>): { body?: string; html?: string } {
+    const store = new ChatStore() as unknown as { state: Record<string, unknown> & { messagesByBuffer: Record<string, { body?: string; html?: string }[]> }; handleEvent: (f: { event: string; data: unknown }) => void }
+    store.state = { ...store.state, messagesByBuffer: { b: [{ id: 'm1', ts: 100, bufferId: 'b', body: 'old words', html: '<b>old</b> words' } as never] } }
+    store.handleEvent({ event: 'messageUpdated', data: { bufferId: 'b', id: 'm1', ...update } })
+    return store.state.messagesByBuffer.b[0]
+  }
+
+  it('shows the new styles, or none, and never the old words', () => {
+    expect(edited({ body: 'new words', html: '<b>new</b> words' }).html).toBe('<b>new</b> words')
+    expect(edited({ body: 'new words', html: null }).html).toBeUndefined()
+    expect(edited({ body: 'new words' }).html).toBeUndefined()
+  })
+
+  it('keeps the styles when only a picture or a card arrived', () => {
+    expect(edited({ attachments: [] }).html).toBe('<b>old</b> words')
+    expect(edited({ body: 'old words', embeds: [] }).html).toBe('<b>old</b> words')
+  })
+})

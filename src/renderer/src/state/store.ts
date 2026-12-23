@@ -55,6 +55,7 @@ import { cameraKey, closeFeeds, feedFrame, streamKey as feedStreamKey } from '..
 import { DEFAULT_QUALITY, encodeSettings, sendCamera, shareScreen, type VideoQuality } from '../lib/discordscreen'
 import type { PopoutState } from '../../../shared/ipc'
 import { isNewerVersion } from '../lib/version'
+import { ask } from '../lib/ask'
 import { steamRoomIds, type SteamChatGroup } from '../lib/steamchat'
 import { SteamVoice, type SteamRing, type SteamVoicePhase, type SteamVoiceTarget } from '../lib/steamvoice'
 import { TelegramVoice, type TelegramVoiceParticipant, type TelegramVoicePhase } from '../lib/telegramvoice'
@@ -4053,6 +4054,11 @@ export class ChatStore {
         .catch((e: Error) => this.toast('error', e.message))
       return
     }
+    // A group message that missed somebody: sent again to them alone. The line itself then says how it went.
+    if (this.accountFor(bufferId)?.service === 'signal' && customId === 'signal:sendagain') {
+      void ask('signalSendAgain', { bufferId, messageId }).catch((e: Error) => this.toast('error', e.message))
+      return
+    }
     if (this.accountFor(bufferId)?.service === 'signal' && customId === 'signal:viewonce') {
       const from = this.state.messagesByBuffer[bufferId]?.find((m) => m.id === messageId)?.from ?? ''
       void window.moho
@@ -5157,6 +5163,9 @@ export class ChatStore {
           // A thumbnail landing or links being re-signed carries attachments
           // only - no body, no embeds - so those must not be blanked out.
           body: data.body ?? m.body,
+          // The styled text is drawn in place of the plain: an edit that brings new words takes the old styles with it,
+          // or the message went on showing what it said before.
+          html: data.html !== undefined ? (data.html ?? undefined) : data.body !== undefined && data.body !== m.body ? undefined : m.html,
           edited: m.edited || !!data.edited,
           editedTs: data.editedTs ?? m.editedTs,
           embeds: data.embeds ?? m.embeds ?? [],
