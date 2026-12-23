@@ -18,9 +18,13 @@ describe('the Google sign-in in Firefox', () => {
       { name: 'COMPASS', value: 'u0', host: 'chat.google.com', path: '/u/0' },
       { name: 'COMPASS', value: 'webchannel', host: 'chat.google.com', path: '/u/0/webchannel' },
       { name: 'NID', value: 'other', host: '.youtube.com', path: '/' },
-      { name: 'GMAIL_AT', value: 'mail', host: 'mail.google.com', path: '/' }
+      { name: 'GMAIL_AT', value: 'mail', host: 'mail.google.com', path: '/' },
+      { name: 'LSID', value: 'lsid', host: 'accounts.google.com', path: '/' },
+      { name: 'LSID', value: 'elsewhere', host: 'mail.google.com', path: '/' },
+      { name: '__Host-1PLSID', value: 'one', host: 'accounts.google.com', path: '/' },
+      { name: 'ACCOUNT_CHOOSER', value: 'everybody', host: 'accounts.google.com', path: '/' }
     ])
-    expect(Object.fromEntries(jar)).toEqual({ SID: 'sid', OSID: 'chat-osid', COMPASS: 'u0' })
+    expect(Object.fromEntries(jar)).toEqual({ SID: 'sid', OSID: 'chat-osid', COMPASS: 'u0', LSID: 'lsid', '__Host-1PLSID': 'one' })
   })
 
   it('writes Firefox’s user agent the way Firefox does', () => {

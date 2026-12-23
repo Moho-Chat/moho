@@ -230,15 +230,24 @@ called `subscribe` for that buffer.
 
 - **Telegram** - MTProto through grammers (a pure-Rust client, pinned), with each account carrying its own
   `api_id` and `api_hash` from my.telegram.org (moho embeds none, so no install shares a key) and one saved
-  session per account in a private file that is never re-created on a hiccup. Sign-in by phone, code and cloud
-  password. Chats are read from the dialog list and become buffers under Direct Messages, Groups and Channels
-  (a channel the account cannot write in shows the lock message instead of the message box); history, live
-  messages, edits and deletions, formatting both ways, replies and forwards, service messages as cards, media
-  fetched on demand into a cache, reactions, pins, polls, search in a chat or everywhere, members and profiles,
-  threads and a channel's comments, join by @name or link, administrator actions, and a mute that follows the
-  account. Also stickers, group bot commands, forum topics with their own unread counts, sign-in by QR code, and
-  folders kept in step with moho's categories both ways; one-to-one secret chats; and calls. Not supported:
-  stories, payments, drafts and scheduled messages. The code is `nobilis/src/backend/telegram/`.
+  session per account in a private sealed file that is never re-created on a hiccup. Sign-in by phone, code and
+  cloud password, or by QR code. Chats are read from the dialog list and become buffers under Direct Messages, Bots
+  and Channels, with groups on the server rail (a channel the account cannot write in shows the lock message instead
+  of the message box); history, live messages, edits and deletions, formatting both ways, replies (also to another
+  chat) and forwards, service messages as cards, media fetched on demand into a cache, link cards and Instant View
+  articles, reactions, pins, polls, search in a chat or everywhere, members and profiles, threads and a channel's
+  comments, join by @name or link (`t.me` and `tg://`), administrator actions, blocking and reporting, and a mute
+  that follows the account. Also stickers and GIFs, bots' menus, inline buttons and group commands, forum topics as
+  conversations of their own, folders kept in step with moho's categories both ways, the account's own profile and
+  sessions, making groups and channels and changing their settings, secret chats, and calls. Left out by decision:
+  drafts, scheduled messages, reply keyboards, Mini Apps, bots' inline mode, stories, payments and Premium features.
+  The code is `nobilis/src/backend/telegram/`.
+
+  *Secret chats* are the daemon's alone: a window sees an ordinary conversation. `secret.rs` has the cryptography,
+  the numbering and what is kept (keys and all, sealed in `telegram/<user_id>.secret`), `secret_tl.rs` the types of
+  the end-to-end schema that the api's own schema does not have, and `secret_flow.rs` everything that happens. One
+  account's secret chats are behind one lock, held from a message's being numbered to its being sent, because the
+  other side ends a chat whose numbers do not add up.
 
   *One-to-one calls* are split at the key. The daemon places, answers and ends them (`calls_flow.rs`, whose head
   documents the `telegramCall` request and event a frontend uses), agrees the key and derives the four emoji from it,
@@ -375,7 +384,7 @@ called `subscribe` for that buffer.
   (`calls`, `call_links`). Not possible for a linked device: removing another device, which only the phone may do. The
   code is `nobilis/src/backend/signal/`; what has and has not been run against a real account is Gitea issue #35.
 
-- **Google Chat** (on the `protocol/googlechat` branch, Alpha) - Google's private web-client protocol ("Dynamite") for
+- **Google Chat** (Beta) - Google's private web-client protocol ("Dynamite") for
   both consumer `@gmail.com` and Google Workspace accounts (`googlechat:<gaia id>`). Google offers third-party clients
   no OAuth for Chat, so sign-in opens Google's own Chat sign-in page in the person's default browser (Firefox family or
   Chromium family, Linux and Windows) with a throwaway profile — handling 2-Step Verification, passkeys, and Workspace
@@ -392,12 +401,21 @@ called `subscribe` for that buffer.
   DMs/Spaces, Space renaming/descriptions, member invite/kick, and pending Space invitations. History off (24-hour
   messages): each message's `retention_settings.expiry_timestamp` is noted in the store's `message_expiry` table and a
   sweep removes it from scrollback when Google deletes it (`retention.rs`). Space settings (emoji, name, description,
-  guidelines, history) are one dialog (`space_settings.rs`); access level and permission settings are Workspace-only
-  and not built. A signed-out session
-  stops reconnecting and prompts to sign in again. Native WebRTC for Google Chat Huddles / Google Meet is not
-  available to third-party clients (Google's Meet Media API / SFU auth is proprietary), so incoming Meet cards render
-  with one-click browser join and Accounts → Google Chat offers a browser Meet launcher. The code is
-  `nobilis/src/backend/googlechat/`; plan and checklist are in Gitea issue #30.
+  guidelines, history) are one dialog (`space_settings.rs`), which also shows a Workspace space's permissions; saving
+  those, and the access level, are not built, since no published schema says how. A session Google refuses (401, or 403
+  on a request about the account itself) stops reconnecting and prompts to sign in again.
+
+  Calls and huddles are Google Meet meetings. `calls.rs` reads which is going on in a conversation (a message's Meet
+  link, a huddle's own message, or the conversation's `SpaceIntegrationPayload`), rings a one-to-one conversation for 45
+  seconds (`incomingCall`, as Slack's huddles do), and starts one with `create_video_call`. Google lets no third-party
+  client into Meet's media, so main opens Meet's own page hidden (`src/main/google-meet.ts`: a session in memory, that
+  account's cookies, no permission granted, nothing but Google reachable) and injects `src/shared/meetpage.js` into it.
+  That script stands in for the page's camera, microphone and screen, reads who is there from the page's own
+  connections, and hands sound and pictures to and from the window over a loopback `RTCPeerConnection`
+  (`src/renderer/src/lib/googlemeetcall.ts`); what it and its host say to each other is written at its top, and nothing
+  in it is Electron's. Main asks the daemon (`callsAllowed`) before any page opens, so a routed account is refused. The
+  check is `scripts/check-googlemeet.mjs`, against a page of our own that behaves as Meet's does; it never goes to
+  Google. The code is `nobilis/src/backend/googlechat/`; plan and checklist are in Gitea issue #30.
 
 ### Notifications are cards
 

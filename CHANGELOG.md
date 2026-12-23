@@ -17,6 +17,25 @@ Each section has two parts:
   that made it, including dependency updates
   (`node scripts/changelog-deps.mjs <previous tag>` lists those).
 
+## [Unreleased]
+
+### Major features
+
+- **Telegram calls**: one-to-one voice and video calls with a contact, with the emoji to compare and a card in the conversation for each (missed, declined or how long); and cameras and shared screens in a group's voice chat.
+- **Google Chat calls**: voice calls, video calls and screen sharing from a direct message's or a space's header, held in moho on Google Meet, with names, who is speaking, people asking to be let in, and ringing for a one-to-one call. Huddles (Google Workspace) are shown, joined and ended as Google says, untested for want of a Workspace account. Refused for an account that goes through Tor or a proxy.
+
+### Fixes, patches and changes
+
+- Telegram secret chats: two messages sent at once no longer end the chat, messages after a lost one wait for it and are shown in order, pictures, videos, stickers and voice messages from the official apps are shown, and timers go on after a restart (#26)
+- Telegram groups with topics: muting a topic no longer mutes the group, stickers and polls and voice messages go to the topic they were sent in, a link to a topic opens it, and search finds what was said in it (#26)
+- Telegram: an edited message shows its new formatting and keeps its picture, a link's card appears when Telegram has read the page, and scrolling back no longer skips messages sent in the same second (#26)
+- Telegram: closing a group to its members leaves their other rights alone, a picture over 10 MB is sent as a file, a session ended from another device is noticed, and a poll's tally is right after voting (#26)
+- Google Chat: a Workspace space's permissions are shown in its settings, and a space only its managers may post in is read-only for the rest (#30)
+- Google Chat: the settings page shows the status and Do Not Disturb the account has, where Save used to clear a status it had not shown (#30)
+- Google Chat: an account Google answers with 403 asks to sign in again and stops reconnecting, as with 401 (#30)
+- Google Chat: the session a call is held with is no longer left on disk (#30)
+- Calls: the ring around whoever is speaking shows over their picture, on every service; it was drawn behind it (#30)
+
 ## [1.6.5]
 
 ### Fixes, patches and changes
@@ -190,6 +209,7 @@ Each section has two parts:
 
 ### Major features
 
+- Telegram: secret chats (end to end, with timers and a key to compare), voice chats in groups, the account's own profile and sessions, making groups and channels and changing their settings, reporting, and forwarding.
 - Sneedchat on Kiwi Farms' new Ephyra Chat (alpha): one connection for every room, replies, edits and deletes that say whether the chat took them, reactions from the site's own set with who reacted, side rooms (private and group conversations) with invites, the site's emoticons, scrolling back through a room's history, room subtitles and a moderator's mutes and bans. The site's gate admits only a browser, so the daemon carries the connection on moho's own browser engine, run headless in the background.
 - Signal (alpha, marked dangerous: Signal does not make third-party apps welcome and may unlink one): moho linked as a device of the phone's account - conversations, groups, stories, stickers, polls, disappearing messages, message requests, and calls one-to-one, in groups and by link.
 - Fluxer (beta): servers, channels, direct messages, reactions, threads and forums, voice, moderation and server settings, on fluxer.com or any instance.

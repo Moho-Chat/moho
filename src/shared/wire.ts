@@ -1071,6 +1071,10 @@ export interface GoogleChatHuddle {
   participants: GoogleChatHuddleParticipant[]
   startedAt: number
   active: boolean
+  /** A huddle is Workspace's; anything else held on Meet is a call. Absent from a daemon that does not tell them apart. */
+  kind?: 'huddle' | 'call'
+  /** Whether Google says it goes on, rather than only where a meeting is. */
+  stated?: boolean
 }
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected'
