@@ -45,7 +45,7 @@ Each section has two parts:
 - Stoat and Fluxer: saving permissions keeps the ones moho has no name for
 - Steam groups: changing a role keeps the power moho does not show, a role Steam left out of its answer is an error and not a role that may do nothing, and you are no longer offered to remove yourself
 - Rocket.Chat: messages deleted in bulk go from the window and the scrollback
-- Mattermost: a page a command answers with opens in the browser
+- Mattermost: a page a command answers with opens in the browser; a team's webhooks are shown on Mattermost 12 and newer, with who made each
 - IRC: a conversation read to its end in another client is marked read
 
 ## [1.6.5]
