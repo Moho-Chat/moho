@@ -12,6 +12,8 @@ import type {
   BufferGroup,
   CustomEmoji,
   IncomingCall,
+  RocketChatCallOffer,
+  RocketChatCalling,
   DccTransfer,
   DiscordFriend,
   GoogleChatHuddle,
@@ -58,6 +60,7 @@ import { isNewerVersion } from '../lib/version'
 import { ask } from '../lib/ask'
 import { steamRoomIds, type SteamChatGroup } from '../lib/steamchat'
 import { SteamVoice, type SteamRing, type SteamVoicePhase, type SteamVoiceTarget } from '../lib/steamvoice'
+import { RocketChatCalls } from './rocketchatcalls'
 import { TelegramCall, type TelegramCallInfo } from '../lib/telegramcall'
 import { TelegramVoice, type TelegramVoiceParticipant, type TelegramVoicePhase } from '../lib/telegramvoice'
 
@@ -802,6 +805,9 @@ export interface ChatState {
   stoatVoice: Record<string, StoatVoiceMember[]>
   /** Active Google Chat Huddles / Meet calls detected per buffer. */
   googleChatHuddles: Record<string, GoogleChatHuddle>
+  /** What each Rocket.Chat conversation's call button can do, and the calls ringing at the other end, by conversation. */
+  rocketchatOffers: Record<string, RocketChatCallOffer>
+  rocketchatCalling: Record<string, RocketChatCalling>
   activeCall: {
     accountId: string
     bufferId: string
@@ -1008,6 +1014,8 @@ const INITIAL: ChatState = {
   eventCreate: null,
   stoatVoice: {},
   googleChatHuddles: {},
+  rocketchatOffers: {},
+  rocketchatCalling: {},
   activeCall: null,
   discordSharing: null,
   discordShareStream: null,
@@ -2851,7 +2859,14 @@ export class ChatStore {
   }
 
   /** Answers a ringing call, and opens the conversation it is in. */
-  async acceptCall(bufferId: string): Promise<void> {
+  async acceptCall(bufferId: string, camera = false): Promise<void> {
+    if (bufferId.startsWith('rocketchat:')) {
+      const call = this.callFor(bufferId)
+      // Rings on while the person is asked about leaving Tor or the proxy, and if they would rather not. The daemon stops
+      // it in every window once it is answered.
+      if (await this.rocketchatCalls.answer(call, camera)) await this.selectBuffer(bufferId, true)
+      return
+    }
     // Optimistic: the ringing stops the instant it is answered, rather than a
     // round trip later with the ringtone still going.
     this.setRinging({ ...this.callFor(bufferId), ringing: false })
@@ -2887,11 +2902,27 @@ export class ChatStore {
       // Google Chat has no turning down either; the daemon stops the ringing for every window.
       if (bufferId.startsWith('googlechat:')) await window.moho.rpc('googlechat', { action: 'silenceHuddle', bufferId })
       else if (bufferId.startsWith('mattermost:')) await window.moho.rpc('mattermost', { action: 'callDecline', bufferId })
+      else if (bufferId.startsWith('rocketchat:')) await this.rocketchatCalls.decline(call)
       else await window.moho.rpc(this.onMediaServer(bufferId) ? 'declineStoatCall' : 'declineCall', { bufferId })
     } catch (e) {
       this.toast('error', `Couldn't decline: ${(e as Error).message}`)
     }
   }
+
+  /** Rocket.Chat's conference calls, held in the browser. */
+  readonly rocketchatCalls = new RocketChatCalls({
+    rpc: (method, params) => ask(method, params),
+    open: (url) => void window.moho.openExternal(url),
+    confirm: (question) => window.confirm(question),
+    toast: (kind, text) => this.toast(kind, text),
+    account: (id) => this.state.accounts.find((a) => a.id === id),
+    buffer: (id) => this.state.buffers.find((b) => b.id === id),
+    tunnelAll: () => this.state.tunnelAll,
+    offers: () => this.state.rocketchatOffers,
+    setOffers: (rocketchatOffers) => this.set({ rocketchatOffers }),
+    calling: () => this.state.rocketchatCalling,
+    setCalling: (rocketchatCalling) => this.set({ rocketchatCalling })
+  })
 
   private signalCallsProbed = false
 
@@ -6134,6 +6165,9 @@ export class ChatStore {
       }
 
       // Active Google Chat Huddle / Meet call state per conversation.
+      case 'rocketchatCall':
+        this.rocketchatCalls.told(data as Parameters<RocketChatCalls['told']>[0])
+        break
       case 'googlechatHuddle': {
         const bufId = data.bufferId as string
         const huddle = (data.huddle ?? null) as GoogleChatHuddle | null

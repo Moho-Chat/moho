@@ -9,6 +9,7 @@ import { TelegramChatSettings } from './TelegramChatSettings'
 import { TelegramSecretTools } from './TelegramSecretTools'
 import { TelegramVoiceChat } from './TelegramVoiceChat'
 import { TelegramCallButtons } from './TelegramCall'
+import { RocketChatCallButtons } from './RocketChatCallButtons'
 import { HeaderPopover } from './HeaderPopover'
 import { SearchPane } from './SearchPane'
 import { MattermostTools } from './MattermostTools'
@@ -1083,6 +1084,7 @@ export function ConversationTools({ buffer }: { buffer: BufferEntry }): JSX.Elem
       )}
 
       {buffer.accountId.startsWith('telegram:') && isDm && !buffer.remoteId?.startsWith('secret:') && <TelegramCallButtons buffer={buffer} callsOff={callsOff} />}
+      {buffer.accountId.startsWith('rocketchat:') && buffer.remoteId && <RocketChatCallButtons buffer={buffer} />}
       {/* A Google Chat direct message or space: joins the call or huddle going on there, else starts one. */}
       {buffer.accountId.startsWith('googlechat:') && (buffer.kind === 'dm' || buffer.kind === 'channel') && !matrixCall && (
         <>

@@ -58,7 +58,7 @@ stream's chat going past at forty lines a minute you're able to be part of the c
 - **Mattermost** calls are the Calls plugin's, where the server runs it: voice and screen sharing, no camera. An unlicensed server holds them in direct messages only.
 - **Slack** huddles are joined in moho, with camera and screen sharing; everybody's voice comes as one sound, so one person's volume cannot be set, and a huddle is refused on an account routed through Tor, since its media would go around it. Calls made with another app open in it. Slack's abuse checks may challenge a session used over Tor.
 - **Google Chat** calls and huddles are Google Meet's, held in moho with camera and screen sharing; the voices come mixed, so one person's volume cannot be set, and a call is refused on an account routed through Tor or a proxy. They lean on Meet's own web page and stop working, saying so, when Google changes it.
-- **Rocket.Chat** supports pure-Rust RSA-OAEP + AES-CBC/AES-GCM E2EE (with local scrollback search fallback for encrypted rooms), video-conference provider capabilities (Jitsi/BigBlueButton/Meet/Pexip) and native 1:1 WebRTC signaling.
+- **Rocket.Chat** supports pure-Rust RSA-OAEP + AES-CBC/AES-GCM E2EE (with local scrollback search fallback for encrypted rooms) and conference calls through the server's provider (Jitsi/BigBlueButton/Meet/Pexip): placed, rung, answered and joined from moho, held on the provider's page in your browser.
 
 Every protocol gets the same window, mentions inbox, search and per-account Tor or SOCKS5 routing.
 How much of each service's own feature set a protocol has is as far as its service lets a

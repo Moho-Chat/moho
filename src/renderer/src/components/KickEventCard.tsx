@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { Icon } from './Icon'
 import { useChat, useStore } from '../state/hooks'
 import { embedColor } from '../lib/format'
@@ -240,6 +241,7 @@ export function CallCard({ embed, bufferId }: { embed: Embed; bufferId: string }
   const busy = useChat((s) => !!s.activeCall)
   const routed = useChat((s) => s.accounts.find((a) => a.id === s.buffers.find((b) => b.id === bufferId)?.accountId)?.useTor ?? false)
   const video = embed.target === 'video'
+  if (!bufferId.startsWith('telegram:')) return <ConferenceCard embed={embed} bufferId={bufferId} />
   return (
     <NotificationCard icon={embed.icon ?? 'call'} warning={embed.icon?.includes('missed')} call>
       <strong>{embed.title}</strong>
@@ -247,6 +249,39 @@ export function CallCard({ embed, bufferId }: { embed: Embed; bufferId: string }
       <button type="button" className="button quiet" disabled={busy || routed} title={routed ? 'Calls are off for an account that goes through Tor' : `${video ? 'Video' : 'Voice'} call`} onClick={() => void store.callTelegram(bufferId, video)}>
         <Icon name={video ? 'videocam' : 'call'} size={14} /> Call
       </button>
+    </NotificationCard>
+  )
+}
+
+/**
+ * A call held elsewhere: Slack's huddles and Rocket.Chat's conferences. Its button is the daemon's: with an address it is a
+ * page to open; Rocket.Chat's have none, and join the call the card is about or start another.
+ */
+function ConferenceCard({ embed, bufferId }: { embed: Embed; bufferId: string }): JSX.Element {
+  const store = useStore()
+  const { cta, target: callId } = embed
+  const rocketchat = bufferId.startsWith('rocketchat:')
+  // A card kept from before may say a call goes on that is long over.
+  useEffect(() => {
+    if (rocketchat && callId && embed.icon !== 'call_end' && embed.icon !== 'phone_missed') store.rocketchatCalls.refresh(bufferId, callId)
+    // Once for each time it is shown: what changes after that the daemon says by itself.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store, bufferId, callId])
+  const canStart = useChat((s) => (s.rocketchatOffers[bufferId]?.canStart ?? false) && !s.rocketchatCalling[bufferId])
+  const press = (): void => {
+    if (cta?.url) void window.moho.openExternal(cta.url)
+    else if (cta?.label === 'Join' && callId) void store.rocketchatCalls.join(bufferId, callId, false)
+    else void store.rocketchatCalls.start(bufferId, false)
+  }
+  return (
+    <NotificationCard icon={embed.icon ?? 'call'} warning={embed.icon?.includes('missed')} call>
+      <strong>{embed.title}</strong>
+      {embed.description && <span className="small muted">{embed.description}</span>}
+      {cta && (cta.url || cta.label === 'Join' || canStart) && (
+        <button type="button" className="button quiet" title={cta.url || cta.label === 'Join' ? 'Opens in your browser' : undefined} onClick={press}>
+          <Icon name={cta.label === 'Join' ? 'videocam' : 'call'} size={14} /> {cta.label}
+        </button>
+      )}
     </NotificationCard>
   )
 }

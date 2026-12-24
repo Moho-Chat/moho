@@ -483,8 +483,23 @@ export interface IncomingCall {
   video?: boolean
   /** Nothing in moho can take this call (Signal): it is answered on the phone, and can only be silenced here. */
   answerElsewhere?: boolean
-  /** Signal: the call's id, as RingRTC knows it. */
+  /** The call's id: Signal's as RingRTC knows it, Rocket.Chat's as its server does. */
   callId?: string
+}
+
+/** What a Rocket.Chat conversation's call button can do: `name` is the conference provider's, null where the server has none. */
+export interface RocketChatCallOffer {
+  name: string | null
+  /** Whether the provider takes the microphone's and camera's state along. */
+  capabilities: { mic?: boolean; cam?: boolean }
+  canStart: boolean
+  /** The call being placed in it, if one is. */
+  calling: string | null
+}
+
+/** A Rocket.Chat call ringing at the other end. */
+export interface RocketChatCalling {
+  callId: string
 }
 
 /** Where an account is currently connected in voice. */

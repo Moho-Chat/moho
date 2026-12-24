@@ -23,6 +23,7 @@ Each section has two parts:
 
 - **Telegram calls**: one-to-one voice and video calls with a contact, with the emoji to compare and a card in the conversation for each (missed, declined or how long); and cameras and shared screens in a group's voice chat.
 - **Google Chat calls**: voice calls, video calls and screen sharing from a direct message's or a space's header, held in moho on Google Meet, with names, who is speaking, people asking to be let in, and ringing for a one-to-one call. Huddles (Google Workspace) are shown, joined and ended as Google says, untested for want of a Workspace account. Refused for an account that goes through Tor or a proxy.
+- **Rocket.Chat calls**: a call button where the server has a conference provider (Jitsi, BigBlueButton, Google Meet, Pexip...), a direct call that rings with accept and decline, and a room's call in the conversation with Join. The call itself opens in the browser; an account on Tor or a proxy is asked first.
 
 ### Fixes, patches and changes
 
