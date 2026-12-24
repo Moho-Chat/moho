@@ -48,6 +48,8 @@ Each section has two parts:
 - Rocket.Chat: messages deleted in bulk go from the window and the scrollback
 - Mattermost: a page a command answers with opens in the browser; a team's webhooks are shown on Mattermost 12 and newer, with who made each
 - IRC: a conversation read to its end in another client is marked read
+- XMPP calls: a third change to a running call (camera, then screen, then camera again) no longer fails
+- Mattermost calls: the microphone is heard from the start, whoever joins sees who is not muted, and a direct call ends when the other person leaves
 
 ## [1.6.5]
 
