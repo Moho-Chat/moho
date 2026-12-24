@@ -35,6 +35,18 @@ Each section has two parts:
 - Google Chat: an account Google answers with 403 asks to sign in again and stops reconnecting, as with 401 (#30)
 - Google Chat: the session a call is held with is no longer left on disk (#30)
 - Calls: the ring around whoever is speaking shows over their picture, on every service; it was drawn behind it (#30)
+- Security, Matrix: the encryption library is updated for four advisories about verifying devices and people (RUSTSEC-2026-0699 to -0702). An identity a dishonest server had tampered with is removed and fetched again, and has to be verified again; while you compare emoji, another request waits its turn (#371)
+- Signal: a group message that missed somebody says who and why and can be sent again to them; edits keep their files, quote and styles; disappearing messages go while offline; blocked people's calls and stories stay out; messages are acknowledged only once stored; logs no longer carry message content (#35)
+- Signal calls: whoever places a call is heard from its start, not only after muting and unmuting; others in a call link's call can decrypt you; and a call answered at once is no longer left unanswered (#35)
+- Signal: an opened view-once picture shows in the viewer again (#369)
+- Mentions: the list of names stays open past a space, so a name of several words can be typed in full
+- Exports no longer leave out messages sent in the same second as the last of a page
+- Matrix: "Whose members may join" shows the space the room names, not always the first one
+- Stoat and Fluxer: saving permissions keeps the ones moho has no name for
+- Steam groups: changing a role keeps the power moho does not show, a role Steam left out of its answer is an error and not a role that may do nothing, and you are no longer offered to remove yourself
+- Rocket.Chat: messages deleted in bulk go from the window and the scrollback
+- Mattermost: a page a command answers with opens in the browser
+- IRC: a conversation read to its end in another client is marked read
 
 ## [1.6.5]
 
