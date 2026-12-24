@@ -7391,9 +7391,10 @@ export class ChatStore {
     }
   }
 
-  async deleteMessage(bufferId: string, messageId: string): Promise<void> {
+  /** `forEveryone` false takes it from this computer alone, where the service can (Signal, Telegram). */
+  async deleteMessage(bufferId: string, messageId: string, forEveryone = true): Promise<void> {
     try {
-      await window.moho.rpc('deleteMessage', { bufferId, messageId })
+      await window.moho.rpc('deleteMessage', { bufferId, messageId, ...(forEveryone ? {} : { forEveryone }) })
     } catch (e) {
       this.toast('error', `Delete failed: ${(e as Error).message}`)
     }

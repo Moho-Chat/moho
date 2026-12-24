@@ -1,6 +1,7 @@
 import { isDeepLink } from '../../../shared/deeplink'
 import { SneedchatInvite } from './SneedchatInvite'
 import { steamRoomIds } from '../lib/steamchat'
+import { signalDeletesHereOnly } from '../lib/signaldelete'
 import { isRoomEvent } from '../lib/searchmarks'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -500,6 +501,11 @@ function MessageRowBody({
   // messages; IRC has no such concept.
   const canEditDelete =
     !!message.isOwn && (service === 'discord' || service === 'sneedchat' || service === 'matrix' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'googlechat' || service === 'slack' || service === 'xmpp' || service === 'signal')
+  // Read when it is shown and again when it is pressed: a day may pass over an open menu.
+  const deletesHereOnly = (): boolean =>
+    service === 'signal' &&
+    signalDeletesHereOnly(message, store.getSnapshot().buffers.find((b) => b.id === bufferId)?.remoteId, Date.now())
+  const deleteOwn = (): void => void store.deleteMessage(bufferId, message.id, !deletesHereOnly())
   const beginEdit = (): void => {
     setDraft(message.body)
     setEditing(true)
@@ -886,10 +892,10 @@ function MessageRowBody({
             }
           },
           {
-            label: 'Delete',
+            label: deletesHereOnly() ? 'Delete on this computer' : 'Delete',
             icon: 'delete',
             danger: true,
-            onClick: () => void store.deleteMessage(bufferId, message.id)
+            onClick: deleteOwn
           }
         ] as MenuEntry[])
       : []),
@@ -1462,12 +1468,14 @@ function MessageRowBody({
               />
               {askDelete ? (
                 <div className="message-edit-hint small">
-                  <span>Nothing left. Delete the message instead?</span>
+                  <span>
+                    {deletesHereOnly() ? 'Nothing left. Delete the message on this computer instead?' : 'Nothing left. Delete the message instead?'}
+                  </span>
                   <button
                     type="button"
                     className="link-button danger-text"
                     onClick={() => {
-                      void store.deleteMessage(bufferId, message.id)
+                      deleteOwn()
                       setAskDelete(false)
                       setEditing(false)
                     }}

@@ -38,6 +38,9 @@ Each section has two parts:
 - Calls: the ring around whoever is speaking shows over their picture, on every service; it was drawn behind it (#30)
 - Security, Matrix: the encryption library is updated for four advisories about verifying devices and people (RUSTSEC-2026-0699 to -0702). An identity a dishonest server had tampered with is removed and fetched again, and has to be verified again; while you compare emoji, another request waits its turn (#371)
 - Signal: a group message that missed somebody says who and why and can be sent again to them; edits keep their files, quote and styles; disappearing messages go while offline; blocked people's calls and stories stay out; messages are acknowledged only once stored; logs no longer carry message content (#35)
+- Security, Matrix: after your other device (or another person's) scans moho's QR code, moho asks whether it says the scan worked before trusting it, where it used to trust the scan by itself
+- Signal: a message can be deleted for everyone for a day after it was sent, as in Signal's own apps, which ignore a later one; after that it is "Delete on this computer". Note to Self is not held to the day
+- Security: Electron 44.13.3, Signal's call library (ringrtc) 2.79.0, and tar, semver and undici, for the advisories `npm audit` listed against what moho ships
 - Signal calls: whoever places a call is heard from its start, not only after muting and unmuting; others in a call link's call can decrypt you; and a call answered at once is no longer left unanswered (#35)
 - Signal: an opened view-once picture shows in the viewer again (#369)
 - Mentions: the list of names stays open past a space, so a name of several words can be typed in full

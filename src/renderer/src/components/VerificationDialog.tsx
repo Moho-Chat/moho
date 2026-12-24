@@ -111,7 +111,9 @@ function VerificationBody(): JSX.Element | null {
             {active.state === 'requested'
               ? 'Waiting for you to accept.'
               : active.state === 'scanned'
-                ? 'Scanned — finishing up.'
+                ? mine
+                  ? 'Your other device has read the code. Does it say the scan worked?'
+                  : 'Their device has read the code. Does it say the scan worked? Ask them - out loud, not in this chat.'
                 : active.state === 'showing'
                   ? 'Scan this from your other device.'
                   : active.state === 'confirmed'
@@ -139,16 +141,33 @@ function VerificationBody(): JSX.Element | null {
               />
             </div>
           )}
-          <div className="button-row">
-            {active.state === 'requested' && (
-              <button type="button" className="button" onClick={() => rpc('respondMatrixVerification', { accept: true })}>
-                Accept
+          {/* Only the person looking at the other device knows it was that
+              one that scanned, so nothing is trusted until they say. */}
+          {active.state === 'scanned' ? (
+            <div className="button-row">
+              <button type="button" className="button" onClick={() => rpc('confirmMatrixVerification', { matches: true })}>
+                Yes, it worked
               </button>
-            )}
-            <button type="button" className="button subtle" onClick={() => rpc('cancelMatrixVerification', {})}>
-              Cancel
-            </button>
-          </div>
+              <button
+                type="button"
+                className="button danger"
+                onClick={() => rpc('confirmMatrixVerification', { matches: false })}
+              >
+                No
+              </button>
+            </div>
+          ) : (
+            <div className="button-row">
+              {active.state === 'requested' && (
+                <button type="button" className="button" onClick={() => rpc('respondMatrixVerification', { accept: true })}>
+                  Accept
+                </button>
+              )}
+              <button type="button" className="button subtle" onClick={() => rpc('cancelMatrixVerification', {})}>
+                Cancel
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>
