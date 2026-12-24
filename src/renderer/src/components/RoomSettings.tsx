@@ -78,6 +78,9 @@ export function RoomSettings({ buffer }: { buffer: BufferEntry }): JSX.Element {
     () => groups.filter((g) => g.kind === 'space' && g.accountId === buffer.accountId),
     [groups, buffer.accountId]
   )
+  // The room names a space by its room id; the rail, by an id that ends in it.
+  const named = join?.allow[0]
+  const allowedSpace = named && (spaces.find((s) => s.id === named || s.id.endsWith(`|space:${named}`))?.id ?? named)
   const [version, setVersion] = useState<Version | null>(null)
   const [upgrading, setUpgrading] = useState(false)
   const [confirmUpgrade, setConfirmUpgrade] = useState(false)
@@ -271,8 +274,12 @@ export function RoomSettings({ buffer }: { buffer: BufferEntry }): JSX.Element {
                 <ChoiceSetting
                   label="Whose members may join"
                   description="Anyone in this space can come in without being invited."
-                  value={join.allow[0] ?? spaces[0].id}
-                  options={spaces.map((space) => ({ label: space.name, value: space.id }))}
+                  value={allowedSpace ?? spaces[0].id}
+                  options={[
+                    ...spaces.map((space) => ({ label: space.name, value: space.id })),
+                    // One this account is not in: shown for what it is, not as another.
+                    ...(allowedSpace && !spaces.some((s) => s.id === allowedSpace) ? [{ label: allowedSpace, value: allowedSpace }] : [])
+                  ]}
                   disabled={!join.canChange || saving}
                   onChange={(id) => setJoinRule(join.value, [id])}
                 />
