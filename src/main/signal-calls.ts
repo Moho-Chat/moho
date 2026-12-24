@@ -245,6 +245,8 @@ export class SignalCalls {
   private frameBuffer = new Uint8Array(1280 * 720 * 4)
   /** Whether the call that is on ever connected: what the call logs are told when it ends. */
   private connected = false
+  /** An answer given before RingRTC could take one. */
+  private answer: { call: Call; video: boolean } | null = null
   /** The account last heard from or called on: who sends a group call's messages when nothing else says. */
   private account: string | null = null
   private group: { info: GroupInfo; call: GroupCall; state: SignalGroupCallState } | null = null
@@ -344,6 +346,11 @@ export class SignalCalls {
         .request('signalSendCallMessage', { accountId, to: uuidText(recipientUuid), message: { opaque: { data: Buffer.from(message).toString('base64'), urgency } } })
         .catch((e: Error) => log.warn('[signal-calls] a call message was not sent:', e.message))
     }
+    // The people in a call link's call share no group: its media keys go to each of them. RingRTC gives each one's
+    // endorsement too, for one sealed message to them all, which the daemon has no use for.
+    R.handleSendCallMessageToAdhocGroup = (message, urgency, _expiration, recipients) => {
+      for (const { recipientId } of recipients) R.handleSendCallMessage?.(recipientId, message, urgency)
+    }
     // The calling server's certificate is from Signal's own authority, which the daemon gives with the call's
     // details: its requests trust that alone.
     R.handleSendHttpRequest = (requestId, url, method, headers, body) => {
@@ -383,6 +390,13 @@ export class SignalCalls {
         this.stopFrames()
         this.call = null
         this.connected = false
+        this.answer = null
+        return
+      }
+      if (state === S.Ringing && this.answer?.call === call) {
+        const { video } = this.answer
+        this.answer = null
+        this.accept(video)
         return
       }
       if (state === S.Accepted) this.connected = true
@@ -477,6 +491,9 @@ export class SignalCalls {
         rtc.RingRTC.setSelfUuid(uuidBytes(settings.ownAci))
         const call = rtc.RingRTC.startOutgoingCall(remote, video, settings.deviceId)
         this.track(call)
+        // RingRTC starts a call with both off, and sends what they are set to once it connects.
+        call.setOutgoingAudioMuted(false)
+        call.setOutgoingVideoMuted(!video)
         this.update({ callId: call.callId.toString() })
       } catch (e) {
         // Left standing, it would be "a call already" until moho was restarted.
@@ -501,8 +518,14 @@ export class SignalCalls {
   accept(video: boolean): void {
     const call = this.call
     if (!call || !this.info) return
+    // The ring is shown from the offer, and RingRTC drops an answer given before the two sides have met: kept until then.
+    if (this.rtc && call.state === this.rtc.CallState.Prering) {
+      this.answer = { call, video }
+      this.update({ state: 'connecting', videoMuted: !video })
+      return
+    }
     call.accept()
-    call.setOutgoingAudioMuted(false)
+    call.setOutgoingAudioMuted(this.info.audioMuted)
     call.setOutgoingVideoMuted(!video)
     this.update({ state: 'connecting', videoMuted: !video })
   }

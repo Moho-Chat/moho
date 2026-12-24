@@ -105,7 +105,7 @@ describe('signal calls', () => {
         readonly type?: number
       ) {}
     }
-    const makeCall = (remoteUserId: string, isVideoCall: boolean, isIncoming: boolean) => ({ callId: nextId++, remoteUserId, isVideoCall, isIncoming, state: 'prering', endedReason: undefined, handleStateChanged: () => {}, muted: undefined as boolean | undefined, setOutgoingVideoMuted(m: boolean) { this.muted = m }, setOutgoingAudioMuted() {}, setOutgoingVideoIsScreenShare() {} })
+    const makeCall = (remoteUserId: string, isVideoCall: boolean, isIncoming: boolean) => ({ callId: nextId++, remoteUserId, isVideoCall, isIncoming, state: 'idle', endedReason: undefined, handleStateChanged: () => {}, muted: undefined as boolean | undefined, setOutgoingVideoMuted(m: boolean) { this.muted = m }, audioMuted: true, accepted: 0, accept() { this.accepted++ }, setOutgoingAudioMuted(m: boolean) { this.audioMuted = m }, setOutgoingVideoIsScreenShare() {} })
     const calls = [] as ReturnType<typeof makeCall>[]
     const RingRTC = {
       setSelfUuid: () => {},
@@ -120,7 +120,7 @@ describe('signal calls', () => {
       handleOutgoingSignaling: (to: string, message: unknown) => Promise<boolean>
       handleIncomingCall: (call: unknown) => Promise<boolean>
     }
-    const rtc = { RingRTC, CallingMessage: class {}, OfferMessage: Message, CallState: { Ringing: 'ringing', Accepted: 'connected', Reconnecting: 'reconnecting', Ended: 'ended' }, CallEndReason: {}, CallLogLevel: { Warn: 1 } }
+    const rtc = { RingRTC, CallingMessage: class {}, OfferMessage: Message, CallState: { Prering: 'idle', Ringing: 'ringing', Accepted: 'connected', Reconnecting: 'reconnecting', Ended: 'ended' }, CallEndReason: {}, CallLogLevel: { Warn: 1 } }
     const signal = new SignalCalls({
       request: async (method, params) => {
         sent.push([method, params])
@@ -159,6 +159,39 @@ describe('signal calls', () => {
     const both = await Promise.allSettled([signal.start('one', 'b', ALICE, false), signal.start('one', 'b', ALICE, false)])
     expect(both.map((r) => r.status)).toEqual(['fulfilled', 'rejected'])
     expect(calls).toHaveLength(1)
+  })
+
+  it('sends sound from the start of a call placed here, and the camera only in a video call', async () => {
+    for (const video of [false, true]) {
+      const { signal, calls } = engine()
+      await signal.start('one', 'b', ALICE, video)
+      expect(calls[0]).toMatchObject({ audioMuted: false, muted: !video })
+    }
+  })
+
+  it('keeps an answer given before RingRTC can take one', async () => {
+    const { signal, RingRTC, makeCall } = engine()
+    signal.arrived(offerFrom('one', ALICE))
+    const theirs = makeCall(ALICE, false, true)
+    await RingRTC.handleIncomingCall(theirs)
+    signal.accept(false)
+    expect(theirs.accepted).toBe(0)
+    expect(signal.current()?.state).toBe('connecting')
+    theirs.state = 'ringing'
+    theirs.handleStateChanged()
+    expect(theirs).toMatchObject({ accepted: 1, audioMuted: false })
+    theirs.handleStateChanged()
+    expect(theirs.accepted).toBe(1)
+  })
+
+  it("sends a call link call's media keys to each of the others", async () => {
+    const { signal, RingRTC, sent } = engine()
+    await signal.start('one', 'b', ALICE, false)
+    const send = (RingRTC as unknown as { handleSendCallMessageToAdhocGroup: (m: Uint8Array, u: number, e: Date, r: unknown[]) => void }).handleSendCallMessageToAdhocGroup
+    const uuid = (text: string): Uint8Array => new Uint8Array(Buffer.from(text.replace(/-/g, ''), 'hex'))
+    send(new Uint8Array([2]), 1, new Date(), [ALICE, BOB].map((who) => ({ recipientId: uuid(who), endorsement: new Uint8Array() })))
+    const out = sent.filter(([m]) => m === 'signalSendCallMessage').map(([, p]) => p)
+    expect(out).toEqual([ALICE, BOB].map((to) => ({ accountId: 'one', to, message: { opaque: { data: 'Ag==', urgency: 1 } } })))
   })
 
   it('takes their call when both called at once, and the first says nothing more about it', async () => {
