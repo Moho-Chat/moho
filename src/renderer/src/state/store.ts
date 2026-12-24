@@ -5554,6 +5554,22 @@ export class ChatStore {
         })
         break
 
+      // Read up to here in another client (IRC's shared read marker). What came after it stays unread.
+      case 'readMarker':
+        this.set({
+          buffers: this.state.buffers.map((b) =>
+            b.id === data.bufferId && typeof data.ts === 'number' && (b.lastActivityTs ?? 0) <= data.ts
+              ? { ...b, unread: 0, highlight: false, mentions: 0, markedUnread: false }
+              : b
+          )
+        })
+        break
+
+      // The page a Mattermost command answers with.
+      case 'openUrl':
+        if (typeof data.url === 'string' && data.url) void window.moho.openExternal(data.url)
+        break
+
       // Somebody left this room unread, here or on another client.
       case 'markedUnread':
         this.set({

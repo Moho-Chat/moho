@@ -204,3 +204,28 @@ describe('an edit to a styled message', () => {
     expect(edited({ body: 'old words', embeds: [] }).html).toBe('<b>old</b> words')
   })
 })
+
+describe('what another program says to this one', () => {
+  type S = { state: { buffers: { unread: number }[] }; handleEvent: (f: { event: string; data: unknown }) => void }
+  function ready(): { store: S; openExternal: ReturnType<typeof vi.fn> } {
+    const openExternal = vi.fn()
+    vi.stubGlobal('window', { moho: { rpc: vi.fn().mockResolvedValue(undefined), openExternal } })
+    const store = new ChatStore() as unknown as S
+    store.state = { ...store.state, buffers: [{ id: 'i|#a', accountId: 'i', kind: 'channel', name: '#a', lastActivityTs: 500, unread: 3, highlight: true, mentions: 1 } as never] }
+    return { store, openExternal }
+  }
+
+  it('is read once another client read past the newest message, and not before', () => {
+    const { store } = ready()
+    store.handleEvent({ event: 'readMarker', data: { bufferId: 'i|#a', ts: 499 } })
+    expect(store.state.buffers[0]).toMatchObject({ unread: 3, mentions: 1 })
+    store.handleEvent({ event: 'readMarker', data: { bufferId: 'i|#a', ts: 500 } })
+    expect(store.state.buffers[0]).toMatchObject({ unread: 0, highlight: false, mentions: 0 })
+  })
+
+  it('opens the page a command answers with', () => {
+    const { store, openExternal } = ready()
+    store.handleEvent({ event: 'openUrl', data: { accountId: 'x', url: 'https://example.org/p' } })
+    expect(openExternal).toHaveBeenCalledWith('https://example.org/p')
+  })
+})
