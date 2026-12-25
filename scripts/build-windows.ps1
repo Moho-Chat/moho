@@ -30,7 +30,7 @@
     protoc             protobuf compiler, 3.15 or newer (the Signal crates use
                        proto3 `optional`).          winget install Google.Protobuf
     LLVM / libclang    for BoringSSL's bindgen.     winget install LLVM.LLVM
-    Node.js 22, git    and the nobilis submodule: git submodule update --init --recursive
+    Node.js 22.12, git and the nobilis submodule: git submodule update --init --recursive
 
   Steps, each skippable for fast iteration:
 
@@ -198,7 +198,7 @@ function Find-Node {
   if (-not $node) { Stop-Build 'node not found. Install Node.js 22 (winget install OpenJS.NodeJS.LTS) and open a new terminal.' }
   $nodeVersion = (Invoke-Native $node @('--version') -Capture)[0]
   $parsed = Get-VersionNumber $nodeVersion
-  if ($parsed -and $parsed.Major -lt 20) { Stop-Build "Node.js $nodeVersion is too old; moho builds with 22." }
+  if ($parsed -and $parsed -lt [version]'22.12.0') { Stop-Build "Node.js $nodeVersion is too old; the packager needs 22.12 or newer." }
   Write-Info "node $nodeVersion  ($node)"
 
   # npm.cmd rather than npm.ps1: the .ps1 shim is what a restrictive execution
