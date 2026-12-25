@@ -106,7 +106,7 @@ npm install-scripts approve electron esbuild
 
 `npm run pack:win` is a Linux cross-build (and POSIX shell syntax, so it does not run from
 `cmd.exe` or PowerShell). To build the installer natively on Windows with MSVC, install
-[Rust](https://rustup.rs) (the MSVC toolchain), Node 22, git, Visual Studio or its Build Tools with
+[Rust](https://rustup.rs) (the MSVC toolchain), Node 22.12 or newer, git, Visual Studio or its Build Tools with
 the *Desktop development with C++* workload, and then:
 
 ```powershell

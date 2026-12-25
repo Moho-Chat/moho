@@ -41,6 +41,7 @@ Each section has two parts:
 - Security, Matrix: after your other device (or another person's) scans moho's QR code, moho asks whether it says the scan worked before trusting it, where it used to trust the scan by itself
 - Signal: a message can be deleted for everyone for a day after it was sent, as in Signal's own apps, which ignore a later one; after that it is "Delete on this computer". Note to Self is not held to the day
 - Security: Electron 44.13.3, Signal's call library (ringrtc) 2.79.0, and tar, semver and undici, for the advisories `npm audit` listed against what moho ships
+- Security: the tools moho is built and tested with are updated (vite 8, electron-vite 6, vitest 5, happy-dom 21, electron-builder 27 alpha), so `npm audit` lists nothing at all; the old ones had four critical advisories. None of them is part of the app
 - Signal calls: whoever places a call is heard from its start, not only after muting and unmuting; others in a call link's call can decrypt you; and a call answered at once is no longer left unanswered (#35)
 - Signal: an opened view-once picture shows in the viewer again (#369)
 - Mentions: the list of names stays open past a space, so a name of several words can be typed in full
