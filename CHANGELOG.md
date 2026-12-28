@@ -17,6 +17,12 @@ Each section has two parts:
   that made it, including dependency updates
   (`node scripts/changelog-deps.mjs <previous tag>` lists those).
 
+## [1.7.1]
+
+### Fixes, patches and changes
+
+- Windows high contrast themes: switches, the chosen option of a row, the selected page and channel, checkboxes, sliders, service logos and status dots can be seen again. What is chosen is marked in the theme's text colour, white on a black theme ([moho `6ddc7f7`](https://github.com/Moho-Chat/moho/commit/6ddc7f7), [moho `bb0c76c`](https://github.com/Moho-Chat/moho/commit/bb0c76c))
+
 ## [1.7.0]
 
 ### Major features
