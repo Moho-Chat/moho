@@ -87,6 +87,7 @@ export function MaskIcon({
   const safeSrc = src.replace(/"/g, '%22')
   return (
     <span
+      className="icon-mask"
       aria-hidden="true"
       style={{
         display: 'inline-block',
