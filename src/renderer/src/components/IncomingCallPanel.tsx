@@ -45,6 +45,8 @@ export function IncomingCallPanel({ silent = false }: { silent?: boolean } = {})
   const accounts = useChat((s) => s.accounts)
   const signalCall = useChat((s) => s.signalCall)
   const groupRings = useChat((s) => s.signalGroupRings)
+  const telegramCalls = useChat((s) => s.telegramCalls)
+  const telegramHere = useChat((s) => s.telegramCallHere)
   const ringtone = useRef<Ringtone>()
 
   const rings: Ring[] = [
@@ -66,6 +68,8 @@ export function IncomingCallPanel({ silent = false }: { silent?: boolean } = {})
       // A Signal call RingRTC is ringing with here can be answered here.
       const takenHere = !!call.answerElsewhere && signalCall?.state === 'ringing' && signalCall.callId === call.callId
       const account = accounts.find((a) => a.id === call.accountId)
+      // Rocket.Chat's calls are held on a web page, which answering opens.
+      const inBrowser = call.accountId.startsWith('rocketchat:')
       return {
         key: `d:${call.bufferId}`,
         // A call from a conversation this window has not loaded yet still has
@@ -75,17 +79,38 @@ export function IncomingCallPanel({ silent = false }: { silent?: boolean } = {})
         accountId: buffer?.accountId,
         detail: call.answerElsewhere
           ? `${call.video ? 'Video' : 'Voice'} call${takenHere ? '' : ' · answer it on your phone'}${account ? ` · ${account.displayName || account.id}` : ''}`
-          : `Incoming call${account ? ` · ${account.displayName || account.id}` : ''}`,
+          : `${inBrowser ? 'Call in your browser' : 'Incoming call'}${account ? ` · ${account.displayName || account.id}` : ''}`,
         answer: !call.answerElsewhere
           ? () => void store.acceptCall(call.bufferId)
           : takenHere
             ? () => void store.answerSignalCall(call.bufferId, false)
             : undefined,
-        answerWithVideo: takenHere && call.video ? () => void store.answerSignalCall(call.bufferId, true) : undefined,
+        answerWithVideo: !call.video
+          ? undefined
+          : takenHere
+            ? () => void store.answerSignalCall(call.bufferId, true)
+            : inBrowser
+              ? () => void store.acceptCall(call.bufferId, true)
+              : undefined,
         decline: () => void store.declineCall(call.bufferId),
         silenceOnly: call.answerElsewhere && !takenHere
       }
     }),
+    ...Object.entries(telegramCalls)
+      .filter(([, call]) => call.state === 'incoming' && call.id !== telegramHere?.callId)
+      .map(([accountId, call]): Ring => {
+        const account = accounts.find((a) => a.id === accountId)
+        return {
+          key: `t:${call.id}`,
+          name: call.name,
+          avatarUrl: call.avatarUrl ?? undefined,
+          accountId,
+          detail: `${call.video ? 'Video' : 'Voice'} call${account ? ` · ${account.displayName || account.id}` : ''}`,
+          answer: () => void store.answerTelegramCall(accountId, false),
+          answerWithVideo: call.video ? () => void store.answerTelegramCall(accountId, true) : undefined,
+          decline: () => void store.declineTelegramCall(accountId)
+        }
+      }),
     ...groupRings.map((ring): Ring => {
       const buffer = buffers.find((b) => b.id === ring.bufferId)
       const caller = buffers.find((b) => b.accountId === ring.accountId && b.remoteId === `p:${ring.sender}`)

@@ -57,7 +57,8 @@ export function CallView({ bufferId }: { bufferId: string }): JSX.Element | null
   const session = useSessionFor(bufferId)
   const poppedOut = useChat((s) => s.callPoppedOut)
   const matrixCall = useChat((s) => s.activeCall)
-  if (!session) return null
+  // A Telegram voice chat is on the stage below, with everybody else's pictures (CallStage).
+  if (!session || session.accountId.startsWith('telegram:')) return null
   // Only one call can be in the window of its own, and a Matrix call takes it
   // if there is one - see CallWindowHost.
   if (poppedOut && !matrixCall) {

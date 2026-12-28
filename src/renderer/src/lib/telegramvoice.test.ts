@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildSdp, fromTelegramSource, parseOffer, toTelegramSource, withParticipants, type Conference, type TelegramVoiceParticipant } from './telegramvoice'
+import { buildSdp, fromTelegramSource, parseOffer, toTelegramSource, wanted, withParticipants, withServerCodecs, type Conference, type TelegramVoiceParticipant } from './telegramvoice'
 
 const OFFER = [
   'v=0',
@@ -90,5 +90,53 @@ describe("Telegram's side of the call as SDP", () => {
     const back = withParticipants(left.sections, [people[0]], left.lastMid)
     expect(back.sections.find((s) => s.mid === '4')?.removed).toBe(false)
     expect(back.lastMid).toBe(4)
+  })
+})
+
+describe('cameras and screens in a voice chat', () => {
+  const person = (over: Partial<TelegramVoiceParticipant>): TelegramVoiceParticipant => ({ id: '11', name: 'Ada', self: false, muted: true, canSelfUnmute: true, left: false, source: 9, videoJoined: true, ...over })
+  const shown = (endpoint: string, a: number): { endpoint: string; sourceGroups: { semantics: string; sources: number[] }[] } => ({ endpoint, sourceGroups: [{ semantics: 'FID', sources: [a, a + 1] }] })
+
+  it('gives each picture a section of its own, and keeps its place once it is off', () => {
+    const on = withParticipants(conference().sections, [person({ video: shown('cam', 70), presentation: shown('scr', 80) })], 3)
+    expect(on.sections.slice(2).map((s) => [s.mid, s.endpoint, !!s.screen, !!s.removed])).toEqual([['4', 'cam', false, false], ['5', 'scr', true, false]])
+    const off = withParticipants(on.sections, [person({ presentation: shown('scr', 80) })], on.lastMid)
+    expect(off.sections.slice(2).map((s) => [s.mid, !!s.removed])).toEqual([['4', true], ['5', false]])
+    // On again with other sources: a new place, since the old one was another stream.
+    const again = withParticipants(off.sections, [person({ video: shown('cam', 90), presentation: shown('scr', 80) })], off.lastMid)
+    expect(again.sections.slice(2).map((s) => [s.mid, !!s.removed])).toEqual([['4', true], ['5', false], ['6', false]])
+    expect(again.lastMid).toBe(6)
+  })
+
+  it('takes no picture from somebody who may not show one, or who left', () => {
+    for (const p of [person({ video: shown('cam', 70), videoJoined: false }), person({ video: shown('cam', 70), left: true })]) {
+      expect(withParticipants(conference().sections, [p], 3).sections).toHaveLength(2)
+    }
+  })
+
+  it('asks the server for the pictures there are, by name', () => {
+    const { sections } = withParticipants(conference().sections, [person({ video: shown('cam', 70) })], 3)
+    expect(wanted(sections)).toEqual({ colibriClass: 'ReceiverVideoConstraints', defaultConstraints: { maxHeight: 0 }, constraints: { cam: { minHeight: 0, maxHeight: 720 } }, onStageEndpoints: ['cam'] })
+    expect(wanted(conference().sections)).toMatchObject({ constraints: {}, onStageEndpoints: [] })
+  })
+
+  it('offers them as streams the server sends, with both sources of each', () => {
+    const { sections } = withParticipants(conference().sections, [person({ video: shown('cam', 70) })], 3)
+    const sdp = buildSdp({ ...conference(), sections }, false)
+    const section = sdp.slice(sdp.indexOf('a=mid:4'))
+    expect(section).toContain('a=sendonly')
+    expect(section).toContain('a=ssrc-group:FID 70 71')
+    expect(section).toContain('a=ssrc:71 msid:cam cam')
+    expect(section).toContain('a=rtpmap:100 VP8/90000')
+  })
+
+  it("offers a screen in the server's own codecs, and answers it without a data channel", () => {
+    const offer = ['v=0', 's=-', 'm=video 9 UDP/TLS/RTP/SAVPF 96', 'a=mid:0', 'a=extmap:1 urn:x', 'a=sendrecv', 'a=rtcp-mux', 'a=rtpmap:96 VP8/90000', 'a=rtcp-fb:96 nack', 'a=ssrc-group:FID 5 6', 'a=ssrc:5 cname:x', ''].join('\r\n')
+    const sdp = withServerCodecs(offer, [{ id: 100, name: 'VP8', clockrate: 90000, channels: 0, 'rtcp-fbs': [{ type: 'nack', subtype: 'pli' }] }], [{ id: 4, uri: 'urn:y' }])
+    expect(sdp.split('\r\n')).toEqual(['v=0', 's=-', 'm=video 9 UDP/TLS/RTP/SAVPF 100', 'a=mid:0', 'a=sendrecv', 'a=rtcp-mux', 'a=rtpmap:100 VP8/90000', 'a=rtcp-fb:100 nack pli', 'a=extmap:4 urn:y', 'a=ssrc-group:FID 5 6', 'a=ssrc:5 cname:x', ''])
+    const answer = buildSdp({ ...conference(), sections: [{ userId: '', main: true, video: true, endpoint: '0', mid: '0', groups: [] }] }, true, true)
+    expect(answer).toContain('a=group:BUNDLE 0\n')
+    expect(answer).not.toContain('m=application')
+    expect(answer).toContain('a=recvonly')
   })
 })

@@ -285,7 +285,7 @@ function People({ group, busy, act }: { group: SteamChatGroup; busy: boolean; ac
                 {m.name}
               </span>
               <span className="small muted">{m.rankWord}</span>
-              {group.mayModerate && !own && (
+              {group.mayModerate && !own && m.steamid !== group.me && (
                 <>
                   <button type="button" className="button subtle small" disabled={busy} onClick={() => void act('mute', { steamid: m.steamid, seconds: 600 }).then(() => store.toast('info', `Muted ${m.name} for 10 minutes`))}>
                     Mute 10 min

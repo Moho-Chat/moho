@@ -1,6 +1,6 @@
 {
   "name": "moho",
-  "version": "1.6.5",
+  "version": "1.7.0",
   "description": "Unified desktop chat client for IRC, Discord, Sneedchat and Matrix",
   "author": "Salastil <salastil@cock.li>",
   "license": "GPL-3.0-or-later",
@@ -41,46 +41,50 @@
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.1",
     "@electron-toolkit/utils": "^3.0.0",
-    "@signalapp/ringrtc": "2.75.0",
+    "@signalapp/ringrtc": "2.79.0",
     "amazon-chime-sdk-js": "^3.33.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
     "@types/react": "^18.3.17",
     "@types/react-dom": "^18.3.5",
-    "@vitejs/plugin-react": "^4.3.4",
-    "electron": "^44.4.4",
-    "electron-builder": "^26.15.3",
-    "electron-vite": "^2.3.0",
-    "happy-dom": "^15.11.7",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^44.13.3",
+    "electron-builder": "27.0.0-alpha.18",
+    "electron-vite": "^6.0.0",
+    "esbuild": "^0.28.2",
+    "happy-dom": "^21.0.4",
     "hls.js": "^1.7.2",
     "livekit-client": "^2.22.2",
     "lottie-web": "^5.13.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "typescript": "^5.7.2",
-    "vite": "^5.4.11",
-    "vitest": "^2.1.9"
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
   },
   "build": {
     "appId": "com.salastil.moho",
     "productName": "moho",
-    "files": [
-      "out/**/*",
-      "!node_modules/@signalapp/ringrtc/scripts/**",
-      "!node_modules/@signalapp/ringrtc/build/darwin/**",
-      "!node_modules/@signalapp/ringrtc/build/*/libringrtc-arm64.node"
-    ],
-    "extraResources": [
-      {
-        "from": "nobilis/resources/sneedchat-smilies",
-        "to": "sneedchat-smilies"
-      },
-      {
-        "from": "resources/icons",
-        "to": "icons"
-      }
-    ],
+    "publish": null,
+    "fileOptions": {
+      "files": [
+        "out/**/*",
+        "!node_modules/@signalapp/ringrtc/scripts/**",
+        "!node_modules/@signalapp/ringrtc/build/darwin/**",
+        "!node_modules/@signalapp/ringrtc/build/*/libringrtc-arm64.node"
+      ],
+      "extraResources": [
+        {
+          "from": "nobilis/resources/sneedchat-smilies",
+          "to": "sneedchat-smilies"
+        },
+        {
+          "from": "resources/icons",
+          "to": "icons"
+        }
+      ]
+    },
     "linux": {
       "target": [
         "AppImage",
@@ -96,20 +100,21 @@
           "Comment": "Unified chat client for IRC, Discord, Sneedchat and Matrix"
         }
       },
-      "syncDesktopName": true,
-      "extraResources": [
-        {
-          "from": "nobilis/target/release/nobilis",
-          "to": "nobilis"
-        }
-      ],
-      "files": [
-        "out/**/*",
-        "!node_modules/@signalapp/ringrtc/scripts/**",
-        "!node_modules/@signalapp/ringrtc/build/darwin/**",
-        "!node_modules/@signalapp/ringrtc/build/*/libringrtc-arm64.node",
-        "!node_modules/@signalapp/ringrtc/build/win32/**"
-      ]
+      "fileOptions": {
+        "files": [
+          "out/**/*",
+          "!node_modules/@signalapp/ringrtc/scripts/**",
+          "!node_modules/@signalapp/ringrtc/build/darwin/**",
+          "!node_modules/@signalapp/ringrtc/build/*/libringrtc-arm64.node",
+          "!node_modules/@signalapp/ringrtc/build/win32/**"
+        ],
+        "extraResources": [
+          {
+            "from": "nobilis/target/release/nobilis",
+            "to": "nobilis"
+          }
+        ]
+      }
     },
     "win": {
       "target": [
@@ -121,19 +126,21 @@
         }
       ],
       "icon": "resources/icons/moho.png",
-      "extraResources": [
-        {
-          "from": "nobilis/target/release/nobilis.exe",
-          "to": "nobilis.exe"
-        }
-      ],
-      "files": [
-        "out/**/*",
-        "!node_modules/@signalapp/ringrtc/scripts/**",
-        "!node_modules/@signalapp/ringrtc/build/darwin/**",
-        "!node_modules/@signalapp/ringrtc/build/*/libringrtc-arm64.node",
-        "!node_modules/@signalapp/ringrtc/build/linux/**"
-      ]
+      "fileOptions": {
+        "files": [
+          "out/**/*",
+          "!node_modules/@signalapp/ringrtc/scripts/**",
+          "!node_modules/@signalapp/ringrtc/build/darwin/**",
+          "!node_modules/@signalapp/ringrtc/build/*/libringrtc-arm64.node",
+          "!node_modules/@signalapp/ringrtc/build/linux/**"
+        ],
+        "extraResources": [
+          {
+            "from": "nobilis/target/release/nobilis.exe",
+            "to": "nobilis.exe"
+          }
+        ]
+      }
     },
     "nsis": {
       "oneClick": false,
@@ -142,12 +149,18 @@
     },
     "artifactName": "${productName}-${env.MOHO_BUILD}.${ext}",
     "toolsets": {
-      "appimage": "1.0.3"
+      "appimage": "1.0.3",
+      "nsis": "0.0.0"
+    }
+  },
+  "overrides": {
+    "node-gyp": {
+      "tar": "^8.0.2"
     }
   },
   "allowScripts": {
-    "electron@44.4.4": true,
-    "esbuild@0.21.5": true,
-    "@signalapp/ringrtc@2.75.0": true
+    "electron@44.13.3": true,
+    "esbuild@0.28.2": true,
+    "@signalapp/ringrtc@2.79.0": true
   }
 }

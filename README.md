@@ -34,14 +34,14 @@ stream's chat going past at forty lines a minute you're able to be part of the c
 | **Twitch** | ✅ | ✅ | - | - | - | - | - | ✅ |
 | **Sneedchat** | ✅ | ✅* | ✅ | ✅* | - | - | - | ✅ |
 | **Steam** | ✅ | ✅ | ✅ | ✅ | ✅ | - | - | ✅ |
-| **Telegram** | ✅ | ✅ | ✅ | ✅ | ✅* | ❌* | ✅* | ✅ |
+| **Telegram** | ✅ | ✅ | ✅ | ✅ | ✅* | ✅* | ✅* | ✅ |
 | **Signal** | ✅ | ✅ | ✅ | ✅ | ✅* | ✅* | ✅ | ✅ |
 | **Fluxer** | ✅ | ✅ | ✅ | ✅ | ✅* | ✅* | - | ✅ |
 | **Stoat** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | - | ✅ |
 | **Mattermost** | ✅ | ✅ | ✅ | ✅ | ✅* | ✅* | - | ✅ |
 | **XMPP** | ✅ | ✅ | ✅ | ✅ | ✅* | ✅* | ✅ | ✅ |
 | **Rocket.Chat** | ✅ | ✅ | ✅ | ✅ | ✅* | ✅* | ✅ | ✅ |
-| **Google Chat** | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | - | ✅ |
+| **Google Chat** | ✅ | ✅ | ✅ | ✅ | ✅* | ✅* | - | ✅ |
 | **Slack** | ✅ | ✅ | ✅ | ✅ | ✅* | ✅* | - | ✅* |
 
 ✅ supported in moho  ·  ❌ the service has it and moho does not yet  ·  `-` the service has nothing of the kind
@@ -51,13 +51,14 @@ stream's chat going past at forty lines a minute you're able to be part of the c
 - **IRC reactions** are the IRCv3 `+draft/react` tag, offered only on networks that relay it, so they are not uniform across the ecosystem.
 - **Discord** chat is not end-to-end encrypted; its calls are.
 - **Sneedchat** direct messages are the site's side rooms, and reactions are the site's own set.
-- **Telegram** voice is its group voice chats, and encryption is its secret chats (one-to-one only). Its one-to-one calls and video are not built.
-- **Signal** calls are one-to-one; group calls are not built.
+- **Telegram** encryption is its secret chats and its one-to-one calls. Calls and voice chats are refused on an account routed through Tor, since their media would go around it.
+- **Signal** calls are Signal's own engine, RingRTC: one-to-one, in groups and by call link, with screen sharing. They are refused on an account routed through Tor, since their media would go around it.
 - **Fluxer** voice and video work in a community's voice channels and in direct messages; peer-to-peer calls are refused.
 - **XMPP** calls are refused on an account routed through Tor, since their media would go around it.
 - **Mattermost** calls are the Calls plugin's, where the server runs it: voice and screen sharing, no camera. An unlicensed server holds them in direct messages only.
 - **Slack** huddles are joined in moho, with camera and screen sharing; everybody's voice comes as one sound, so one person's volume cannot be set, and a huddle is refused on an account routed through Tor, since its media would go around it. Calls made with another app open in it. Slack's abuse checks may challenge a session used over Tor.
-- **Rocket.Chat** supports pure-Rust RSA-OAEP + AES-CBC/AES-GCM E2EE (with local scrollback search fallback for encrypted rooms), video-conference provider capabilities (Jitsi/BigBlueButton/Meet/Pexip) and native 1:1 WebRTC signaling.
+- **Google Chat** calls and huddles are Google Meet's, held in moho with camera and screen sharing; the voices come mixed, so one person's volume cannot be set, and a call is refused on an account routed through Tor or a proxy. They lean on Meet's own web page and stop working, saying so, when Google changes it.
+- **Rocket.Chat** supports pure-Rust RSA-OAEP + AES-CBC/AES-GCM E2EE (with local scrollback search fallback for encrypted rooms) and conference calls through the server's provider (Jitsi/BigBlueButton/Meet/Pexip): placed, rung, answered and joined from moho, held on the provider's page in your browser.
 
 Every protocol gets the same window, mentions inbox, search and per-account Tor or SOCKS5 routing.
 How much of each service's own feature set a protocol has is as far as its service lets a
@@ -105,7 +106,7 @@ npm install-scripts approve electron esbuild
 
 `npm run pack:win` is a Linux cross-build (and POSIX shell syntax, so it does not run from
 `cmd.exe` or PowerShell). To build the installer natively on Windows with MSVC, install
-[Rust](https://rustup.rs) (the MSVC toolchain), Node 22, git, Visual Studio or its Build Tools with
+[Rust](https://rustup.rs) (the MSVC toolchain), Node 22.12 or newer, git, Visual Studio or its Build Tools with
 the *Desktop development with C++* workload, and then:
 
 ```powershell

@@ -1,7 +1,7 @@
 import { MattermostCall } from '../lib/mattermostcall'
 import { SlackHuddle } from '../lib/slackhuddle'
 import type { SlackWorkspace } from '../lib/groups'
-import { GoogleMeetCall } from '../lib/googlemeetcall'
+import { GoogleMeetCall, type MeetKnock } from '../lib/googlemeetcall'
 import type {
   SignalCallState,
   SignalGroupCallState,
@@ -12,6 +12,8 @@ import type {
   BufferGroup,
   CustomEmoji,
   IncomingCall,
+  RocketChatCallOffer,
+  RocketChatCalling,
   DccTransfer,
   DiscordFriend,
   GoogleChatHuddle,
@@ -55,8 +57,11 @@ import { cameraKey, closeFeeds, feedFrame, streamKey as feedStreamKey } from '..
 import { DEFAULT_QUALITY, encodeSettings, sendCamera, shareScreen, type VideoQuality } from '../lib/discordscreen'
 import type { PopoutState } from '../../../shared/ipc'
 import { isNewerVersion } from '../lib/version'
+import { ask } from '../lib/ask'
 import { steamRoomIds, type SteamChatGroup } from '../lib/steamchat'
 import { SteamVoice, type SteamRing, type SteamVoicePhase, type SteamVoiceTarget } from '../lib/steamvoice'
+import { RocketChatCalls } from './rocketchatcalls'
+import { TelegramCall, type TelegramCallInfo } from '../lib/telegramcall'
 import { TelegramVoice, type TelegramVoiceParticipant, type TelegramVoicePhase } from '../lib/telegramvoice'
 
 /**
@@ -522,6 +527,12 @@ export interface ChatState {
     speakers: string[]
     forcedMute: boolean
   } | null
+  /** Each Telegram account's one-to-one call as its daemon last said, ringing or going, by account. */
+  telegramCalls: Record<string, TelegramCallInfo>
+  /** Which of them has its media in this window. */
+  telegramCallHere: { accountId: string; callId: string } | null
+  /** A call that has just ended and that Telegram asks to have rated. */
+  telegramRating: { accountId: string; callId: string; name: string } | null
   /** Whether each Telegram conversation has a voice chat going, as Telegram last said, by buffer. */
   telegramVoiceCalls: Record<string, boolean>
   /** A group somebody has asked to leave, waiting on the confirmation. */
@@ -794,6 +805,9 @@ export interface ChatState {
   stoatVoice: Record<string, StoatVoiceMember[]>
   /** Active Google Chat Huddles / Meet calls detected per buffer. */
   googleChatHuddles: Record<string, GoogleChatHuddle>
+  /** What each Rocket.Chat conversation's call button can do, and the calls ringing at the other end, by conversation. */
+  rocketchatOffers: Record<string, RocketChatCallOffer>
+  rocketchatCalling: Record<string, RocketChatCalling>
   activeCall: {
     accountId: string
     bufferId: string
@@ -809,6 +823,10 @@ export interface ChatState {
      * people. It decides what can be offered: a camera needs the server.
      */
     onServer: boolean
+    /** What a call that is not connected yet waits for, in words. */
+    note?: string
+    /** People asking to be let into a Google Meet call. */
+    knocks?: MeetKnock[]
   } | null
   /** Who each Matrix account has asked never to hear from. */
   ignoredByAccount: Record<string, string[]>
@@ -915,6 +933,9 @@ const INITIAL: ChatState = {
   steamRings: [],
   steamVoiceNow: null,
   telegramVoiceNow: null,
+  telegramCalls: {},
+  telegramCallHere: null,
+  telegramRating: null,
   telegramVoiceCalls: {},
   leaveRequest: null,
   incomingCalls: [],
@@ -993,6 +1014,8 @@ const INITIAL: ChatState = {
   eventCreate: null,
   stoatVoice: {},
   googleChatHuddles: {},
+  rocketchatOffers: {},
+  rocketchatCalling: {},
   activeCall: null,
   discordSharing: null,
   discordShareStream: null,
@@ -1286,6 +1309,11 @@ function xmppRequest(q: { jid: string; text: string; server?: string }): FriendR
   return { id: q.jid, name: q.jid, detail: parts.join(' · ') }
 }
 
+/** Whether an event is about this verification. The id alone does not say so: two accounts can hold the same one. */
+function isVerification(held: MatrixVerification | null, data: { accountId?: string; verificationId?: string }): boolean {
+  return !!held && held.accountId === data.accountId && held.verificationId === data.verificationId
+}
+
 export class ChatStore {
   private state: ChatState = INITIAL
   private listeners = new Set<() => void>()
@@ -1319,7 +1347,7 @@ export class ChatStore {
   /** Who is talking in a call this window is holding. */
   private levels = new Levels()
   /** The Stoat call this window is in, which is held on a media server like Element's. */
-  private stoatCall: { sfu: SfuCall | MattermostCall | GoogleMeetCall | SlackHuddle; bufferId: string; people: SfuParticipant[]; local: MediaStream | null } | null = null
+  private stoatCall: { sfu: SfuCall | MattermostCall | GoogleMeetCall | SlackHuddle | TelegramCall | TelegramVoice; bufferId: string; people: SfuParticipant[]; local: MediaStream | null } | null = null
   /**
    * The Discord screen share, while one is running.
    *
@@ -1958,6 +1986,16 @@ export class ChatStore {
     )
   }
 
+  /** A request to verify that came while another account's check was on screen. */
+  private verificationWaiting: MatrixVerification | null = null
+
+  /** Takes a verification off the screen, if it is the one there, and puts up the one that waited for it. */
+  private verificationOver(which: { accountId?: string; verificationId?: string }): void {
+    if (!isVerification(this.state.matrixVerification, which)) return
+    this.set({ matrixVerification: this.verificationWaiting })
+    this.verificationWaiting = null
+  }
+
   /**
    * Answers an invitation, from any service.
    *
@@ -2017,7 +2055,7 @@ export class ChatStore {
       return
     }
     this.set(this.withoutInvitation(invitation))
-    if (!accept && invitation.kind === 'verification') this.set({ matrixVerification: null })
+    if (!accept && invitation.kind === 'verification') this.verificationOver({ accountId, verificationId: id })
     // A Steam group is opened at its first room, which is not found by who it is with.
     if (steamGroupJoined && (await this.openSteamGroup(steamGroupJoined))) return
     // A verification continues in its own dialog once it is accepted, and that
@@ -2504,6 +2542,187 @@ export class ChatStore {
             }
           : null
     })
+    // On the stage as every call is, with the voices played by the chat itself.
+    const ours = this.stoatCall?.sfu === v
+    if (v.active && v.target) {
+      if (!ours) this.stoatCall = { sfu: v, bufferId: v.target.bufferId, people: [], local: null }
+      const call = this.stoatCall
+      if (!call) return
+      call.people = v.tiles()
+      call.local = v.local
+      this.set({
+        ...(ours ? {} : { callMinimized: false }),
+        activeCall: {
+          accountId: v.target.accountId,
+          bufferId: v.target.bufferId,
+          phase: v.phase === 'connected' ? 'connected' : 'connecting',
+          video: false,
+          muted: v.forcedMute || this.voiceSilenced(),
+          sharingScreen: v.sharingScreen,
+          cameraOn: v.cameraOn,
+          onServer: true
+        }
+      })
+    } else if (ours) {
+      this.stoatCall = null
+      this.levels.dispose()
+      this.set({ activeCall: null })
+    }
+  }
+
+  // --- Telegram's one-to-one calls --------------------------------------------------------------------------------
+  // The daemon has the call (backend/telegram/calls_flow.rs); the window that placed or answered it has the media.
+
+  /** Whether a call can be started here now; says why not. */
+  private freeToCall(): boolean {
+    if (!this.state.activeCall && !this.stoatCall) return true
+    this.toast('info', 'Leave the call you are in first')
+    return false
+  }
+
+  /** Calls the person a Telegram conversation is with. */
+  async callTelegram(bufferId: string, video: boolean): Promise<void> {
+    const buffer = this.state.buffers.find((b) => b.id === bufferId)
+    if (!buffer) return
+    // They are calling already: that is the call.
+    const ringing = this.state.telegramCalls[buffer.accountId]
+    if (ringing?.state === 'incoming' && ringing.bufferId === bufferId) return this.answerTelegramCall(buffer.accountId, video)
+    if (!this.freeToCall()) return
+    const waiting = { accountId: buffer.accountId, bufferId, phase: 'connecting' as const, video, muted: this.voiceSilenced(), sharingScreen: false, cameraOn: false, onServer: false }
+    this.set({ callMinimized: false, activeCall: waiting })
+    try {
+      const info = await window.moho.rpc<TelegramCallInfo>('telegramCall', { op: 'start', bufferId, video })
+      if (this.state.activeCall !== waiting) {
+        // Given up on before Telegram had even placed it.
+        void window.moho.rpc('telegramCall', { op: 'hangup', accountId: buffer.accountId, callId: info.id }).catch(() => {})
+        return
+      }
+      this.holdTelegramCall(buffer.accountId, info, video)
+    } catch (e) {
+      if (this.state.activeCall === waiting) this.set({ activeCall: null })
+      this.toast('error', (e as Error).message)
+    }
+  }
+
+  /** Picks up a Telegram call that is ringing, with or without this end's camera. */
+  async answerTelegramCall(accountId: string, video: boolean): Promise<void> {
+    const info = this.state.telegramCalls[accountId]
+    if (!info || info.state !== 'incoming' || !this.freeToCall()) return
+    // Held before Telegram is told, so nothing the other app says next is missed.
+    this.holdTelegramCall(accountId, { ...info, state: 'exchanging' }, video)
+    if (info.bufferId) void this.selectBuffer(info.bufferId, true)
+    try {
+      await window.moho.rpc('telegramCall', { op: 'answer', accountId, callId: info.id })
+    } catch (e) {
+      this.dropTelegramCall(info.id)
+      this.toast('error', (e as Error).message)
+    }
+  }
+
+  /** Turns a ringing Telegram call down. */
+  async declineTelegramCall(accountId: string): Promise<void> {
+    const info = this.state.telegramCalls[accountId]
+    if (!info) return
+    this.forgetTelegramCall(accountId)
+    await window.moho.rpc('telegramCall', { op: 'hangup', accountId, callId: info.id }).catch((e: Error) => this.toast('error', e.message))
+  }
+
+  private forgetTelegramCall(accountId: string): void {
+    const { [accountId]: _, ...rest } = this.state.telegramCalls
+    this.set({ telegramCalls: rest })
+  }
+
+  /** Rates the call that has just ended, or does not (null). */
+  async rateTelegramCall(rating: number | null, comment = ''): Promise<void> {
+    const asked = this.state.telegramRating
+    this.set({ telegramRating: null })
+    if (!asked || rating === null) return
+    await window.moho.rpc('telegramCall', { op: 'rate', accountId: asked.accountId, callId: asked.callId, rating, comment }).catch((e: Error) => this.toast('error', `Couldn't rate the call: ${e.message}`))
+  }
+
+  private holdTelegramCall(accountId: string, info: TelegramCallInfo, video: boolean): void {
+    const op = (op: string, more: Record<string, unknown> = {}): void => {
+      void window.moho.rpc('telegramCall', { op, accountId, callId: info.id, ...more }).catch(() => {})
+    }
+    const call = new TelegramCall(
+      info.id,
+      accountId,
+      { userId: info.userId, name: info.name },
+      {
+        say: (message) => op('signal', { message }),
+        onConnected: (connected) => {
+          if (this.stoatCall?.sfu !== call) return
+          if (connected) {
+            op('connected')
+            if (this.state.activeCall) this.set({ activeCall: { ...this.state.activeCall, phase: 'connected' } })
+          } else {
+            this.toast('error', 'The connection was lost, so the call ended')
+            op('hangup', { reason: 'disconnect' })
+            this.dropTelegramCall(info.id)
+          }
+        },
+        onChange: () => {
+          if (this.stoatCall?.sfu !== call) return
+          this.stoatCall.people = call.people()
+          this.stoatCall.local = call.local
+          const now = this.state.activeCall
+          if (now) this.set({ activeCall: { ...now, cameraOn: call.cameraOn, sharingScreen: call.sharingScreen } })
+        },
+        onError: (message) => this.toast('error', message)
+      }
+    )
+    this.stoatCall = { sfu: call, bufferId: info.bufferId ?? '', people: call.people(), local: null }
+    this.set({
+      callMinimized: false,
+      telegramCallHere: { accountId, callId: info.id },
+      activeCall: { accountId, bufferId: info.bufferId ?? '', phase: 'connecting', video, muted: this.voiceSilenced(), sharingScreen: false, cameraOn: false, onServer: false }
+    })
+    // What came before this had anywhere to go is the state now.
+    const known = this.state.telegramCalls[accountId]
+    this.telegramCallIs(accountId, known?.id === info.id && known.state !== 'incoming' ? known : info)
+  }
+
+  /** The daemon's word on a call. */
+  private telegramCallIs(accountId: string, info: TelegramCallInfo): void {
+    const call = this.stoatCall?.sfu
+    const here = call instanceof TelegramCall && call.callId === info.id && call.accountId === accountId ? call : null
+    if (info.state === 'ended') {
+      if (this.state.telegramCalls[accountId]?.id === info.id) this.forgetTelegramCall(accountId)
+      if (!here) return
+      this.dropTelegramCall(info.id)
+      if (info.words) this.toast('info', `${info.name}: ${info.words}`)
+      if (info.needsRating) this.set({ telegramRating: { accountId, callId: info.id, name: info.name } })
+      return
+    }
+    this.set({ telegramCalls: { ...this.state.telegramCalls, [accountId]: info } })
+    if (!here || !this.state.activeCall) return
+    if (info.state === 'ringing') this.set({ activeCall: { ...this.state.activeCall, phase: 'ringing' } })
+    if (info.state !== 'active') return
+    if (this.state.activeCall.phase === 'ringing') this.set({ activeCall: { ...this.state.activeCall, phase: 'connecting' } })
+    void here
+      .start({ outgoing: info.outgoing, video: this.state.activeCall.video, p2p: info.p2p, iceServers: info.iceServers, muted: this.voiceSilenced() })
+      .catch((e: Error) => {
+        this.toast('error', `The call did not connect: ${e.message}`)
+        void window.moho.rpc('telegramCall', { op: 'hangup', accountId, callId: info.id, reason: 'disconnect' }).catch(() => {})
+        this.dropTelegramCall(info.id)
+      })
+  }
+
+  /** Lets go of the media and the stage of a Telegram call. */
+  private dropTelegramCall(callId: string): void {
+    const call = this.stoatCall?.sfu
+    if (!(call instanceof TelegramCall) || call.callId !== callId) return
+    this.stoatCall = null
+    void call.leave()
+    this.levels.dispose()
+    this.forgetTelegramCall(call.accountId)
+    this.set({ activeCall: null, telegramCallHere: null })
+  }
+
+  private telegramCallEvent(data: { accountId: string; kind: string; call?: TelegramCallInfo; callId?: string; message?: unknown }): void {
+    if (data.kind === 'state' && data.call) this.telegramCallIs(data.accountId, data.call)
+    const call = this.stoatCall?.sfu
+    if (data.kind === 'signal' && call instanceof TelegramCall && call.callId === data.callId) call.receive(data.message as never)
   }
 
   private telegramVoice: TelegramVoice = new TelegramVoice({
@@ -2516,7 +2735,7 @@ export class ChatStore {
   /** Joins a Telegram group's or channel's voice chat, as it is now. */
   async joinTelegramVoice(bufferId: string): Promise<void> {
     const buffer = this.state.buffers.find((b) => b.id === bufferId)
-    if (!buffer) return
+    if (!buffer || !this.freeToCall()) return
     try {
       const info = await window.moho.rpc<{ active: boolean; call?: string; title?: string; participants?: TelegramVoiceParticipant[] }>('telegramVoice', { op: 'info', bufferId })
       if (!info.active || !info.call) {
@@ -2594,6 +2813,10 @@ export class ChatStore {
       // A window opened while a transfer is already running should show it,
       // not start from empty and only notice the next one.
       this.set({ transfers: await window.moho.rpc<DccTransfer[]>('listTransfers') })
+      for (const { id } of this.state.accounts.filter((a) => a.service === 'telegram')) {
+        const call = await window.moho.rpc<TelegramCallInfo | null>('telegramCall', { op: 'current', accountId: id })
+        if (call?.state === 'incoming') this.telegramCallIs(id, call)
+      }
     } catch {
       // An older daemon has no such method; no calls is the honest answer.
       this.set({ incomingCalls: [] })
@@ -2636,14 +2859,23 @@ export class ChatStore {
   }
 
   /** Answers a ringing call, and opens the conversation it is in. */
-  async acceptCall(bufferId: string): Promise<void> {
+  async acceptCall(bufferId: string, camera = false): Promise<void> {
+    if (bufferId.startsWith('rocketchat:')) {
+      const call = this.callFor(bufferId)
+      // Rings on while the person is asked about leaving Tor or the proxy, and if they would rather not. The daemon stops
+      // it in every window once it is answered.
+      if (await this.rocketchatCalls.answer(call, camera)) await this.selectBuffer(bufferId, true)
+      return
+    }
     // Optimistic: the ringing stops the instant it is answered, rather than a
     // round trip later with the ringtone still going.
     this.setRinging({ ...this.callFor(bufferId), ringing: false })
     // A Stoat or Fluxer call is answered by joining it on its media server.
     if (this.onMediaServer(bufferId)) {
       await this.selectBuffer(bufferId, true)
-      await this.joinStoatCall(bufferId, false)
+      // Joined and never begun: a Google Chat call that ended as it was answered is not to ring the caller back.
+      if (bufferId.startsWith('googlechat:')) await this.joinGoogleChatHuddle(bufferId)
+      else await this.joinStoatCall(bufferId, false)
       return
     }
     try {
@@ -2667,12 +2899,30 @@ export class ChatStore {
       return
     }
     try {
-      if (bufferId.startsWith('mattermost:')) await window.moho.rpc('mattermost', { action: 'callDecline', bufferId })
+      // Google Chat has no turning down either; the daemon stops the ringing for every window.
+      if (bufferId.startsWith('googlechat:')) await window.moho.rpc('googlechat', { action: 'silenceHuddle', bufferId })
+      else if (bufferId.startsWith('mattermost:')) await window.moho.rpc('mattermost', { action: 'callDecline', bufferId })
+      else if (bufferId.startsWith('rocketchat:')) await this.rocketchatCalls.decline(call)
       else await window.moho.rpc(this.onMediaServer(bufferId) ? 'declineStoatCall' : 'declineCall', { bufferId })
     } catch (e) {
       this.toast('error', `Couldn't decline: ${(e as Error).message}`)
     }
   }
+
+  /** Rocket.Chat's conference calls, held in the browser. */
+  readonly rocketchatCalls = new RocketChatCalls({
+    rpc: (method, params) => ask(method, params),
+    open: (url) => void window.moho.openExternal(url),
+    confirm: (question) => window.confirm(question),
+    toast: (kind, text) => this.toast(kind, text),
+    account: (id) => this.state.accounts.find((a) => a.id === id),
+    buffer: (id) => this.state.buffers.find((b) => b.id === id),
+    tunnelAll: () => this.state.tunnelAll,
+    offers: () => this.state.rocketchatOffers,
+    setOffers: (rocketchatOffers) => this.set({ rocketchatOffers }),
+    calling: () => this.state.rocketchatCalling,
+    setCalling: (rocketchatCalling) => this.set({ rocketchatCalling })
+  })
 
   private signalCallsProbed = false
 
@@ -4053,6 +4303,11 @@ export class ChatStore {
         .catch((e: Error) => this.toast('error', e.message))
       return
     }
+    // A group message that missed somebody: sent again to them alone. The line itself then says how it went.
+    if (this.accountFor(bufferId)?.service === 'signal' && customId === 'signal:sendagain') {
+      void ask('signalSendAgain', { bufferId, messageId }).catch((e: Error) => this.toast('error', e.message))
+      return
+    }
     if (this.accountFor(bufferId)?.service === 'signal' && customId === 'signal:viewonce') {
       const from = this.state.messagesByBuffer[bufferId]?.find((m) => m.id === messageId)?.from ?? ''
       void window.moho
@@ -4222,6 +4477,10 @@ export class ChatStore {
       await this.joinOwnCall(bufferId, video)
       return
     }
+    if (account?.service === 'googlechat') {
+      await this.startGoogleChatHuddle(bufferId, video)
+      return
+    }
     if (!account || (account.service !== 'stoat' && account.service !== 'fluxer')) return
     if (this.state.activeCall || this.stoatCall) {
       this.toast('info', 'Leave the call you are in first')
@@ -4343,120 +4602,119 @@ export class ChatStore {
     }
   }
 
-  /** Joins a Google Meet / Huddle URL inside moho's own CallStage (never opening the Meet website). */
-  async joinGoogleMeetCall(bufferId: string, url: string, accountId?: string, video = false): Promise<void> {
-    const buffer = this.state.buffers.find((b) => b.id === bufferId)
-    const acctId = accountId ?? buffer?.accountId
-    const account = acctId ? this.state.accounts.find((a) => a.id === acctId) : undefined
-    if (account?.useTor) {
-      this.toast('error', 'Calls are disabled while this account is routed through Tor.')
+  /**
+   * Holds a Google Meet call in moho's own call view (never opening the Meet website).
+   *
+   * `way` finds the meeting, once the view is up: asking Google takes a moment, and a button that shows nothing for that
+   * moment looks like one that did nothing. `accountId` is the Google Chat account to be in the call as, if any.
+   */
+  private async holdMeetCall(bufferId: string, accountId: string | undefined, video: boolean, way: () => Promise<string>): Promise<void> {
+    const from = this.state.buffers.find((b) => b.id === bufferId)?.accountId
+    // Said here at once; the daemon is what refuses.
+    if (this.state.tunnelAll || this.state.accounts.some((a) => (a.id === accountId || a.id === from) && a.useTor)) {
+      this.toast('error', 'Calls are off for this account because it goes through Tor: a call would go around Tor and show your real IP address')
       return
     }
     if (this.state.activeCall || this.stoatCall) {
       this.toast('info', 'Leave the call you are in first')
       return
     }
-    const callBufferId = buffer?.id || bufferId || (acctId ? this.state.buffers.find((b) => b.accountId === acctId)?.id : '') || ''
     this.set({
       callMinimized: false,
-      activeCall: {
-        accountId: acctId ?? 'googlechat',
-        bufferId: callBufferId,
-        phase: 'connecting',
-        video,
-        muted: this.voiceSilenced(),
-        sharingScreen: false,
-        cameraOn: video,
-        onServer: true
-      }
+      callReactions: [],
+      callCaptions: [],
+      callCaptionsOn: false,
+      activeCall: { accountId: accountId ?? from ?? 'googlechat', bufferId, phase: 'connecting', video, muted: this.voiceSilenced(), sharingScreen: false, cameraOn: video, onServer: true }
     })
-    let wasConnected = false
-    const call = new GoogleMeetCall({
+    const now = (more: Partial<NonNullable<ChatState['activeCall']>>): void => {
+      if (this.stoatCall?.sfu === call && this.state.activeCall) this.set({ activeCall: { ...this.state.activeCall, ...more } })
+    }
+    const over = (): void => {
+      void call.leave().catch(() => {})
+      if (this.stoatCall?.sfu !== call) return
+      this.leftMeetCall()
+      this.stoatCall = null
+      this.levels.dispose()
+      this.set({ activeCall: null })
+    }
+    const call: GoogleMeetCall = new GoogleMeetCall({
       onParticipants: (people) => {
         if (this.stoatCall?.sfu === call) this.stoatCall.people = people
         this.set({})
       },
-      onConnected: (connected) => {
-        if (this.stoatCall?.sfu !== call) return
-        if (connected) wasConnected = true
-        if (!connected && (wasConnected || this.state.activeCall?.bufferId === callBufferId)) {
-          void call.leave().catch(() => {})
-          this.stoatCall = null
-          this.levels.dispose()
-          this.set({ activeCall: null })
-          return
-        }
-        if (this.state.activeCall) {
-          this.set({ activeCall: { ...this.state.activeCall, phase: connected ? 'connected' : 'connecting' } })
-        }
+      onConnected: (connected) => (connected ? now({ phase: 'connected' }) : over()),
+      onError: (message) => this.toast('error', message),
+      onNotice: (message) => this.toast('info', message),
+      onWaiting: (why) => now({ note: why ?? undefined }),
+      onKnocks: (knocks) => now({ knocks }),
+      onMuted: () => {
+        void this.setVoiceMuted({ micMuted: true })
+        this.toast('info', 'Somebody in the call muted you')
       },
-      onError: (message) => this.toast('error', message)
+      onScreenStopped: () => now({ sharingScreen: false })
     })
-    this.stoatCall = { sfu: call, bufferId: callBufferId, people: [], local: null }
+    this.stoatCall = { sfu: call, bufferId, people: [], local: null }
     try {
-      await call.join(url, acctId, video, this.voiceSilenced())
+      const url = await way()
+      // Hung up while Google was being asked.
+      if (this.stoatCall?.sfu !== call) return
+      await call.join(url, { accountId, fromAccountId: from, name: this.ownNameIn(bufferId) }, video, this.voiceSilenced())
       if (this.stoatCall?.sfu === call) this.stoatCall.local = call.local
-      const current = this.state.activeCall as ChatState['activeCall']
-      if (current) this.set({ activeCall: { ...current, cameraOn: call.cameraOn } })
+      now({ cameraOn: call.cameraOn })
     } catch (e) {
-      void call.leave().catch(() => {})
-      if (this.stoatCall?.sfu === call) this.stoatCall = null
-      this.set({ activeCall: null })
-      this.toast('error', `Couldn't join Google Meet: ${(e as Error).message}`)
+      const wanted = this.stoatCall?.sfu === call
+      over()
+      if (wanted) this.toast('error', `Couldn't join the call: ${(e as Error).message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '')}`)
     }
   }
 
-  /** Starts a Google Chat Huddle / Meet call in a DM or Space and joins it in moho's CallStage. */
+  /**
+   * The call in a Google Chat conversation is being left: with nobody else in it, it is over, which Google Chat says of
+   * no call that is only a link. Its banner would else stand for hours, and the next call would join an empty one. So
+   * is one Meet no longer knows.
+   */
+  private leftMeetCall(): void {
+    const held = this.stoatCall
+    if (!(held?.sfu instanceof GoogleMeetCall)) return
+    const huddle = this.state.googleChatHuddles[held.bufferId]
+    if (!huddle || held.sfu.url !== huddle.meetingUrl) return
+    const alone = this.state.activeCall?.phase === 'connected' && !huddle.stated && held.people.every((p) => p.soundOnly)
+    if (alone || held.sfu.missing) void this.dismissGoogleChatHuddle(held.bufferId)
+  }
+
+  /** Joins the Google Meet call at an address, as the given Google Chat account or as a guest. */
+  async joinGoogleMeetCall(bufferId: string, url: string, accountId?: string, video = false): Promise<void> {
+    const as = accountId?.startsWith('googlechat:') ? accountId : undefined
+    const at = bufferId || (as ? this.state.buffers.find((b) => b.accountId === as)?.id : '') || ''
+    await this.holdMeetCall(at, as, video, async () => url)
+  }
+
+  /** Calls in a Google Chat conversation: joins the call or huddle going on there, or starts one and says so in it. */
   async startGoogleChatHuddle(bufferId: string, video = false): Promise<void> {
-    const buffer = this.state.buffers.find((b) => b.id === bufferId)
-    if (!buffer || !buffer.accountId.startsWith('googlechat:')) return
-    const account = this.state.accounts.find((a) => a.id === buffer.accountId)
-    if (account?.useTor) {
-      this.toast('error', 'Huddles are disabled while this account is routed through Tor.')
-      return
-    }
-    try {
-      const r = await window.moho.rpc<{ ok: boolean; huddle?: GoogleChatHuddle }>('googlechat', {
-        action: 'startHuddle',
-        accountId: buffer.accountId,
-        bufferId
-      })
-      if (r.huddle) {
-        this.set({ googleChatHuddles: { ...this.state.googleChatHuddles, [bufferId]: r.huddle } })
-        if (r.huddle.meetingUrl) {
-          await this.joinGoogleMeetCall(bufferId, r.huddle.meetingUrl, buffer.accountId, video)
-        }
-      }
-    } catch (e) {
-      this.toast('error', `Couldn't start Huddle: ${(e as Error).message}`)
-    }
+    const accountId = this.state.buffers.find((b) => b.id === bufferId)?.accountId
+    if (!accountId?.startsWith('googlechat:')) return
+    await this.holdMeetCall(bufferId, accountId, video, async () => {
+      const r = await window.moho.rpc<{ huddle?: GoogleChatHuddle }>('googlechat', { action: 'startHuddle', accountId, bufferId })
+      if (!r.huddle?.meetingUrl) throw new Error('Google Chat did not say where the call is')
+      this.set({ googleChatHuddles: { ...this.state.googleChatHuddles, [bufferId]: r.huddle } })
+      return r.huddle.meetingUrl
+    })
   }
 
-  /** Joins an active Google Chat Huddle in a DM or Space inside moho's CallStage. */
+  /** Joins the call or huddle going on in a Google Chat conversation. */
   async joinGoogleChatHuddle(bufferId: string, video = false): Promise<void> {
-    const buffer = this.state.buffers.find((b) => b.id === bufferId)
-    if (!buffer || !buffer.accountId.startsWith('googlechat:')) return
-    const account = this.state.accounts.find((a) => a.id === buffer.accountId)
-    if (account?.useTor) {
-      this.toast('error', 'Huddles are disabled while this account is routed through Tor.')
-      return
-    }
-    try {
-      const r = await window.moho.rpc<{ ok: boolean; url?: string; huddle?: GoogleChatHuddle }>('googlechat', {
-        action: 'joinHuddle',
-        accountId: buffer.accountId,
-        bufferId
-      })
-      if (r.huddle) {
-        this.set({ googleChatHuddles: { ...this.state.googleChatHuddles, [bufferId]: r.huddle } })
-      }
-      const url = r.url || r.huddle?.meetingUrl || this.state.googleChatHuddles[bufferId]?.meetingUrl
-      if (url) {
-        await this.joinGoogleMeetCall(bufferId, url, buffer.accountId, video)
-      }
-    } catch (e) {
-      this.toast('error', `Couldn't join Huddle: ${(e as Error).message}`)
-    }
+    const accountId = this.state.buffers.find((b) => b.id === bufferId)?.accountId
+    if (!accountId?.startsWith('googlechat:')) return
+    await this.holdMeetCall(bufferId, accountId, video, async () => {
+      const r = await window.moho.rpc<{ url?: string }>('googlechat', { action: 'joinHuddle', accountId, bufferId })
+      if (!r.url) throw new Error('that call is over')
+      return r.url
+    })
+  }
+
+  /** Lets somebody into the Google Meet call who asks to be, or turns them away. */
+  answerMeetKnock(id: string, letIn: boolean): void {
+    if (this.stoatCall?.sfu instanceof GoogleMeetCall) this.stoatCall.sfu.admit(id, letIn)
   }
 
   /** Dismisses an active Google Chat Huddle banner for this conversation. */
@@ -4488,20 +4746,34 @@ export class ChatStore {
 
   /** Somebody's name in a Stoat, Mattermost, or Google Meet call. */
   private stoatCallName(bufferId: string, userId: string): string {
+    const telegram = this.stoatCall?.sfu
+    if (telegram instanceof TelegramCall || telegram instanceof TelegramVoice) return telegram.nameFor(userId) ?? 'Somebody'
     if (this.stoatCall?.sfu instanceof GoogleMeetCall) {
-      return this.stoatCall.sfu.nameFor(userId) ?? this.state.googleChatHuddles[bufferId]?.starterName ?? 'Participant'
+      return this.stoatCall.sfu.nameFor(userId)
     }
     return this.state.stoatVoice[bufferId]?.find((m) => m.userId === userId)?.name ?? this.matrixDisplayName(bufferId, userId)
   }
 
   hangUpMatrixCall(): void {
+    if (this.stoatCall?.sfu instanceof TelegramCall) {
+      const { accountId, callId } = this.stoatCall.sfu
+      this.dropTelegramCall(callId)
+      void window.moho.rpc('telegramCall', { op: 'hangup', accountId, callId }).catch(() => {})
+      return
+    }
     if (this.stoatCall) {
       const call = this.stoatCall
+      this.leftMeetCall()
       this.stoatCall = null
       void call.sfu.leave().catch(() => {})
       // Fluxer keeps the voice connection until it is told it is over.
       if (call.bufferId.startsWith('fluxer:')) void window.moho.rpc('leaveFluxerCall', { bufferId: call.bufferId }).catch(() => {})
       this.levels.dispose()
+      this.set({ activeCall: null })
+      return
+    }
+    // A Telegram call given up on while Telegram was still being asked to place it.
+    if (this.state.activeCall?.accountId.startsWith('telegram:')) {
       this.set({ activeCall: null })
       return
     }
@@ -4677,6 +4949,7 @@ export class ChatStore {
           label: this.stoatCallName(stoat.bufferId, person.userId),
           stream: person.stream,
           hasVideo: person.hasVideo,
+          muted: person.muted,
           soundOnly: person.soundOnly,
           speaking: person.speaking ?? this.levels.speaking(person.key)
         })
@@ -5100,6 +5373,9 @@ export class ChatStore {
         // A voice chat starting or ending where nobody here is in one: the header's button reads it again.
         if ((data as { kind?: string }).kind === 'call') this.set({ telegramVoiceCalls: { ...this.state.telegramVoiceCalls, [String((data as { data: { bufferId?: string } }).data.bufferId ?? '')]: !!(data as { data: { active?: boolean } }).data.active } })
         break
+      case 'telegramCall':
+        this.telegramCallEvent(data as never)
+        break
       // Removed from a Steam group by somebody else.
       case 'steamGroupRemoved':
         this.toast('error', `You were ${data.how} ${data.name}`)
@@ -5157,6 +5433,9 @@ export class ChatStore {
           // A thumbnail landing or links being re-signed carries attachments
           // only - no body, no embeds - so those must not be blanked out.
           body: data.body ?? m.body,
+          // The styled text is drawn in place of the plain: an edit that brings new words takes the old styles with it,
+          // or the message went on showing what it said before.
+          html: data.html !== undefined ? (data.html ?? undefined) : data.body !== undefined && data.body !== m.body ? undefined : m.html,
           edited: m.edited || !!data.edited,
           editedTs: data.editedTs ?? m.editedTs,
           embeds: data.embeds ?? m.embeds ?? [],
@@ -5304,6 +5583,22 @@ export class ChatStore {
             b.id === data.bufferId ? { ...b, unread: 0, highlight: false, mentions: 0, markedUnread: false } : b
           )
         })
+        break
+
+      // Read up to here in another client (IRC's shared read marker). What came after it stays unread.
+      case 'readMarker':
+        this.set({
+          buffers: this.state.buffers.map((b) =>
+            b.id === data.bufferId && typeof data.ts === 'number' && (b.lastActivityTs ?? 0) <= data.ts
+              ? { ...b, unread: 0, highlight: false, mentions: 0, markedUnread: false }
+              : b
+          )
+        })
+        break
+
+      // The page a Mattermost command answers with.
+      case 'openUrl':
+        if (typeof data.url === 'string' && data.url) void window.moho.openExternal(data.url)
         break
 
       // Somebody left this room unread, here or on another client.
@@ -5754,18 +6049,21 @@ export class ChatStore {
       // handled this, so a request arriving from another session - or from
       // another person, now that those reach here at all - was recorded by
       // the daemon and shown nowhere.
-      case 'matrixVerificationIncoming':
-        this.set({
-          matrixVerification: {
-            accountId: data.accountId,
-            verificationId: data.verificationId,
-            state: 'requested',
-            incoming: true,
-            otherUser: data.fromUser,
-            otherDevice: data.fromDevice,
-            isSelf: data.isSelf
-          }
-        })
+      case 'matrixVerificationIncoming': {
+        const asked: MatrixVerification = {
+          accountId: data.accountId,
+          verificationId: data.verificationId,
+          state: 'requested',
+          incoming: true,
+          otherUser: data.fromUser,
+          otherDevice: data.fromDevice,
+          isSelf: data.isSelf
+        }
+        // Not in front of a check that is on screen: it is offered when that one is over. (The daemon holds one back
+        // within an account; this is the same between accounts.)
+        const running = this.state.matrixVerification
+        if (running && !running.incoming && running.state !== 'done' && !isVerification(running, data)) this.verificationWaiting = asked
+        else this.set({ matrixVerification: asked })
         this.toast(
           'info',
           data.isSelf === false
@@ -5773,39 +6071,45 @@ export class ChatStore {
             : 'Another of your sessions wants to verify'
         )
         break
+      }
 
       // Both of these only happen once the request has been accepted, so
       // neither can still be waiting on the Invitations tile - and neither
       // carries the flag itself, so without clearing it here a push that
       // beat the accept call's reply left the check hidden for good.
+      //
+      // Added to what is held only where it is the same verification. Emoji
+      // of one under the id of another would have "They match" vouch for
+      // whoever the second one is with.
       case 'matrixVerificationStatus':
-        this.set({
-          matrixVerification: { ...(this.state.matrixVerification || {}), ...data, incoming: false }
-        })
-        break
-      case 'matrixVerificationEmoji':
+      case 'matrixVerificationEmoji': {
+        const held = this.state.matrixVerification
         this.set({
           matrixVerification: {
-            ...(this.state.matrixVerification || {}),
+            ...(isVerification(held, data) ? held : {}),
             ...data,
             incoming: false,
-            state: 'emoji'
+            ...(event === 'matrixVerificationEmoji' ? { state: 'emoji' } : {})
           }
         })
         break
-      case 'matrixVerificationResult':
+      }
+      case 'matrixVerificationResult': {
+        const shown = isVerification(this.state.matrixVerification, data)
+        if (this.verificationWaiting && isVerification(this.verificationWaiting, data)) this.verificationWaiting = null
         if (data.success) {
           this.toast('info', 'Session verified')
-          this.set({ matrixVerification: { ...data, state: 'done' } })
+          if (shown) this.set({ matrixVerification: { ...data, state: 'done' } })
           // Clear the banner shortly after, once the panel has reacted to
           // "done" by refetching the (now verified) device list.
-          setTimeout(() => this.set({ matrixVerification: null }), 1500)
+          if (shown) setTimeout(() => this.verificationOver(data), 1500)
         } else {
           this.toast('error', `Verification failed: ${data.error || 'cancelled'}`)
-          this.set({ matrixVerification: null })
+          this.verificationOver(data)
         }
         void this.refreshAccounts()
         break
+      }
 
       // Stoat says who has asked an account to be their friend, whenever that changes.
       case 'stoatFriendRequests': {
@@ -5861,6 +6165,9 @@ export class ChatStore {
       }
 
       // Active Google Chat Huddle / Meet call state per conversation.
+      case 'rocketchatCall':
+        this.rocketchatCalls.told(data as Parameters<RocketChatCalls['told']>[0])
+        break
       case 'googlechatHuddle': {
         const bufId = data.bufferId as string
         const huddle = (data.huddle ?? null) as GoogleChatHuddle | null
@@ -7084,9 +7391,10 @@ export class ChatStore {
     }
   }
 
-  async deleteMessage(bufferId: string, messageId: string): Promise<void> {
+  /** `forEveryone` false takes it from this computer alone, where the service can (Signal, Telegram). */
+  async deleteMessage(bufferId: string, messageId: string, forEveryone = true): Promise<void> {
     try {
-      await window.moho.rpc('deleteMessage', { bufferId, messageId })
+      await window.moho.rpc('deleteMessage', { bufferId, messageId, ...(forEveryone ? {} : { forEveryone }) })
     } catch (e) {
       this.toast('error', `Delete failed: ${(e as Error).message}`)
     }

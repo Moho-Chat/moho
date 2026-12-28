@@ -1,6 +1,7 @@
 import { isDeepLink } from '../../../shared/deeplink'
 import { SneedchatInvite } from './SneedchatInvite'
 import { steamRoomIds } from '../lib/steamchat'
+import { signalDeletesHereOnly } from '../lib/signaldelete'
 import { isRoomEvent } from '../lib/searchmarks'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -14,7 +15,7 @@ import { ContextMenu, useContextMenu, type MenuEntry } from './ContextMenu'
 import { MediaEmbed } from './MediaEmbed'
 import { LinkCard } from './LinkCard'
 import { isPlainEmoji } from '../lib/recents'
-import { KickEventCard, NotificationCard, isKickEvent } from './KickEventCard'
+import { CallCard, KickEventCard, NotificationCard, isKickEvent } from './KickEventCard'
 import { InviteCard } from './InviteCard'
 import { COMMON_EMOJI, EmojiPicker, readRecent, type StickerEntry } from './EmojiPicker'
 import { isLocalIrcId, reactionLabel, reactorsSentence, sneedchatReactionOf, serviceEmojiOf } from '../lib/reactions'
@@ -500,6 +501,11 @@ function MessageRowBody({
   // messages; IRC has no such concept.
   const canEditDelete =
     !!message.isOwn && (service === 'discord' || service === 'sneedchat' || service === 'matrix' || service === 'telegram' || service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'googlechat' || service === 'slack' || service === 'xmpp' || service === 'signal')
+  // Read when it is shown and again when it is pressed: a day may pass over an open menu.
+  const deletesHereOnly = (): boolean =>
+    service === 'signal' &&
+    signalDeletesHereOnly(message, store.getSnapshot().buffers.find((b) => b.id === bufferId)?.remoteId, Date.now())
+  const deleteOwn = (): void => void store.deleteMessage(bufferId, message.id, !deletesHereOnly())
   const beginEdit = (): void => {
     setDraft(message.body)
     setEditing(true)
@@ -547,6 +553,7 @@ function MessageRowBody({
   const kickEvent = (message.embeds ?? []).find(isKickEvent)
   // Any other line the service wrote rather than somebody saying it - a join, a topic, a notice - is drawn as the
   // same card the events are, whatever protocol it came from (see ARCHITECTURE.md, "Notifications are cards").
+  const callEmbed = (message.embeds ?? []).find((e) => e.kind === 'call')
   const systemCard = isSystem && !kickEvent && !!message.body
   // Both of the modes that draw an avatar column. Bubbles is otherwise
   // nothing like comfy, but it wants the same picture beside the same first
@@ -885,10 +892,10 @@ function MessageRowBody({
             }
           },
           {
-            label: 'Delete',
+            label: deletesHereOnly() ? 'Delete on this computer' : 'Delete',
             icon: 'delete',
             danger: true,
-            onClick: () => void store.deleteMessage(bufferId, message.id)
+            onClick: deleteOwn
           }
         ] as MenuEntry[])
       : []),
@@ -1461,12 +1468,14 @@ function MessageRowBody({
               />
               {askDelete ? (
                 <div className="message-edit-hint small">
-                  <span>Nothing left. Delete the message instead?</span>
+                  <span>
+                    {deletesHereOnly() ? 'Nothing left. Delete the message on this computer instead?' : 'Nothing left. Delete the message instead?'}
+                  </span>
                   <button
                     type="button"
                     className="link-button danger-text"
                     onClick={() => {
-                      void store.deleteMessage(bufferId, message.id)
+                      deleteOwn()
                       setAskDelete(false)
                       setEditing(false)
                     }}
@@ -1496,6 +1505,8 @@ function MessageRowBody({
             </div>
           ) : kickEvent ? (
             <KickEventCard embed={kickEvent} bufferId={bufferId} />
+          ) : callEmbed ? (
+            <CallCard embed={callEmbed} bufferId={bufferId} />
           ) : systemCard && isRoomEvent(message) ? (
             // Somebody coming or going is the least of what a room says: one quiet line, not a plate as
             // heavy as a message (#339).
@@ -1524,7 +1535,7 @@ function MessageRowBody({
           ))}
 
           {(message.embeds || []).map((embed, i) =>
-            embed.kind === 'gif' || isKickEvent(embed) ? null : embed.kind === 'invite' ? (
+            embed.kind === 'gif' || embed.kind === 'call' || isKickEvent(embed) ? null : embed.kind === 'invite' ? (
               <InviteCard key={`e${i}`} embed={embed} accountId={store.accountFor(bufferId)?.id ?? ''} />
             ) : embed.kind === 'meet' || embed.provider === 'Google Meet' ? (
               <div key={`e${i}`} className="invite-card meet-card selectable">
@@ -1554,31 +1565,34 @@ function MessageRowBody({
                       <Icon name="content_copy" size={16} />
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="icon-button"
-                    title="Join with video"
-                    disabled={!(embed.cta?.url ?? embed.url)}
-                    onClick={() => {
-                      const link = embed.cta?.url ?? embed.url
-                      const acctId = store.getSnapshot().buffers.find((b) => b.id === bufferId)?.accountId
-                      if (link) void store.joinGoogleMeetCall(bufferId, link, acctId, true)
-                    }}
-                  >
-                    <Icon name="videocam" size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    className="button primary invite-card-join"
-                    disabled={!(embed.cta?.url ?? embed.url)}
-                    onClick={() => {
-                      const link = embed.cta?.url ?? embed.url
-                      const acctId = store.getSnapshot().buffers.find((b) => b.id === bufferId)?.accountId
-                      if (link) void store.joinGoogleMeetCall(bufferId, link, acctId, false)
-                    }}
-                  >
-                    {embed.cta?.label || 'Join'}
-                  </button>
+                  {/* A call that is over has nowhere to go. */}
+                  {(embed.cta?.url ?? embed.url) && (
+                    <>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        title="Join with video"
+                        onClick={() => {
+                          const link = embed.cta?.url ?? embed.url
+                          const acctId = store.getSnapshot().buffers.find((b) => b.id === bufferId)?.accountId
+                          if (link) void store.joinGoogleMeetCall(bufferId, link, acctId, true)
+                        }}
+                      >
+                        <Icon name="videocam" size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className="button primary invite-card-join"
+                        onClick={() => {
+                          const link = embed.cta?.url ?? embed.url
+                          const acctId = store.getSnapshot().buffers.find((b) => b.id === bufferId)?.accountId
+                          if (link) void store.joinGoogleMeetCall(bufferId, link, acctId, false)
+                        }}
+                      >
+                        {embed.cta?.label || 'Join'}
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             ) : service === 'telegram' ? (

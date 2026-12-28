@@ -49,6 +49,31 @@ export function GoogleChatAccountTools({ account }: { account: Account }): JSX.E
     }
   }
 
+  // The status as Google has it: the fields begun empty would clear it at the first Save.
+  const [known, setKnown] = useState(false)
+  useEffect(() => {
+    setKnown(false)
+    if (!connected) return
+    let gone = false
+    void call<{ text: string; emoji: string; dnd: boolean }>('ownStatus')
+      .then((s) => {
+        if (gone) return
+        setStatusText(s.text)
+        setStatusEmoji(s.emoji)
+        setDnd(s.dnd)
+        setKnown(true)
+      })
+      .catch((e: Error) => {
+        if (gone) return
+        setNote(`Couldn't read your status: ${e.message}`)
+        setKnown(true)
+      })
+    return () => {
+      gone = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account.id, connected])
+
   useEffect(() => {
     void loadInvites()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -78,7 +103,7 @@ export function GoogleChatAccountTools({ account }: { account: Account }): JSX.E
             onChange={(e) => setStatusEmoji(e.target.value)}
             placeholder="😀"
             className="text-field googlechat-emoji"
-            disabled={!connected || busy !== null}
+            disabled={!connected || !known || busy !== null}
           />
           <input
             type="text"
@@ -86,11 +111,11 @@ export function GoogleChatAccountTools({ account }: { account: Account }): JSX.E
             value={statusText}
             onChange={(e) => setStatusText(e.target.value)}
             placeholder="In a meeting"
-            disabled={!connected || busy !== null}
+            disabled={!connected || !known || busy !== null}
           />
           <button
             type="button" className="button subtle"
-            disabled={!connected || busy !== null}
+            disabled={!connected || !known || busy !== null}
             onClick={() =>
               void run('status', async () => {
                 await call('setCustomStatus', { text: statusText, emoji: statusEmoji || undefined })
@@ -106,7 +131,7 @@ export function GoogleChatAccountTools({ account }: { account: Account }): JSX.E
       <Tool title="Do Not Disturb" hint="Mutes Google Chat notifications across your devices.">
         <button
           type="button" className="button subtle"
-          disabled={!connected || busy !== null}
+          disabled={!connected || !known || busy !== null}
           onClick={() =>
             void run('dnd', async () => {
               const next = !dnd
@@ -285,10 +310,7 @@ export function GoogleChatAccountTools({ account }: { account: Account }): JSX.E
           type="button"
           className="button subtle"
           disabled={!connected || busy !== null}
-          onClick={() => {
-            const firstBuf = store.getSnapshot().buffers.find((b) => b.accountId === account.id)?.id ?? ''
-            void store.joinGoogleMeetCall(firstBuf, 'https://meet.google.com/new', account.id, true)
-          }}
+          onClick={() => void store.joinGoogleMeetCall('', 'https://meet.google.com/new', account.id, true)}
         >
           New Meet call
         </button>

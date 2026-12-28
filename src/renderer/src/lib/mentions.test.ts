@@ -9,6 +9,17 @@ describe('mentions', () => {
     expect(mentionQuery('no mention')).toBeNull()
   })
 
+  it('goes on past a space while a name here does', () => {
+    const names = ['Punitive Castration', 'Ryo', 'Ryo Ma']
+    expect(mentionQuery('hi @punitive cas', names)).toBe('punitive cas')
+    expect(mentionQuery('@Punitive ', names)).toBe('Punitive ')
+    expect(mentionQuery('@Ryo m', names)).toBe('Ryo m')
+    expect(mentionQuery('@Ryo ', names)).toBeNull()
+    expect(mentionQuery('@Punitive Castration ', names)).toBeNull()
+    expect(mentionQuery('@Punitive is here', names)).toBeNull()
+    expect(mentionQuery('mail a@Ryo M', names)).toBeNull()
+  })
+
   it('inserts what each service understands', () => {
     expect(mentionInsert('irc', 'nick', true)).toBe('nick: ')
     expect(mentionInsert('irc', 'nick', false)).toBe('nick ')

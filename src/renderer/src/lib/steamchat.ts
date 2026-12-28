@@ -40,6 +40,8 @@ export interface SteamChatGroup {
   name: string
   tagline: string
   owner: string
+  /** This account itself, who is not offered to be muted, removed or banned. */
+  me?: string
   myRank: number
   myRankWord: string
   mayModerate: boolean

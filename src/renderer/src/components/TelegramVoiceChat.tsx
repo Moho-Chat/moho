@@ -145,7 +145,7 @@ export function TelegramVoiceChat({ buffer }: { buffer: BufferEntry }): JSX.Elem
                     </button>
                   )}
                 </div>
-                <p className="small muted">The microphone and deafen buttons in the footer work here too.</p>
+                <p className="small muted">The microphone and deafen buttons in the footer work here too. Your camera and your screen are on the call itself, above the conversation.</p>
               </>
             )}
           </div>

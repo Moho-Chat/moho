@@ -9,10 +9,16 @@
  *
  * The SDP is built the way Telegram Web A builds it (Ajaxy/telegram-tt, `src/lib/vibecalls/sdp`, GPL-3.0, as moho
  * is), since it talks to the same server from a browser: an audio section that is ours, a video section that is ours
- * (a blank, disabled track: the server wants one), the data channel, then one receiving section per person speaking.
+ * (a blank, disabled track until the camera is on: the server wants one), the data channel, then one receiving section
+ * per stream: a person speaking, a camera, a screen. Which pictures the server sends is asked for over the data channel.
  *
- * Voice only: other people's video is not shown and this side sends none.
+ * This end's screen goes up a second connection of its own, which Telegram calls a presentation.
+ *
+ * It answers to the same calls as the LiveKit client (`SfuCall`), so the stage draws a voice chat as every other call;
+ * the voices are played here all the same, each through its own sink, and the stage is given the pictures.
  */
+
+import type { SfuParticipant } from './livekit'
 
 export type TelegramVoicePhase = 'idle' | 'connecting' | 'connected'
 
@@ -28,6 +34,18 @@ export interface TelegramVoiceParticipant {
   source: number
   volume?: number | null
   raisedHand?: boolean
+  video?: TelegramVideo | null
+  presentation?: TelegramVideo | null
+  /** Whether they may show anything: a voice chat has a limit on how many do. */
+  videoJoined?: boolean
+}
+
+/** What somebody shows: the server's name for the stream, and its sources. */
+export interface TelegramVideo {
+  endpoint: string
+  paused?: boolean
+  audioSource?: number | null
+  sourceGroups: SsrcGroup[]
 }
 
 export interface TelegramVoiceTarget {
@@ -105,7 +123,7 @@ export interface ConnectionData {
   video: { 'payload-types': PayloadType[]; 'rtp-hdrexts': Extension[] }
 }
 
-/** One media section: ours (mid 0 audio, 1 video), or somebody else's audio. */
+/** One media section: ours (mid 0 audio, 1 video), or somebody else's voice, camera or screen. */
 export interface Section {
   userId: string
   endpoint: string
@@ -113,6 +131,8 @@ export interface Section {
   main: boolean
   removed?: boolean
   video: boolean
+  /** Their screen, and not their camera. */
+  screen?: boolean
   groups: SsrcGroup[]
 }
 
@@ -166,8 +186,43 @@ export function parseOffer(sdp: string): JoinPayload | undefined {
   return payload
 }
 
-/** The SDP for Telegram's side: the server's answer to our offer, or its offer of everybody's streams. */
-export function buildSdp(conference: Conference, isAnswer: boolean): string {
+/** The lines that describe one codec. */
+function codecLines(p: PayloadType): string[] {
+  const params = Object.entries(p.parameters ?? {})
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ')
+  return [
+    `a=rtpmap:${p.id} ${p.name}/${p.clockrate}${p.channels > 1 ? `/${p.channels}` : ''}`,
+    ...(params ? [`a=fmtp:${p.id} ${params}`] : []),
+    ...(p['rtcp-fbs'] ?? []).map((fb) => `a=rtcp-fb:${p.id} ${fb.type}${fb.subtype ? ` ${fb.subtype}` : ''}`)
+  ]
+}
+
+/**
+ * The offer of a shared screen, in the codecs and extensions the server gave the voice chat itself: it numbers them
+ * its own way, and the screen's connection is offered before the server has said anything on it.
+ */
+export function withServerCodecs(sdp: string, types: PayloadType[], extensions: Extension[]): string {
+  if (!types.length) return sdp
+  const added = [...types.flatMap(codecLines), ...extensions.map(({ id, uri }) => `a=extmap:${id} ${uri}`)]
+  const out = sdp
+    .split(/\r?\nm=/)
+    .map((s, i) => (i === 0 ? s : `m=${s}`))
+    .map((section) => {
+      const [first, ...rest] = section.split(/\r?\n/).filter(Boolean)
+      if (!first?.startsWith('m=video ')) return section.trimEnd()
+      const kept = rest.filter((l) => !/^a=(rtpmap|fmtp|rtcp-fb|extmap):/.test(l))
+      const at = kept.indexOf('a=rtcp-mux') + 1
+      return [`${first.split(' ').slice(0, 3).join(' ')} ${types.map((t) => t.id).join(' ')}`, ...kept.slice(0, at), ...added, ...kept.slice(at)].join('\r\n')
+    })
+  return `${out.join('\r\n')}\r\n`
+}
+
+/**
+ * The SDP for Telegram's side: the server's answer to our offer, or its offer of everybody's streams. A shared screen's
+ * connection (`screenOnly`) has one section and no data channel.
+ */
+export function buildSdp(conference: Conference, isAnswer: boolean, screenOnly = false): string {
   const out: string[] = []
   const add = (line: string): void => void out.push(line)
   const { sessionId, sections, transport } = conference
@@ -177,7 +232,7 @@ export function buildSdp(conference: Conference, isAnswer: boolean): string {
   add('t=0 0')
   add('a=ice-options:trickle')
   add('a=msid-semantic:WMS *')
-  add(`a=group:BUNDLE ${sections.map((s) => s.mid).join(' ')} 2`)
+  add(`a=group:BUNDLE ${sections.map((s) => s.mid).join(' ')}${screenOnly ? '' : ' 2'}`)
   const addTransport = (): void => {
     add(`a=ice-ufrag:${transport.ufrag}`)
     add(`a=ice-pwd:${transport.pwd}`)
@@ -191,14 +246,6 @@ export function buildSdp(conference: Conference, isAnswer: boolean): string {
       add(`${line} generation ${c.generation}`)
     }
   }
-  const addPayload = (p: PayloadType): void => {
-    add(`a=rtpmap:${p.id} ${p.name}/${p.clockrate}${p.channels > 1 ? `/${p.channels}` : ''}`)
-    const params = Object.entries(p.parameters ?? {})
-      .map(([k, v]) => `${k}=${v}`)
-      .join('; ')
-    if (params) add(`a=fmtp:${p.id} ${params}`)
-    for (const fb of p['rtcp-fbs'] ?? []) add(`a=rtcp-fb:${p.id} ${fb.type}${fb.subtype ? ` ${fb.subtype}` : ''}`)
-  }
   const addSection = (s: Section): void => {
     const types = s.video ? conference.videoPayloadTypes : conference.audioPayloadTypes
     add(`m=${s.video ? 'video' : 'audio'} ${s.removed ? 0 : 1} RTP/SAVPF ${types.map((t) => t.id).join(' ')}`)
@@ -206,7 +253,7 @@ export function buildSdp(conference: Conference, isAnswer: boolean): string {
     add('b=AS:1300')
     add(`a=mid:${s.mid}`)
     add('a=rtcp-mux')
-    types.forEach(addPayload)
+    types.flatMap(codecLines).forEach(add)
     add('a=rtcp:1 IN IP4 0.0.0.0')
     if (s.video) add('a=rtcp-rsize')
     for (const { id, uri } of s.video ? conference.videoExtensions : conference.audioExtensions) add(`a=extmap:${id} ${uri}`)
@@ -234,6 +281,7 @@ export function buildSdp(conference: Conference, isAnswer: boolean): string {
     }
   }
   sections.filter((s) => s.mid === '0' || s.mid === '1').forEach(addSection)
+  if (screenOnly) return `${out.join('\n')}\n`
   add('m=application 1 UDP/DTLS/SCTP webrtc-datachannel')
   add('c=IN IP4 0.0.0.0')
   addTransport()
@@ -246,8 +294,8 @@ export function buildSdp(conference: Conference, isAnswer: boolean): string {
 }
 
 /**
- * The receiving sections after people came, went, or were muted: a section per person who is sending audio, kept
- * in place (and marked removed) once made, since a section's mid cannot be reused.
+ * The receiving sections after people came, went, were muted, or turned a camera or a screen on or off: a section per
+ * stream, kept in place (and marked removed) once made, since a section's place cannot be given to another.
  */
 export function withParticipants(sections: Section[], people: TelegramVoiceParticipant[], lastMid: number): { sections: Section[]; lastMid: number } {
   const next = sections.map((s) => ({ ...s }))
@@ -265,12 +313,46 @@ export function withParticipants(sections: Section[], people: TelegramVoiceParti
       mid += 1
       next.push({ userId: p.id, main: false, endpoint: `audio${fromTelegramSource(p.source)}`, video: false, groups: [{ sources: [p.source] }], mid: String(mid) })
     }
+    for (const screen of [false, true]) {
+      const shown = screen ? p.presentation : p.video
+      const on = !p.left && !!p.videoJoined && !!shown?.sourceGroups.length
+      const same = (s: Section): boolean => s.endpoint === shown?.endpoint && JSON.stringify(s.groups) === JSON.stringify(shown?.sourceGroups)
+      let held = false
+      for (const s of next.filter((s) => s.userId === p.id && s.video && !!s.screen === screen)) {
+        s.removed = !on || !same(s)
+        held ||= !s.removed
+      }
+      if (on && !held && shown) {
+        mid += 1
+        next.push({ userId: p.id, main: false, endpoint: shown.endpoint, video: true, screen, groups: shown.sourceGroups, mid: String(mid) })
+      }
+    }
   }
   return { sections: next, lastMid: mid }
 }
 
+/** The most a picture is asked for in: Telegram's own apps ask no more of a voice chat. */
+const PICTURE_HEIGHT = 720
+
+/** What the server is asked to send, by the names of the streams: it sends no picture nobody asked for. */
+export function wanted(sections: Section[]): Record<string, unknown> {
+  const endpoints = sections.filter((s) => s.video && !s.main && !s.removed).map((s) => s.endpoint)
+  return {
+    colibriClass: 'ReceiverVideoConstraints',
+    defaultConstraints: { maxHeight: 0 },
+    constraints: Object.fromEntries(endpoints.map((e) => [e, { minHeight: 0, maxHeight: PICTURE_HEIGHT }])),
+    onStageEndpoints: endpoints
+  }
+}
+
+/** How many are drawn on the stage; the rest are in the list behind the header's button. */
+const TILES = 24
+
 /** Codecs that use the 90 kHz video clock whatever the server says. */
 const NINETY_KHZ = new Set(['VP8', 'VP9', 'H264'])
+
+const videoTypes = (data: ConnectionData): PayloadType[] =>
+  data.video['payload-types'].map((t) => ({ ...t, clockrate: NINETY_KHZ.has(t.name.toUpperCase()) ? 90000 : t.clockrate, channels: 0 }))
 
 // --- The call ----------------------------------------------------------------------------------------------------
 
@@ -288,6 +370,18 @@ export class TelegramVoice {
   private pc: RTCPeerConnection | null = null
   private mic: MediaStream | null = null
   private blank: MediaStream | null = null
+  private camera: MediaStream | null = null
+  private screen: MediaStream | null = null
+  private cameraSender: RTCRtpSender | null = null
+  private channel: RTCDataChannel | null = null
+  /** The connection this end's screen goes up. */
+  private screenPc: RTCPeerConnection | null = null
+  private screenOffer: JoinPayload | null = null
+  /** The pictures arriving, by the section each is in; and the stream each tile was given, made anew with its track. */
+  private pictures = new Map<string, MediaStreamTrack>()
+  private shown = new Map<string, MediaStream>()
+  /** What this end shows of itself. */
+  local: MediaStream | null = null
   private audio: AudioContext | null = null
   private sinks = new Map<string, { el: HTMLAudioElement; analyser: AnalyserNode | null; source: MediaStreamAudioSourceNode | null }>()
   private conference: Conference | null = null
@@ -318,12 +412,13 @@ export class TelegramVoice {
       if (epoch !== this.epoch) return
       const pc = new RTCPeerConnection()
       this.pc = pc
-      // The server's side of the data channel; this side only needs it to exist.
-      pc.createDataChannel('data', { id: 0 })
+      // Over it the server is told which pictures to send.
+      this.channel = pc.createDataChannel('data', { id: 0 })
+      this.channel.onopen = () => this.ask()
       const audioTrack = (this.mic ?? this.silence()).getAudioTracks()[0]
       pc.addTrack(audioTrack, new MediaStream([audioTrack]))
       const videoTrack = this.blank?.getVideoTracks()[0]
-      if (videoTrack) pc.addTrack(videoTrack, new MediaStream([videoTrack]))
+      this.cameraSender = videoTrack ? pc.addTrack(videoTrack, new MediaStream([videoTrack])) : null
       pc.ontrack = (e) => this.hear(e)
       pc.oniceconnectionstatechange = () => {
         if (pc !== this.pc) return
@@ -384,8 +479,13 @@ export class TelegramVoice {
     this.meters = null
     this.pc?.close()
     this.pc = null
-    for (const s of [this.mic, this.blank]) s?.getTracks().forEach((t) => t.stop())
-    this.mic = this.blank = null
+    this.dropScreen()
+    for (const s of [this.mic, this.blank, this.camera]) s?.getTracks().forEach((t) => t.stop())
+    this.mic = this.blank = this.camera = this.local = null
+    this.cameraSender = null
+    this.channel = null
+    this.pictures.clear()
+    this.shown.clear()
     for (const { el, source, analyser } of this.sinks.values()) {
       source?.disconnect()
       analyser?.disconnect()
@@ -424,7 +524,213 @@ export class TelegramVoice {
       this.blank = null
     }
     this.applyMute(false)
+    this.look()
   }
+
+  // --- Pictures ----------------------------------------------------------------------------------------------------
+
+  get cameraOn(): boolean {
+    return !!this.camera
+  }
+
+  get sharingScreen(): boolean {
+    return !!this.screen
+  }
+
+  /** The stream this end's own tile shows. */
+  private look(): void {
+    this.local = new MediaStream([...(this.mic?.getTracks() ?? []), ...((this.screen ?? this.camera)?.getVideoTracks() ?? [])])
+  }
+
+  /** Asks the server for the pictures there are. */
+  private ask(): void {
+    if (this.channel?.readyState === 'open' && this.conference) this.channel.send(JSON.stringify(wanted(this.conference.sections)))
+  }
+
+  private say(params: Record<string, unknown>): Promise<any> {
+    if (!this.target) return Promise.reject(new Error('you are not in the voice chat'))
+    return this.hooks.rpc({ ...params, bufferId: this.target.bufferId, call: this.target.call })
+  }
+
+  /** Turns the camera on or off, and answers whether it is on. */
+  async toggleCamera(): Promise<boolean> {
+    if (this.camera) {
+      const old = this.camera
+      this.camera = null
+      await this.cameraSender?.replaceTrack(this.blank?.getVideoTracks()[0] ?? null)
+      old.getTracks().forEach((t) => t.stop())
+      this.look()
+      this.hooks.onChange()
+      await this.say({ op: 'video', stopped: true }).catch(() => {})
+      return false
+    }
+    if (this.phase !== 'connected' || !this.cameraSender) throw new Error('the voice chat is still connecting')
+    if (this.forcedMute) throw new Error('an administrator muted you in this voice chat')
+    const epoch = this.epoch
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } } })
+    const off = (): void => stream.getTracks().forEach((t) => t.stop())
+    if (epoch !== this.epoch || !this.cameraSender) {
+      off()
+      return false
+    }
+    const track = stream.getVideoTracks()[0]
+    await this.cameraSender.replaceTrack(track)
+    try {
+      await this.say({ op: 'video', stopped: false })
+    } catch (e) {
+      off()
+      if (epoch === this.epoch) await this.cameraSender?.replaceTrack(this.blank?.getVideoTracks()[0] ?? null)
+      throw e
+    }
+    if (epoch !== this.epoch) {
+      off()
+      return false
+    }
+    this.camera = stream
+    track.onended = () => {
+      if (this.camera === stream) void this.toggleCamera()
+    }
+    this.look()
+    this.hooks.onChange()
+    return true
+  }
+
+  /** Shares a screen already opened, or stops with null, and answers whether one is shared. */
+  async setScreen(stream: MediaStream | null): Promise<boolean> {
+    if (!stream) {
+      if (!this.screen && !this.screenPc) return false
+      this.dropScreen()
+      this.look()
+      this.hooks.onChange()
+      await this.say({ op: 'stopPresenting' }).catch(() => {})
+      return false
+    }
+    const off = (): void => stream.getTracks().forEach((t) => t.stop())
+    if (this.phase !== 'connected' || !this.conference) {
+      off()
+      throw new Error('the voice chat is still connecting')
+    }
+    if (this.forcedMute) {
+      off()
+      throw new Error('an administrator muted you in this voice chat')
+    }
+    this.dropScreen()
+    const pc = new RTCPeerConnection()
+    this.screenPc = pc
+    this.screen = stream
+    const track = stream.getVideoTracks()[0]
+    pc.addTrack(track, stream)
+    track.onended = () => {
+      if (this.screen === stream) void this.setScreen(null)
+    }
+    pc.oniceconnectionstatechange = () => {
+      if (pc !== this.screenPc) return
+      // Shown to the others once it can be: they are told the picture is there when it is.
+      if (pc.iceConnectionState === 'connected') void this.say({ op: 'video', screenPaused: false }).catch(() => {})
+      else if (pc.iceConnectionState === 'failed') {
+        this.hooks.toast('error', 'The connection for your screen failed, so it is no longer shared')
+        void this.setScreen(null)
+      }
+    }
+    try {
+      const made = await pc.createOffer()
+      const sdp = withServerCodecs(made.sdp ?? '', this.conference.videoPayloadTypes, this.conference.videoExtensions)
+      await pc.setLocalDescription({ type: 'offer', sdp })
+      const payload = parseOffer(sdp)
+      const groups = payload?.['ssrc-groups']
+      if (!payload || !groups?.length) throw new Error('the browser made an offer Telegram cannot read')
+      // Telegram wants a source for sound too, and there is none: the one before the picture's, as its web client has it.
+      payload.ssrc ??= toTelegramSource(fromTelegramSource(groups[0].sources[0]) - 1)
+      this.screenOffer = payload
+      const { connection } = (await this.say({ op: 'present', params: JSON.stringify(payload) })) as { connection?: string | null }
+      if (connection) await this.screenConnected(JSON.parse(connection) as ConnectionData)
+    } catch (e) {
+      if (pc === this.screenPc) {
+        this.dropScreen()
+        this.look()
+        this.hooks.onChange()
+      } else off()
+      throw e
+    }
+    this.look()
+    this.hooks.onChange()
+    return this.screen === stream
+  }
+
+  /** The server's transport for the screen. */
+  private async screenConnected(data: ConnectionData): Promise<void> {
+    const { screenPc: pc, screenOffer: offer } = this
+    if (!pc || !offer || pc.signalingState !== 'have-local-offer') return
+    const conference: Conference = {
+      sessionId: Date.now(),
+      audioExtensions: [],
+      audioPayloadTypes: [],
+      videoExtensions: data.video['rtp-hdrexts'],
+      videoPayloadTypes: videoTypes(data),
+      transport: data.transport,
+      sections: [{ userId: '', main: true, video: true, endpoint: '0', mid: '0', groups: offer['ssrc-groups'] ?? [] }]
+    }
+    await pc.setRemoteDescription({ type: 'answer', sdp: buildSdp(conference, true, true) })
+  }
+
+  private dropScreen(): void {
+    this.screenPc?.close()
+    this.screenPc = null
+    this.screenOffer = null
+    this.screen?.getTracks().forEach((t) => t.stop())
+    this.screen = null
+  }
+
+  /**
+   * Everybody on the stage: who shows something first, then who speaks, then who could. Their streams have the picture
+   * alone, since the voices are played here.
+   */
+  tiles(): SfuParticipant[] {
+    const out: (SfuParticipant & { rank: number })[] = []
+    const sections = this.conference?.sections ?? []
+    const stream = (key: string, track: MediaStreamTrack | undefined): MediaStream => {
+      const had = this.shown.get(key)
+      if (had && had.getVideoTracks()[0] === track) return had
+      const made = new MediaStream(track ? [track] : [])
+      this.shown.set(key, made)
+      return made
+    }
+    for (const p of this.people.values()) {
+      if (p.self) continue
+      const picture = (screen: boolean): MediaStreamTrack | undefined => {
+        if ((screen ? p.presentation : p.video)?.paused) return undefined
+        const s = sections.find((s) => s.userId === p.id && s.video && !!s.screen === screen && !s.removed)
+        return s && this.pictures.get(s.mid)
+      }
+      const speaking = this.speakers.has(p.id)
+      const camera = picture(false)
+      out.push({ key: p.id, userId: p.id, stream: stream(p.id, camera), hasVideo: !!camera, speaking, muted: p.muted, rank: camera ? 1 : speaking ? 2 : p.muted ? 4 : 3 })
+      const screen = picture(true)
+      if (screen) out.push({ key: `${p.id}:screen`, userId: `${p.id}:screen`, stream: stream(`${p.id}:screen`, screen), hasVideo: true, speaking: false, rank: 0 })
+    }
+    return out.sort((a, b) => a.rank - b.rank).slice(0, TILES).map(({ rank: _, ...tile }) => tile)
+  }
+
+  nameFor(userId: string): string | undefined {
+    const [id, screen] = userId.split(':')
+    const name = this.people.get(id)?.name || 'Somebody'
+    return screen ? `${name}\u2019s screen` : name
+  }
+
+  /** The store's mute, which reaches `applyMute` on its own. */
+  async setMuted(): Promise<void> {}
+
+  /** What is arriving, for the check that says whether anybody can be heard. */
+  async arriving(): Promise<{ identity: string; packets: number; samples: number }[]> {
+    const rows: { identity: string; packets: number; samples: number }[] = []
+    const stats = await this.pc?.getStats()
+    stats?.forEach((r) => {
+      if (r.type === 'inbound-rtp' && r.kind === 'audio') rows.push({ identity: String(r.mid ?? r.ssrc), packets: r.packetsReceived ?? 0, samples: r.totalSamplesReceived ?? 0 })
+    })
+    return rows
+  }
+
+  // --- Sound -------------------------------------------------------------------------------------------------------
 
   /** A silent audio track, when there is no microphone. */
   private silence(): MediaStream {
@@ -459,7 +765,7 @@ export class TelegramVoice {
       audioExtensions: data.audio?.['rtp-hdrexts'] ?? this.conference.audioExtensions,
       audioPayloadTypes: data.audio?.['payload-types'] ?? this.conference.audioPayloadTypes,
       videoExtensions: data.video['rtp-hdrexts'],
-      videoPayloadTypes: data.video['payload-types'].map((t) => ({ ...t, clockrate: NINETY_KHZ.has(t.name.toUpperCase()) ? 90000 : t.clockrate, channels: 0 }))
+      videoPayloadTypes: videoTypes(data)
     }
     await pc.setRemoteDescription({ type: 'answer', sdp: buildSdp(this.conference, true) })
   }
@@ -478,7 +784,12 @@ export class TelegramVoice {
         if (forced !== this.forcedMute) {
           this.forcedMute = forced
           this.applyMute(false)
-          if (forced) this.hooks.toast('info', 'An administrator muted you in this voice chat')
+          if (forced) {
+            this.hooks.toast('info', 'An administrator muted you in this voice chat')
+            // Muted is not shown either: the server drops the pictures, so they are not taken.
+            if (this.camera) void this.toggleCamera()
+            if (this.screen) void this.setScreen(null)
+          }
         }
       }
     }
@@ -495,6 +806,8 @@ export class TelegramVoice {
     if (!pc || !this.conference) return
     await pc.setRemoteDescription({ type: 'offer', sdp: buildSdp(this.conference, false) })
     await pc.setLocalDescription(await pc.createAnswer())
+    this.ask()
+    this.hooks.onChange()
   }
 
   /** What Telegram says: a call starting or ending, the server's transport, who is in it. */
@@ -503,6 +816,16 @@ export class TelegramVoice {
     if (!this.target || event.accountId !== this.target.accountId) return
     switch (event.kind) {
       case 'connection':
+        if (d.presentation) {
+          try {
+            void this.screenConnected(JSON.parse(d.params as string) as ConnectionData).catch((e: Error) => {
+              this.hooks.toast('error', `Couldn't share the screen: ${e.message}`)
+              void this.setScreen(null)
+            })
+          } catch {
+            void this.setScreen(null)
+          }
+        }
         if (!d.presentation && this.conference && !this.conference.transport.ufrag) {
           try {
             void this.connected(JSON.parse(d.params as string) as ConnectionData).catch((e: Error) => this.fail(`The voice chat did not connect: ${e.message}`))
@@ -524,11 +847,15 @@ export class TelegramVoice {
     }
   }
 
-  /** Plays one person's audio, through an analyser that says when they speak. */
+  /** Plays one person's audio, through an analyser that says when they speak; a picture is kept for its tile. */
   private hear(e: RTCTrackEvent): void {
-    if (e.track.kind !== 'audio') return
     const section = this.conference?.sections.find((s) => s.mid === e.transceiver.mid)
     if (!section?.userId) return
+    if (e.track.kind === 'video') {
+      this.pictures.set(section.mid, e.track)
+      this.hooks.onChange()
+      return
+    }
     const stream = new MediaStream([e.track])
     const old = this.sinks.get(section.userId)
     old?.source?.disconnect()

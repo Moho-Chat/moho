@@ -910,7 +910,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
       return
     }
     const before = (node.textContent ?? '').slice(0, selection.anchorOffset)
-    const query = mentionQuery(before)
+    const query = mentionQuery(before.replace(/\u00a0/g, ' '), mentionTargets.map((t) => t.name))
     // Slack links a channel typed as "#name": the workspace's channels are offered for it.
     const channel = query === null && service === 'slack' ? channelQuery(before) : null
     setMention(query !== null ? { query, index: 0 } : channel !== null ? { query: channel, index: 0, channels: true } : null)

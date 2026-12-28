@@ -72,9 +72,6 @@ export class MattermostCall {
       }
       this.handlers.onParticipants(this.people())
     }
-    pc.onnegotiationneeded = () => void this.offer()
-    // The data channel is what the server expects to find in the first offer.
-    pc.createDataChannel('calls-dc')
     // The microphone, sent from the start but silent while muted: unmuting is a track put back, not a new offer.
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
@@ -82,6 +79,10 @@ export class MattermostCall {
     } catch (e) {
       this.handlers.onError(`Couldn't open the microphone: ${(e as Error).message}`)
     }
+    // The data channel is what the server expects to find in the first offer, and the microphone goes into the same one:
+    // offered a moment later, on its own, it was at times never answered, and this end never heard.
+    pc.onnegotiationneeded = () => void this.offer()
+    pc.createDataChannel('calls-dc')
     if (this.mic) {
       const holder = new MediaStream([this.mic])
       this.micSender = pc.addTrack(this.mic, holder)

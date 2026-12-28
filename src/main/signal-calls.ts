@@ -245,9 +245,19 @@ export class SignalCalls {
   private frameBuffer = new Uint8Array(1280 * 720 * 4)
   /** Whether the call that is on ever connected: what the call logs are told when it ends. */
   private connected = false
+  /** An answer given before RingRTC could take one. */
+  private answer: { call: Call; video: boolean } | null = null
   /** The account last heard from or called on: who sends a group call's messages when nothing else says. */
   private account: string | null = null
   private group: { info: GroupInfo; call: GroupCall; state: SignalGroupCallState } | null = null
+  /** Which account each person was last heard from or called on: what RingRTC says to them goes out from that one, also
+   *  after the call's own record is gone (a hangup) and beside another account's call (a busy signal). */
+  private readonly accounts = new Map<string, string>()
+  /** The last offer that came in. When both call each other at once, RingRTC ends the call made here and then hands over
+   *  theirs, by when the record of the first is gone. */
+  private offered: SignalCallState | null = null
+  /** A call is being set up, before there is one: a second press is not a second call. */
+  private starting = false
   private groupFrames: NodeJS.Timeout | null = null
   /** Signal's certificate authority, which the calling server's certificate chains to (from the daemon). */
   private sfuCa: string | undefined
@@ -284,9 +294,10 @@ export class SignalCalls {
   private wire(rtc: RingrtcModule): void {
     const R = rtc.RingRTC
     R.handleOutgoingSignaling = async (remoteUserId, message) => {
-      if (!this.info) return false
+      const accountId = this.accounts.get(remoteUserId)
+      if (!accountId) return false
       try {
-        await this.deps.request('signalSendCallMessage', { accountId: this.info.accountId, to: remoteUserId, message: fromRingrtc(message) })
+        await this.deps.request('signalSendCallMessage', { accountId, to: remoteUserId, message: fromRingrtc(message) })
         return true
       } catch (e) {
         log.warn('[signal-calls] a call message was not sent:', (e as Error).message)
@@ -294,6 +305,7 @@ export class SignalCalls {
       }
     }
     R.handleIncomingCall = async (call) => {
+      if (!this.info && this.offered?.remote === call.remoteUserId) this.info = this.offered
       if (!this.info || this.info.remote !== call.remoteUserId) return false
       this.track(call)
       this.update({ callId: call.callId.toString(), video: call.isVideoCall, state: 'ringing', incoming: true })
@@ -328,11 +340,16 @@ export class SignalCalls {
         .catch((e: Error) => log.warn('[signal-calls] a group call message was not sent:', e.message))
     }
     R.handleSendCallMessage = (recipientUuid, message, urgency) => {
-      const accountId = this.group?.info.accountId ?? this.info?.accountId ?? this.account
+      const accountId = this.group?.info.accountId ?? this.accounts.get(uuidText(recipientUuid)) ?? this.info?.accountId ?? this.account
       if (!accountId) return
       void this.deps
         .request('signalSendCallMessage', { accountId, to: uuidText(recipientUuid), message: { opaque: { data: Buffer.from(message).toString('base64'), urgency } } })
         .catch((e: Error) => log.warn('[signal-calls] a call message was not sent:', e.message))
+    }
+    // The people in a call link's call share no group: its media keys go to each of them. RingRTC gives each one's
+    // endorsement too, for one sealed message to them all, which the daemon has no use for.
+    R.handleSendCallMessageToAdhocGroup = (message, urgency, _expiration, recipients) => {
+      for (const { recipientId } of recipients) R.handleSendCallMessage?.(recipientId, message, urgency)
     }
     // The calling server's certificate is from Signal's own authority, which the daemon gives with the call's
     // details: its requests trust that alone.
@@ -343,7 +360,7 @@ export class SignalCalls {
         .catch((e: Error) => R.httpRequestFailed(requestId, e.message))
     }
     R.handleGroupCallRingUpdate = (groupId, ringId, sender, update) => {
-      const accountId = this.account
+      const accountId = this.accounts.get(uuidText(sender)) ?? this.account
       if (!accountId) return
       this.deps.emit('signalGroupRing', { accountId, groupId: Buffer.from(groupId).toString('base64'), ringId: ringId.toString(), sender: uuidText(sender), update })
     }
@@ -357,6 +374,8 @@ export class SignalCalls {
     if (!rtc) return
     this.call = call
     call.handleStateChanged = () => {
+      // One that another has taken the place of has nothing more to say about the call that is on.
+      if (this.call !== call) return
       const S = rtc.CallState
       const state = call.state
       if (state === S.Ended) {
@@ -371,6 +390,13 @@ export class SignalCalls {
         this.stopFrames()
         this.call = null
         this.connected = false
+        this.answer = null
+        return
+      }
+      if (state === S.Ringing && this.answer?.call === call) {
+        const { video } = this.answer
+        this.answer = null
+        this.accept(video)
         return
       }
       if (state === S.Accepted) this.connected = true
@@ -411,8 +437,8 @@ export class SignalCalls {
     const rtc = this.ringrtc()
     if (!rtc) return
     // Somebody new calling while a call is on is RingRTC's to answer as busy; it needs to know who this is.
-    if (!this.info && a.message.offer) {
-      this.info = {
+    if (a.message.offer) {
+      this.offered = {
         accountId: a.accountId,
         bufferId: a.bufferId ?? null,
         remote: a.sender,
@@ -425,6 +451,9 @@ export class SignalCalls {
         audioMuted: false,
         videoMuted: a.message.offer.type !== 1
       }
+    }
+    if (!this.info && this.offered && a.message.offer) {
+      this.info = this.offered
       // An offer that never became a call (not for this device, say) is not left standing in the way of the next.
       const id = a.message.offer.callId
       setTimeout(() => {
@@ -432,6 +461,7 @@ export class SignalCalls {
       }, 10_000).unref?.()
     }
     this.account = a.accountId
+    this.accounts.set(a.sender, a.accountId)
     rtc.RingRTC.setSelfUuid(uuidBytes(a.ownAci))
     rtc.RingRTC.handleCallingMessage(toRingrtc(rtc, a.message), {
       remoteUserId: a.sender,
@@ -450,20 +480,52 @@ export class SignalCalls {
   async start(accountId: string, bufferId: string, remote: string, video: boolean): Promise<void> {
     const rtc = this.ringrtc()
     if (!rtc) throw new Error('Signal calls are not available in this build')
-    if (this.info) throw new Error('There is a call already')
-    const settings = (await this.deps.request('signalCallSettings', { accountId })) as { ownAci: string; deviceId: number }
-    this.info = { accountId, bufferId, remote, callId: '', incoming: false, video, state: 'connecting', remoteAudio: true, remoteVideo: false, audioMuted: false, videoMuted: !video }
-    rtc.RingRTC.setSelfUuid(uuidBytes(settings.ownAci))
-    const call = rtc.RingRTC.startOutgoingCall(remote, video, settings.deviceId)
-    this.track(call)
-    this.update({ callId: call.callId.toString() })
+    await this.setUp(async () => {
+      const settings = (await this.deps.request('signalCallSettings', { accountId })) as { ownAci: string; deviceId: number }
+      // Somebody may have called while Signal was asked.
+      if (this.info || this.group) throw new Error('There is a call already')
+      this.info = { accountId, bufferId, remote, callId: '', incoming: false, video, state: 'connecting', remoteAudio: true, remoteVideo: false, audioMuted: false, videoMuted: !video }
+      this.account = accountId
+      this.accounts.set(remote, accountId)
+      try {
+        rtc.RingRTC.setSelfUuid(uuidBytes(settings.ownAci))
+        const call = rtc.RingRTC.startOutgoingCall(remote, video, settings.deviceId)
+        this.track(call)
+        // RingRTC starts a call with both off, and sends what they are set to once it connects.
+        call.setOutgoingAudioMuted(false)
+        call.setOutgoingVideoMuted(!video)
+        this.update({ callId: call.callId.toString() })
+      } catch (e) {
+        // Left standing, it would be "a call already" until moho was restarted.
+        this.info = null
+        this.call = null
+        throw e
+      }
+    })
+  }
+
+  /** Sets a call up, one at a time and only when there is none. */
+  private async setUp(make: () => Promise<void>): Promise<void> {
+    if (this.info || this.group || this.starting) throw new Error('There is a call already')
+    this.starting = true
+    try {
+      await make()
+    } finally {
+      this.starting = false
+    }
   }
 
   accept(video: boolean): void {
     const call = this.call
     if (!call || !this.info) return
+    // The ring is shown from the offer, and RingRTC drops an answer given before the two sides have met: kept until then.
+    if (this.rtc && call.state === this.rtc.CallState.Prering) {
+      this.answer = { call, video }
+      this.update({ state: 'connecting', videoMuted: !video })
+      return
+    }
     call.accept()
-    call.setOutgoingAudioMuted(false)
+    call.setOutgoingAudioMuted(this.info.audioMuted)
     call.setOutgoingVideoMuted(!video)
     this.update({ state: 'connecting', videoMuted: !video })
   }
@@ -480,7 +542,8 @@ export class SignalCalls {
     const call = this.call
     if (!call) return
     if (audio !== undefined) call.setOutgoingAudioMuted(audio)
-    if (video !== undefined) call.setOutgoingVideoMuted(video)
+    // While the screen is shared it is the picture, whatever the camera is.
+    if (video !== undefined) call.setOutgoingVideoMuted(video && !this.info?.sharing)
     this.update({ ...(audio !== undefined ? { audioMuted: audio } : {}), ...(video !== undefined ? { videoMuted: video } : {}) })
   }
 
@@ -510,15 +573,31 @@ export class SignalCalls {
   async joinGroup(bufferId: string, video: boolean, ring: boolean): Promise<void> {
     const rtc = this.ringrtc()
     if (!rtc) throw new Error('Signal calls are not available in this build')
-    if (this.group || this.info) throw new Error('There is a call already')
+    await this.setUp(() => this.setUpGroup(rtc, bufferId, video, ring))
+  }
+
+  private async setUpGroup(rtc: RingrtcModule, bufferId: string, video: boolean, ring: boolean): Promise<void> {
     const info = (await this.deps.request('signalGroupCallInfo', { bufferId })) as GroupInfo
+    if (this.info) throw new Error('There is a call already')
     this.sfuCa = info.sfuCa ?? this.sfuCa
     this.account = info.accountId
     rtc.RingRTC.setSelfUuid(uuidBytes(info.ownAci))
-    const members = info.members.map((m) => new rtc.GroupMemberInfo(bytes(m.userId), bytes(m.cipher)))
+    // Asked for again later in the call (the proof runs out, somebody was added to the group), they are read afresh.
+    let given = { proof: false, members: false }
+    const again = async (): Promise<GroupInfo> => (await this.deps.request('signalGroupCallInfo', { bufferId })) as GroupInfo
+    const stale = (e: Error): void => log.warn('[signal-calls] the group was not read again for its call:', e.message)
+    const setMembers = (g: GroupCall, from: GroupInfo): void => g.setGroupMembers(from.members.map((m) => new rtc.GroupMemberInfo(bytes(m.userId), bytes(m.cipher))))
     const call = rtc.RingRTC.getGroupCall(bytes(info.groupId), info.sfuUrl, new Uint8Array(0), 200, undefined, undefined, this.observer(rtc, {
-      requestMembershipProof: (g) => g.setMembershipProof(bytes(info.proof)),
-      requestGroupMembers: (g) => g.setGroupMembers(members)
+      requestMembershipProof: (g) => {
+        if (given.proof) return void again().then((i) => g.setMembershipProof(bytes(i.proof))).catch(stale)
+        given = { ...given, proof: true }
+        g.setMembershipProof(bytes(info.proof))
+      },
+      requestGroupMembers: (g) => {
+        if (given.members) return void again().then((i) => setMembers(g, i)).catch(stale)
+        given = { ...given, members: true }
+        setMembers(g, info)
+      }
     }))
     if (!call) throw new Error('The group call could not be started')
     this.group = {
@@ -631,7 +710,12 @@ export class SignalCalls {
     // The key as the server settled it (with its epoch, where it gave one): the one the link and the records carry.
     const madeKey = state.rootKey
     // Kept before it is named: a link made and lost to a failed rename would be one nobody can take down.
-    await this.deps.request('signalCallLinkSave', { accountId, rootKey: b64(madeKey.bytes), adminPasskey: b64(admin) })
+    try {
+      await this.deps.request('signalCallLinkSave', { accountId, rootKey: b64(madeKey.bytes), adminPasskey: b64(admin) })
+    } catch (e) {
+      await rtc.RingRTC.deleteCallLink(join.sfuUrl, bytes(join.presentation), madeKey, admin).catch(() => undefined)
+      throw e
+    }
     if (name.trim()) {
       const named = await rtc.RingRTC.updateCallLinkName(join.sfuUrl, bytes(join.presentation), madeKey, admin, name.trim())
       if (named.success) state = named.value
@@ -668,11 +752,15 @@ export class SignalCalls {
   /** Joins a call link's call (asking to be let in, where it asks). */
   async joinCallLink(accountId: string, link: string, video: boolean): Promise<void> {
     const { rtc, key } = this.linkKey(link)
-    if (this.group || this.info) throw new Error('There is a call already')
+    await this.setUp(() => this.setUpCallLink(rtc, key, accountId, video))
+  }
+
+  private async setUpCallLink(rtc: RingrtcModule, key: InstanceType<RingrtcModule['CallLinkRootKey']>, accountId: string, video: boolean): Promise<void> {
     const info = await this.linkInfo(accountId, key)
     const read = await rtc.RingRTC.readCallLink(info.sfuUrl, bytes(info.presentation), key)
     if (!read.success) throw SignalCalls.failed('find the call link', read.errorStatusCode)
     if (read.value.revoked) throw new Error('That call link was taken down')
+    if (this.info) throw new Error('There is a call already')
     this.account = accountId
     rtc.RingRTC.setSelfUuid(uuidBytes(info.ownAci))
     const admin = info.adminPasskey ? bytes(info.adminPasskey) : undefined
@@ -713,7 +801,7 @@ export class SignalCalls {
     const g = this.group
     if (!g) return
     if (audio !== undefined) g.call.setOutgoingAudioMuted(audio)
-    if (video !== undefined) g.call.setOutgoingVideoMuted(video)
+    if (video !== undefined) g.call.setOutgoingVideoMuted(video && !g.state.sharing)
     this.updateGroup({ ...(audio !== undefined ? { audioMuted: audio } : {}), ...(video !== undefined ? { videoMuted: video } : {}) })
   }
 

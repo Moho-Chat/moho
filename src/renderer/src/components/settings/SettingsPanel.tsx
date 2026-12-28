@@ -1373,10 +1373,7 @@ function KickSettings(): JSX.Element {
   )
 }
 
-/**
- * Twitch. What is here is what the plan (Gitea issue #55) has built so far:
- * where a channel's recent past comes from, and what is said about signing in.
- */
+/** Telegram. What is built is tracked in issue #26; this says how the parts that are not obvious behave. */
 function TelegramSettings(): JSX.Element {
   return (
     <>
@@ -1397,7 +1394,7 @@ function TelegramSettings(): JSX.Element {
 
       <SettingsSection
         title="What moho does not do"
-        description="Secret chats, voice and video calls, stories, payments and bots' inline mode are not part of moho. Signing in by QR code, folders, forum topics, drafts and scheduled messages are not done yet."
+        description="Stories, payments, Premium features, drafts, scheduled messages, reply keyboards, Mini Apps and bots' inline mode are not part of moho."
       />
     </>
   )

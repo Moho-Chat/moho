@@ -121,6 +121,31 @@ describe('a verification request that was accepted', () => {
     expect(held()?.incoming).toBe(false)
     expect(held()?.emoji).toHaveLength(1)
   })
+
+  it('never puts the emoji of one verification under the id of another', () => {
+    const { held, push } = asked()
+    push('matrixVerificationEmoji', { emoji: [{ symbol: 'x', description: 'x' }], otherUser: '@a:b' })
+    for (const other of [{ verificationId: 'flow2' }, { accountId: 'matrix:@c:d' }]) {
+      push('matrixVerificationStatus', { state: 'started', otherUser: '@mallory:example.org', ...other })
+      expect(held()).toMatchObject({ otherUser: '@mallory:example.org', ...other })
+      expect(held()?.emoji).toBeUndefined()
+      push('matrixVerificationEmoji', { emoji: [{ symbol: 'x', description: 'x' }], otherUser: '@a:b' })
+      expect(held()).toMatchObject({ verificationId, accountId, otherUser: '@a:b' })
+    }
+  })
+
+  it('keeps the check on screen when another one is asked for or ends, and offers the waiting one after it', () => {
+    const { held, push } = asked()
+    push('matrixVerificationEmoji', { emoji: [{ symbol: 'x', description: 'x' }] })
+    const other = { accountId: 'matrix:@c:d', verificationId: 'flow2' }
+    push('matrixVerificationResult', { success: false, error: 'cancelled', verificationId: 'flow0' })
+    push('matrixVerificationIncoming', { fromUser: '@e:f', fromDevice: 'E', isSelf: false, ...other })
+    expect(held()).toMatchObject({ verificationId, accountId, state: 'emoji' })
+    push('matrixVerificationResult', { success: false, error: 'cancelled' })
+    expect(held()).toMatchObject({ ...other, incoming: true, otherUser: '@e:f' })
+    push('matrixVerificationResult', { success: false, error: 'cancelled', ...other })
+    expect(held()).toBeNull()
+  })
 })
 
 describe('a message we send on IRC, and the server echoing it', () => {
@@ -157,5 +182,50 @@ describe('a message we send on IRC, and the server echoing it', () => {
     done({ ok: true })
     await sent
     expect(store.state.messagesByBuffer[bufferId].map((m) => [m.id, m.pending])).toEqual([['srv-1', undefined]])
+  })
+})
+
+describe('an edit to a styled message', () => {
+  function edited(update: Record<string, unknown>): { body?: string; html?: string } {
+    const store = new ChatStore() as unknown as { state: Record<string, unknown> & { messagesByBuffer: Record<string, { body?: string; html?: string }[]> }; handleEvent: (f: { event: string; data: unknown }) => void }
+    store.state = { ...store.state, messagesByBuffer: { b: [{ id: 'm1', ts: 100, bufferId: 'b', body: 'old words', html: '<b>old</b> words' } as never] } }
+    store.handleEvent({ event: 'messageUpdated', data: { bufferId: 'b', id: 'm1', ...update } })
+    return store.state.messagesByBuffer.b[0]
+  }
+
+  it('shows the new styles, or none, and never the old words', () => {
+    expect(edited({ body: 'new words', html: '<b>new</b> words' }).html).toBe('<b>new</b> words')
+    expect(edited({ body: 'new words', html: null }).html).toBeUndefined()
+    expect(edited({ body: 'new words' }).html).toBeUndefined()
+  })
+
+  it('keeps the styles when only a picture or a card arrived', () => {
+    expect(edited({ attachments: [] }).html).toBe('<b>old</b> words')
+    expect(edited({ body: 'old words', embeds: [] }).html).toBe('<b>old</b> words')
+  })
+})
+
+describe('what another program says to this one', () => {
+  type S = { state: { buffers: { unread: number }[] }; handleEvent: (f: { event: string; data: unknown }) => void }
+  function ready(): { store: S; openExternal: ReturnType<typeof vi.fn> } {
+    const openExternal = vi.fn()
+    vi.stubGlobal('window', { moho: { rpc: vi.fn().mockResolvedValue(undefined), openExternal } })
+    const store = new ChatStore() as unknown as S
+    store.state = { ...store.state, buffers: [{ id: 'i|#a', accountId: 'i', kind: 'channel', name: '#a', lastActivityTs: 500, unread: 3, highlight: true, mentions: 1 } as never] }
+    return { store, openExternal }
+  }
+
+  it('is read once another client read past the newest message, and not before', () => {
+    const { store } = ready()
+    store.handleEvent({ event: 'readMarker', data: { bufferId: 'i|#a', ts: 499 } })
+    expect(store.state.buffers[0]).toMatchObject({ unread: 3, mentions: 1 })
+    store.handleEvent({ event: 'readMarker', data: { bufferId: 'i|#a', ts: 500 } })
+    expect(store.state.buffers[0]).toMatchObject({ unread: 0, highlight: false, mentions: 0 })
+  })
+
+  it('opens the page a command answers with', () => {
+    const { store, openExternal } = ready()
+    store.handleEvent({ event: 'openUrl', data: { accountId: 'x', url: 'https://example.org/p' } })
+    expect(openExternal).toHaveBeenCalledWith('https://example.org/p')
   })
 })

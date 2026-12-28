@@ -483,8 +483,23 @@ export interface IncomingCall {
   video?: boolean
   /** Nothing in moho can take this call (Signal): it is answered on the phone, and can only be silenced here. */
   answerElsewhere?: boolean
-  /** Signal: the call's id, as RingRTC knows it. */
+  /** The call's id: Signal's as RingRTC knows it, Rocket.Chat's as its server does. */
   callId?: string
+}
+
+/** What a Rocket.Chat conversation's call button can do: `name` is the conference provider's, null where the server has none. */
+export interface RocketChatCallOffer {
+  name: string | null
+  /** Whether the provider takes the microphone's and camera's state along. */
+  capabilities: { mic?: boolean; cam?: boolean }
+  canStart: boolean
+  /** The call being placed in it, if one is. */
+  calling: string | null
+}
+
+/** A Rocket.Chat call ringing at the other end. */
+export interface RocketChatCalling {
+  callId: string
 }
 
 /** Where an account is currently connected in voice. */
@@ -627,7 +642,8 @@ export interface Embed {
    * picture that was linked, drawn as the picture and not as a card; and
    * "kicks" and "gift-sub" for what somebody did on a Kick stream - `author`
    * is who, `title` the amount, and for a gift `description` is who received
-   * it, one name to a line - drawn as the card Kick draws it.
+   * it, one name to a line - drawn as the card Kick draws it. "call" is a call in the history: `title` how it went,
+   * `description` how long it lasted, `icon` its glyph and `target` "voice" or "video", the same as the body says.
    */
   kind?: string
   /** For a "gif": the video or image to play as it stands, which is not the page that was linked. */
@@ -1070,6 +1086,10 @@ export interface GoogleChatHuddle {
   participants: GoogleChatHuddleParticipant[]
   startedAt: number
   active: boolean
+  /** A huddle is Workspace's; anything else held on Meet is a call. Absent from a daemon that does not tell them apart. */
+  kind?: 'huddle' | 'call'
+  /** Whether Google says it goes on, rather than only where a meeting is. */
+  stated?: boolean
 }
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected'

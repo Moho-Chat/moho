@@ -4604,22 +4604,6 @@ img.smilie {
   flex-shrink: 0;
 }
 
-.huddle-btn-active {
-  color: #26a69a !important;
-  position: relative;
-}
-
-.huddle-btn-active::after {
-  content: '';
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #26a69a;
-}
-
 .emoji-empty {
   padding: var(--spacing-m);
   text-align: center;
@@ -9490,8 +9474,14 @@ video.lightbox-media {
 }
 
 /* Who is talking: the green ring Discord draws. */
-.stage-tile.speaking {
+/* Over the picture: a shadow of the tile's own is behind the video that fills it. */
+.stage-tile.speaking::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   box-shadow: inset 0 0 0 3px var(--speaking);
+  pointer-events: none;
 }
 
 .stage-tile-face .avatar-fallback,
@@ -11657,6 +11647,12 @@ html[data-reduce-motion] *::after {
   overflow-y: auto;
 }
 
+.space-permission {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--spacing-m);
+}
+
 
 /* About on its own, set off from the rest by a rule above it. */
 .settings-rail-group.apart {
@@ -12240,6 +12236,23 @@ html[data-reduce-motion] *::after {
   font-style: normal;
 }
 
+/* A call in the history is something that happened between two people, not a notice: said plainly, in the accent. */
+.kick-event.notification.call:not(.warning) {
+  --kick-accent: var(--primary);
+}
+
+.kick-event.notification.call .kick-event-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-s);
+  font-style: normal;
+}
+
+.kick-event.notification.call:not(.warning) .kick-event-line {
+  color: inherit;
+}
+
 /* A moderation card that is not a penalty - a room's mode, someone let back, a shoutout - takes the accent of
    the window rather than the red of a ban. */
 .kick-event.moderation.soft {
@@ -12432,6 +12445,58 @@ html[data-reduce-motion] *::after {
   display: flex;
   gap: 2px;
   font-size: 20px;
+}
+.call-emojis {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 45%;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: #fff;
+  background: rgb(255 255 255 / 10%);
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+@media (max-width: 900px) {
+  .call-emojis .small {
+    display: none;
+  }
+}
+
+.call-emojis-four {
+  font-size: 18px;
+}
+
+.call-stars {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+
+.call-knocks {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 3;
+  display: grid;
+  gap: 6px;
+  max-width: 80%;
+  transform: translateX(-50%);
+}
+.call-knocks > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 80%);
+  color: #fff;
 }
 .call-captions {
   position: absolute;

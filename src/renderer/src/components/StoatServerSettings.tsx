@@ -191,7 +191,7 @@ export function StoatServerSettings({ bufferId, onClose }: { bufferId: string; o
         {tab === 'invites' && <Invites bufferId={bufferId} server={server} busy={busy} act={act} />}
         {tab === 'bans' && <Bans bufferId={bufferId} act={act} />}
         {tab === 'channels' && <Channels server={server} busy={busy} act={act} />}
-        {tab === 'roles' && <Roles server={server} busy={busy} act={act} />}
+        {tab === 'roles' && <Roles server={server} busy={busy} act={act} fluxer={bufferId.startsWith('fluxer:')} />}
         {tab === 'webhooks' && <Webhooks server={server} busy={busy} act={act} />}
         {tab === 'audit' && <Audit act={act} />}
       </div>
@@ -555,7 +555,7 @@ function ChannelPermissions({ channel, server, busy, act }: { channel: Channel; 
   )
 }
 
-function Roles({ server, busy, act }: { server: Overview; busy: boolean; act: Act }): JSX.Element {
+function Roles({ server, busy, act, fluxer }: { server: Overview; busy: boolean; act: Act; fluxer: boolean }): JSX.Element {
   const [open, setOpen] = useState<string | null>(null)
   const [fresh, setFresh] = useState('')
   const may = server.can.roles
@@ -581,7 +581,7 @@ function Roles({ server, busy, act }: { server: Overview; busy: boolean; act: Ac
             </button>
           )}
         </div>
-        {open === '' && <RoleEditor server={server} role={null} busy={busy} act={act} />}
+        {open === '' && <RoleEditor server={server} role={null} busy={busy} act={act} fluxer={fluxer} />}
       </div>
       {server.roles.map((r) => (
         <div key={r.id} className="steam-group-person">
@@ -606,7 +606,7 @@ function Roles({ server, busy, act }: { server: Overview; busy: boolean; act: Ac
             )}
             {may && <ConfirmButton label="Delete" question={`Delete the role ${r.name}?`} confirmLabel="Delete" danger onConfirm={() => void act('deleteRole', { roleId: r.id })} />}
           </div>
-          {open === r.id && <RoleEditor server={server} role={r} busy={busy} act={act} />}
+          {open === r.id && <RoleEditor server={server} role={r} busy={busy} act={act} fluxer={fluxer} />}
         </div>
       ))}
       {may && (
@@ -621,8 +621,8 @@ function Roles({ server, busy, act }: { server: Overview; busy: boolean; act: Ac
   )
 }
 
-/** One role's name, colour and what it allows and denies; with no role, what everybody may do. */
-function RoleEditor({ server, role, busy, act }: { server: Overview; role: Role | null; busy: boolean; act: Act }): JSX.Element {
+/** One role's name, colour and what it allows and denies; with no role, what everybody may do. A Fluxer role only allows. */
+function RoleEditor({ server, role, busy, act, fluxer }: { server: Overview; role: Role | null; busy: boolean; act: Act; fluxer: boolean }): JSX.Element {
   const [name, setName] = useState(role?.name ?? '')
   const [colour, setColour] = useState(role?.colour ?? '')
   const [hoist, setHoist] = useState(role?.hoist ?? false)
@@ -656,7 +656,7 @@ function RoleEditor({ server, role, busy, act }: { server: Overview; role: Role 
           </div>
         </>
       )}
-      <PermissionEditor permissions={server.permissions} value={value} onChange={setValue} channel={false} onlyAllow={!role} disabled={busy || !server.can.permissions} />
+      <PermissionEditor permissions={server.permissions} value={value} onChange={setValue} channel={false} onlyAllow={!role || fluxer} disabled={busy || !server.can.permissions} />
       {server.can.permissions && (
         <div className="field-row">
           <button type="button" className="button" disabled={busy} onClick={() => void act('setRolePermissions', { roleId: role?.id ?? '', allow: value.allow, deny: value.deny })}>

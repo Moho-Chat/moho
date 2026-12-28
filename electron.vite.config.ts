@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
-import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
+import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 // @ts-expect-error - a plain .mjs script, shared with the daemon build scripts
 import { versionLabel } from './scripts/version-label.mjs'
@@ -37,23 +37,25 @@ const define = {
   __APP_VERSION__: JSON.stringify(versionLabel())
 }
 
+// CommonJS files are strict only if they say so, and the bundler leaves it out unless asked.
+const strict = true
+
 export default defineConfig({
   main: {
     define,
-    plugins: [externalizeDepsPlugin()],
     // entry.ts picks the client or the daemon's web helper; each is a chunk of
     // its own beside it, so `__dirname` is out/main for both, as it always was.
-    build: { rollupOptions: { input: { index: resolve('src/main/entry.ts') }, output: { chunkFileNames: '[name].js' } } }
+    build: { rolldownOptions: { input: { index: resolve('src/main/entry.ts') }, output: { chunkFileNames: '[name].js', strict } } }
   },
   preload: {
-    plugins: [externalizeDepsPlugin()],
     build: {
-      rollupOptions: {
+      rolldownOptions: {
         input: {
           index: resolve('src/preload/index.ts'),
           webhelper: resolve('src/preload/webhelper.ts'),
           meetbridge: resolve('src/preload/meetbridge.ts')
-        }
+        },
+        output: { strict }
       }
     }
   },
@@ -62,6 +64,6 @@ export default defineConfig({
     root: resolve('src/renderer'),
     resolve: { alias: { '@': resolve('src/renderer/src') } },
     plugins: [react()],
-    build: { rollupOptions: { input: { index: resolve('src/renderer/index.html') } } }
+    build: { rolldownOptions: { input: { index: resolve('src/renderer/index.html') } } }
   }
 })

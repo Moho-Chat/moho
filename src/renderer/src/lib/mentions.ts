@@ -69,6 +69,12 @@ export function mentionInsert(service: string | undefined, name: string, atLineS
   return `@${name} `
 }
 
+/** A channel being named at the caret ("#gen"), where the service links channels by name (Slack), or null. */
+export function channelQuery(before: string): string | null {
+  const match = before.match(/(?:^|[\s(])#([^\s#]*)$/)
+  return match ? match[1] : null
+}
+
 /**
  * The mention being typed at the caret, or null.
  *
@@ -76,15 +82,18 @@ export function mentionInsert(service: string | undefined, name: string, atLineS
  * query counts: typing "@" alone is somebody asking who is here, which is
  * exactly when the list is most useful.
  */
-/** A channel being named at the caret ("#gen"), where the service links channels by name (Slack), or null. */
-export function channelQuery(before: string): string | null {
-  const match = before.match(/(?:^|[\s(])#([^\s#]*)$/)
-  return match ? match[1] : null
-}
-
-export function mentionQuery(before: string): string | null {
+export function mentionQuery(before: string, names: string[] = []): string | null {
   const match = before.match(/(?:^|[\s(])@([^\s@]*)$/)
-  return match ? match[1] : null
+  if (match) return match[1]
+  // Past a space only the names here can tell a mention from prose: it is one
+  // while some name still goes on from what is typed. A name typed out in full
+  // and followed by a space is finished, though a longer one may begin with it.
+  const spaced = before.match(/(?:^|[\s(])@([^\s@][^@\n]*)$/)
+  if (!spaced) return null
+  const query = spaced[1].toLowerCase()
+  const known = names.map((name) => name.toLowerCase())
+  if (query !== query.trimEnd() && known.includes(query.trimEnd())) return null
+  return known.some((name) => name.startsWith(query)) ? spaced[1] : null
 }
 
 /**
