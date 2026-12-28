@@ -17,44 +17,76 @@ Each section has two parts:
   that made it, including dependency updates
   (`node scripts/changelog-deps.mjs <previous tag>` lists those).
 
-## [Unreleased]
+## [1.7.0]
 
 ### Major features
 
-- **Telegram calls**: one-to-one voice and video calls with a contact, with the emoji to compare and a card in the conversation for each (missed, declined or how long); and cameras and shared screens in a group's voice chat.
-- **Google Chat calls**: voice calls, video calls and screen sharing from a direct message's or a space's header, held in moho on Google Meet, with names, who is speaking, people asking to be let in, and ringing for a one-to-one call. Huddles (Google Workspace) are shown, joined and ended as Google says, untested for want of a Workspace account. Refused for an account that goes through Tor or a proxy.
+- **Telegram calls**: one-to-one voice and video calls with a contact, with the emoji to compare and a card in the conversation for each (missed, declined or how long); and cameras and shared screens in a group's voice chat. Not yet tried on a live Telegram call.
+- **Google Chat calls**: voice calls, video calls and screen sharing from a direct message's or a space's header, held in moho on Google Meet, with names, who is speaking, people asking to be let in, and ringing for a one-to-one call. Not yet tried on a live Google call. Huddles (Google Workspace) are shown, joined and ended as Google says, untested for want of a Workspace account. Refused for an account that goes through Tor or a proxy.
 - **Rocket.Chat calls**: a call button where the server has a conference provider (Jitsi, BigBlueButton, Google Meet, Pexip...), a direct call that rings with accept and decline, and a room's call in the conversation with Join. The call itself opens in the browser; an account on Tor or a proxy is asked first.
 
 ### Fixes, patches and changes
 
-- Telegram secret chats: two messages sent at once no longer end the chat, messages after a lost one wait for it and are shown in order, pictures, videos, stickers and voice messages from the official apps are shown, and timers go on after a restart (#26)
-- Telegram groups with topics: muting a topic no longer mutes the group, stickers and polls and voice messages go to the topic they were sent in, a link to a topic opens it, and search finds what was said in it (#26)
-- Telegram: an edited message shows its new formatting and keeps its picture, a link's card appears when Telegram has read the page, and scrolling back no longer skips messages sent in the same second (#26)
-- Telegram: closing a group to its members leaves their other rights alone, a picture over 10 MB is sent as a file, a session ended from another device is noticed, and a poll's tally is right after voting (#26)
-- Google Chat: a Workspace space's permissions are shown in its settings, and a space only its managers may post in is read-only for the rest (#30)
-- Google Chat: the settings page shows the status and Do Not Disturb the account has, where Save used to clear a status it had not shown (#30)
-- Google Chat: an account Google answers with 403 asks to sign in again and stops reconnecting, as with 401 (#30)
-- Google Chat: the session a call is held with is no longer left on disk (#30)
-- Calls: the ring around whoever is speaking shows over their picture, on every service; it was drawn behind it (#30)
-- Security, Matrix: the encryption library is updated for four advisories about verifying devices and people (RUSTSEC-2026-0699 to -0702). An identity a dishonest server had tampered with is removed and fetched again, and has to be verified again; while you compare emoji, another request waits its turn (#371)
-- Signal: a group message that missed somebody says who and why and can be sent again to them; edits keep their files, quote and styles; disappearing messages go while offline; blocked people's calls and stories stay out; messages are acknowledged only once stored; logs no longer carry message content (#35)
-- Security, Matrix: after your other device (or another person's) scans moho's QR code, moho asks whether it says the scan worked before trusting it, where it used to trust the scan by itself
-- Signal: a message can be deleted for everyone for a day after it was sent, as in Signal's own apps, which ignore a later one; after that it is "Delete on this computer". Note to Self is not held to the day
-- Security: Electron 44.13.3, Signal's call library (ringrtc) 2.79.0, and tar, semver and undici, for the advisories `npm audit` listed against what moho ships
-- Security: the tools moho is built and tested with are updated (vite 8, electron-vite 6, vitest 5, happy-dom 21, electron-builder 27 alpha), so `npm audit` lists nothing at all; the old ones had four critical advisories. None of them is part of the app
-- Signal calls: whoever places a call is heard from its start, not only after muting and unmuting; others in a call link's call can decrypt you; and a call answered at once is no longer left unanswered (#35)
-- Signal: an opened view-once picture shows in the viewer again (#369)
-- Mentions: the list of names stays open past a space, so a name of several words can be typed in full
-- Exports no longer leave out messages sent in the same second as the last of a page
-- Matrix: "Whose members may join" shows the space the room names, not always the first one
-- Stoat and Fluxer: saving permissions keeps the ones moho has no name for
-- Steam groups: changing a role keeps the power moho does not show, a role Steam left out of its answer is an error and not a role that may do nothing, and you are no longer offered to remove yourself
-- Rocket.Chat: messages deleted in bulk go from the window and the scrollback
-- Mattermost: a page a command answers with opens in the browser; a team's webhooks are shown on Mattermost 12 and newer, with who made each
-- IRC: a conversation read to its end in another client is marked read
-- IRC: after a lost connection the channels that were open are joined again, not only the ones joined on connecting, and `/join #channel key` joins a channel that has a key
-- XMPP calls: a third change to a running call (camera, then screen, then camera again) no longer fails
-- Mattermost calls: the microphone is heard from the start, whoever joins sees who is not muted, and a direct call ends when the other person leaves
+- Telegram secret chats: two messages sent at once no longer end the chat, messages after a lost one wait for it and are shown in order, pictures, videos, stickers and voice messages from the official apps are shown, and timers go on after a restart (#26) ([moho `701a1a3`](https://github.com/Moho-Chat/moho/commit/701a1a3), [nobilis `34b85da`](https://github.com/Moho-Chat/nobilis/commit/34b85da))
+- Telegram groups with topics: muting a topic no longer mutes the group, stickers and polls and voice messages go to the topic they were sent in, a link to a topic opens it, and search finds what was said in it (#26) ([moho `b91e9d9`](https://github.com/Moho-Chat/moho/commit/b91e9d9), [nobilis `efc0605`](https://github.com/Moho-Chat/nobilis/commit/efc0605))
+- Telegram: an edited message shows its new formatting and keeps its picture, a link's card appears when Telegram has read the page, and scrolling back no longer skips messages sent in the same second (#26) ([moho `b91e9d9`](https://github.com/Moho-Chat/moho/commit/b91e9d9), [nobilis `46e2c09`](https://github.com/Moho-Chat/nobilis/commit/46e2c09))
+- Telegram: closing a group to its members leaves their other rights alone, a picture over 10 MB is sent as a file, a session ended from another device is noticed, and a poll's tally is right after voting (#26) ([moho `b91e9d9`](https://github.com/Moho-Chat/moho/commit/b91e9d9), [nobilis `dbdb441`](https://github.com/Moho-Chat/nobilis/commit/dbdb441))
+- Google Chat: a Workspace space's permissions are shown in its settings, and a space only its managers may post in is read-only for the rest (#30) ([moho `e4e34aa`](https://github.com/Moho-Chat/moho/commit/e4e34aa), [nobilis `52d4503`](https://github.com/Moho-Chat/nobilis/commit/52d4503))
+- Google Chat: the settings page shows the status and Do Not Disturb the account has, where Save used to clear a status it had not shown (#30) ([moho `e4e34aa`](https://github.com/Moho-Chat/moho/commit/e4e34aa))
+- Google Chat: an account Google answers with 403 asks to sign in again and stops reconnecting, as with 401 (#30) ([nobilis `9f29787`](https://github.com/Moho-Chat/nobilis/commit/9f29787))
+- Google Chat: the session a call is held with is no longer left on disk (#30) ([moho `b43b31b`](https://github.com/Moho-Chat/moho/commit/b43b31b), [nobilis `52d4503`](https://github.com/Moho-Chat/nobilis/commit/52d4503))
+- Calls: the ring around whoever is speaking shows over their picture, on every service; it was drawn behind it (#30) ([moho `b43b31b`](https://github.com/Moho-Chat/moho/commit/b43b31b))
+- Security, Matrix: the encryption library is updated for four advisories about verifying devices and people (RUSTSEC-2026-0699 to -0702). An identity a dishonest server had tampered with is removed and fetched again, and has to be verified again; while you compare emoji, another request waits its turn (#371) ([moho `391cde6`](https://github.com/Moho-Chat/moho/commit/391cde6), [moho `7d4a9d1`](https://github.com/Moho-Chat/moho/commit/7d4a9d1), [moho `452e1c6`](https://github.com/Moho-Chat/moho/commit/452e1c6), [nobilis `8c9569d`](https://github.com/Moho-Chat/nobilis/commit/8c9569d), [nobilis `af8ec4d`](https://github.com/Moho-Chat/nobilis/commit/af8ec4d), [nobilis `a3beada`](https://github.com/Moho-Chat/nobilis/commit/a3beada), [nobilis `4129607`](https://github.com/Moho-Chat/nobilis/commit/4129607))
+- Signal: a group message that missed somebody says who and why and can be sent again to them; edits keep their files, quote and styles; disappearing messages go while offline; blocked people's calls and stories stay out; messages are acknowledged only once stored; logs no longer carry message content (#35) ([moho `4d22ab8`](https://github.com/Moho-Chat/moho/commit/4d22ab8), [moho `8939a0e`](https://github.com/Moho-Chat/moho/commit/8939a0e), [nobilis `a215fb1`](https://github.com/Moho-Chat/nobilis/commit/a215fb1), [nobilis `3dcdd59`](https://github.com/Moho-Chat/nobilis/commit/3dcdd59), [nobilis `c24c276`](https://github.com/Moho-Chat/nobilis/commit/c24c276), [nobilis `65341d8`](https://github.com/Moho-Chat/nobilis/commit/65341d8))
+- Security, Matrix: after your other device (or another person's) scans moho's QR code, moho asks whether it says the scan worked before trusting it, where it used to trust the scan by itself ([moho `572bb41`](https://github.com/Moho-Chat/moho/commit/572bb41), [nobilis `2d30acd`](https://github.com/Moho-Chat/nobilis/commit/2d30acd))
+- Signal: a message can be deleted for everyone for a day after it was sent, as in Signal's own apps, which ignore a later one; after that it is "Delete on this computer". Note to Self is not held to the day ([moho `572bb41`](https://github.com/Moho-Chat/moho/commit/572bb41), [nobilis `2d30acd`](https://github.com/Moho-Chat/nobilis/commit/2d30acd))
+- Security: Electron 44.13.3, Signal's call library (ringrtc) 2.79.0, and tar, semver and undici, for the advisories `npm audit` listed against what moho ships ([moho `572bb41`](https://github.com/Moho-Chat/moho/commit/572bb41))
+- Security: the tools moho is built and tested with are updated (vite 8, electron-vite 6, vitest 5, happy-dom 21, electron-builder 27 alpha), so `npm audit` lists nothing at all; the old ones had four critical advisories. None of them is part of the app ([moho `93cc73e`](https://github.com/Moho-Chat/moho/commit/93cc73e), [moho `158a232`](https://github.com/Moho-Chat/moho/commit/158a232))
+- Signal calls: whoever places a call is heard from its start, not only after muting and unmuting; others in a call link's call can decrypt you; and a call answered at once is no longer left unanswered (#35) ([moho `792a769`](https://github.com/Moho-Chat/moho/commit/792a769))
+- Signal: an opened view-once picture shows in the viewer again (#369) ([moho `403630e`](https://github.com/Moho-Chat/moho/commit/403630e))
+- Mentions: the list of names stays open past a space, so a name of several words can be typed in full ([moho `4c2cb8f`](https://github.com/Moho-Chat/moho/commit/4c2cb8f))
+- Exports no longer leave out messages sent in the same second as the last of a page ([moho `2ce417c`](https://github.com/Moho-Chat/moho/commit/2ce417c), [nobilis `8c21375`](https://github.com/Moho-Chat/nobilis/commit/8c21375))
+- Matrix: "Whose members may join" shows the space the room names, not always the first one ([moho `2ce417c`](https://github.com/Moho-Chat/moho/commit/2ce417c))
+- Stoat and Fluxer: saving permissions keeps the ones moho has no name for ([moho `54e1072`](https://github.com/Moho-Chat/moho/commit/54e1072), [nobilis `d2cd2d4`](https://github.com/Moho-Chat/nobilis/commit/d2cd2d4))
+- Steam groups: changing a role keeps the power moho does not show, a role Steam left out of its answer is an error and not a role that may do nothing, and you are no longer offered to remove yourself ([moho `c5550dd`](https://github.com/Moho-Chat/moho/commit/c5550dd), [nobilis `d208eca`](https://github.com/Moho-Chat/nobilis/commit/d208eca))
+- Rocket.Chat: messages deleted in bulk go from the window and the scrollback ([moho `6336155`](https://github.com/Moho-Chat/moho/commit/6336155), [nobilis `f48053d`](https://github.com/Moho-Chat/nobilis/commit/f48053d))
+- Mattermost: a page a command answers with opens in the browser; a team's webhooks are shown on Mattermost 12 and newer, with who made each ([moho `6336155`](https://github.com/Moho-Chat/moho/commit/6336155), [moho `a5c3b66`](https://github.com/Moho-Chat/moho/commit/a5c3b66), [nobilis `fade9a7`](https://github.com/Moho-Chat/nobilis/commit/fade9a7), [nobilis `05a8c93`](https://github.com/Moho-Chat/nobilis/commit/05a8c93))
+- IRC: a conversation read to its end in another client is marked read ([moho `6336155`](https://github.com/Moho-Chat/moho/commit/6336155))
+- IRC: after a lost connection the channels that were open are joined again, not only the ones joined on connecting, and `/join #channel key` joins a channel that has a key ([moho `be04d13`](https://github.com/Moho-Chat/moho/commit/be04d13), [nobilis `a30afec`](https://github.com/Moho-Chat/nobilis/commit/a30afec))
+- XMPP calls: a third change to a running call (camera, then screen, then camera again) no longer fails ([moho `32d522f`](https://github.com/Moho-Chat/moho/commit/32d522f), [nobilis `04482cb`](https://github.com/Moho-Chat/nobilis/commit/04482cb))
+- Mattermost calls: the microphone is heard from the start, whoever joins sees who is not muted, and a direct call ends when the other person leaves ([moho `32d522f`](https://github.com/Moho-Chat/moho/commit/32d522f), [nobilis `06545fe`](https://github.com/Moho-Chat/nobilis/commit/06545fe))
+- Signal calls: a hang-up goes from the right account, two calls placed at once settle on one, and a call that failed to start no longer blocks the next ([moho `566fe2b`](https://github.com/Moho-Chat/moho/commit/566fe2b))
+- Telegram: a slow mode of any length can be shown and kept ([moho `701a1a3`](https://github.com/Moho-Chat/moho/commit/701a1a3))
+- Sneedchat: a chat session taken back (by a forum page open elsewhere) is admitted again at once, without a reconnecting banner ([nobilis `b1ed030`](https://github.com/Moho-Chat/nobilis/commit/b1ed030))
+- Sneedchat: files still processing, dropped by the uploads host, finished while you were away or large enough to take minutes are fetched, asked for again if they fail, and hold their place in the conversation at the right size ([nobilis `dcc4867`](https://github.com/Moho-Chat/nobilis/commit/dcc4867), [nobilis `64e012b`](https://github.com/Moho-Chat/nobilis/commit/64e012b), [nobilis `ddea725`](https://github.com/Moho-Chat/nobilis/commit/ddea725), [nobilis `84a7659`](https://github.com/Moho-Chat/nobilis/commit/84a7659), [nobilis `9016f7b`](https://github.com/Moho-Chat/nobilis/commit/9016f7b), [nobilis `98404ab`](https://github.com/Moho-Chat/nobilis/commit/98404ab))
+- Discord: a YouTube share link and its embed are one video, not two links ([nobilis `89df013`](https://github.com/Moho-Chat/nobilis/commit/89df013))
+- Logging: the daemon can keep its own log file (`--log-file`), so what it says is not lost once the window that started it has gone ([nobilis `639d110`](https://github.com/Moho-Chat/nobilis/commit/639d110))
+- Added Rust crate ctr 0.9.2 ([nobilis `66b9f99`](https://github.com/Moho-Chat/nobilis/commit/66b9f99))
+- Updated Rust crate arti-client from 0.47.0 to 0.49.0 ([nobilis `8c9569d`](https://github.com/Moho-Chat/nobilis/commit/8c9569d))
+- Updated Rust crate futures from 0.3.33 to 0.3.34 ([nobilis `8c9569d`](https://github.com/Moho-Chat/nobilis/commit/8c9569d))
+- Updated Rust crate libc from 0.2.189 to 0.2.192 ([nobilis `8c9569d`](https://github.com/Moho-Chat/nobilis/commit/8c9569d))
+- Updated Rust crate matrix-sdk-common from 0.19.1 to 0.20.1 ([nobilis `8c9569d`](https://github.com/Moho-Chat/nobilis/commit/8c9569d))
+- Updated Rust crate matrix-sdk-crypto from 0.19.1 to 0.20.1 ([nobilis `8c9569d`](https://github.com/Moho-Chat/nobilis/commit/8c9569d))
+- Updated Rust crate matrix-sdk-sqlite from 0.19.1 to 0.20.1 ([nobilis `8c9569d`](https://github.com/Moho-Chat/nobilis/commit/8c9569d))
+- Updated Rust crate regex from 1.13.1 to 1.13.2 ([nobilis `8c9569d`](https://github.com/Moho-Chat/nobilis/commit/8c9569d))
+- Updated Rust crate ruma-client-api from 0.25.0 to 0.26.0 ([nobilis `8c9569d`](https://github.com/Moho-Chat/nobilis/commit/8c9569d))
+- Updated Rust crate ruma-common from 0.20.0 to 0.21.0 ([nobilis `8c9569d`](https://github.com/Moho-Chat/nobilis/commit/8c9569d))
+- Updated Rust crate ruma-events from 0.35.0 to 0.36.0 ([nobilis `8c9569d`](https://github.com/Moho-Chat/nobilis/commit/8c9569d))
+- Updated Rust crate rusqlite from 0.40.2 to 0.41.1 ([nobilis `8c9569d`](https://github.com/Moho-Chat/nobilis/commit/8c9569d))
+- Updated Rust crate tokio from 1.53.3 to 1.55.0 ([nobilis `8c9569d`](https://github.com/Moho-Chat/nobilis/commit/8c9569d))
+- Updated Rust crate tokio-util from 0.7.19 to 0.7.20 ([nobilis `8c9569d`](https://github.com/Moho-Chat/nobilis/commit/8c9569d))
+- Updated Rust crate tor-rtcompat from 0.47.0 to 0.49.0 ([nobilis `8c9569d`](https://github.com/Moho-Chat/nobilis/commit/8c9569d))
+- Updated Rust crate zeroize from 1.9.0 to 1.9.2 ([nobilis `8c9569d`](https://github.com/Moho-Chat/nobilis/commit/8c9569d))
+- Added Rust crate rmp-serde 1.3.1 ([nobilis `a3beada`](https://github.com/Moho-Chat/nobilis/commit/a3beada))
+- Updated npm package @signalapp/ringrtc from 2.75.0 to 2.79.0 ([moho `572bb411`](https://github.com/Moho-Chat/moho/commit/572bb411))
+- Updated npm package electron from 44.4.4 to 44.13.3 ([moho `572bb411`](https://github.com/Moho-Chat/moho/commit/572bb411))
+- Updated npm package electron-builder from 26.15.3 to 27.0.0-alpha.18 ([moho `572bb41`](https://github.com/Moho-Chat/moho/commit/572bb41), [moho `93cc73e`](https://github.com/Moho-Chat/moho/commit/93cc73e))
+- Updated npm package @vitejs/plugin-react from 4.7.0 to 6.4.0 ([moho `93cc73ee`](https://github.com/Moho-Chat/moho/commit/93cc73ee))
+- Updated npm package electron-vite from 2.3.0 to 6.0.0 ([moho `93cc73ee`](https://github.com/Moho-Chat/moho/commit/93cc73ee))
+- Added npm package esbuild 0.28.2 ([moho `93cc73ee`](https://github.com/Moho-Chat/moho/commit/93cc73ee))
+- Updated npm package happy-dom from 15.11.7 to 21.0.4 ([moho `93cc73ee`](https://github.com/Moho-Chat/moho/commit/93cc73ee))
+- Updated npm package vite from 5.4.21 to 8.4.6 ([moho `93cc73ee`](https://github.com/Moho-Chat/moho/commit/93cc73ee))
+- Updated npm package vitest from 2.1.9 to 5.1.2 ([moho `93cc73ee`](https://github.com/Moho-Chat/moho/commit/93cc73ee))
 
 ## [1.6.5]
 
