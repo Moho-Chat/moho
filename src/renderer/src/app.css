@@ -16040,7 +16040,9 @@ select.text-field {
    The system repaints every background as its own window colour and drops
    box shadows, so whatever was said by a fill alone goes unsaid: a switch
    loses its knob, a chosen option looks like the others, a dot is gone.
-   These say it again in the system's colours. Keep this last in the file. */
+   These say it again in the theme's text colour (white on a black theme,
+   black on a white one) rather than its highlight. Keep this last in the
+   file. */
 @media (forced-colors: active) {
   /* Switched on, or the one chosen. The descendants are named because an
      element that opts out passes that on, and their theme colours would
@@ -16080,9 +16082,9 @@ select.text-field {
     .debug-privacy-btn.active
   ) {
     forced-color-adjust: none;
-    background: Highlight;
-    border-color: Highlight;
-    color: HighlightText;
+    background: CanvasText;
+    border-color: CanvasText;
+    color: Canvas;
   }
 
   :is(
@@ -16108,7 +16110,7 @@ select.text-field {
     .reaction-pill.mine
   ) * {
     /* Over the icon colours the themes set with longer selectors. */
-    color: HighlightText !important;
+    color: Canvas !important;
   }
 
   /* The sliding thumb would sit under the highlighted option. */
@@ -16139,7 +16141,7 @@ select.text-field {
   }
 
   .switch.on .switch-knob {
-    background: HighlightText;
+    background: Canvas;
   }
 
   /* The system's own boxes and circles draw their ticks correctly. */
@@ -16156,13 +16158,17 @@ select.text-field {
   .rail-divider,
   .status-rule,
   .typing-dots i,
-  .voice-bar,
   .buffer-row.unread:not(.active)::before,
   .date-divider::before,
   .date-divider::after,
   .new-divider::before {
     forced-color-adjust: none;
     background: CanvasText;
+  }
+
+  .voice-bar {
+    forced-color-adjust: none;
+    background: GrayText;
   }
 
   .unread-dot,
@@ -16175,7 +16181,7 @@ select.text-field {
   .rail-tile.drop-before::before,
   .rail-tile.drop-after::before {
     forced-color-adjust: none;
-    background: Highlight;
+    background: CanvasText;
   }
 
   :is(.voice-meter, .voice-panel .voice-level, .transfer-bar, .debug-card-bar) {
@@ -16212,17 +16218,17 @@ select.text-field {
 
   /* Rings drawn with a shadow. */
   :is(.voice-member.speaking .voice-member-face, .lightbox-thumb.current, .accent-swatch.active) {
-    outline: 2px solid Highlight;
+    outline: 2px solid CanvasText;
     outline-offset: 2px;
   }
 
   .stage-tile.speaking::after {
-    border: 3px solid Highlight;
+    border: 3px solid CanvasText;
   }
 
   .rail-tile.active .rail-face,
   .reward-emote.selected {
-    outline: 2px solid Highlight;
+    outline: 2px solid CanvasText;
     outline-offset: -2px;
   }
 
@@ -16233,7 +16239,7 @@ select.text-field {
   }
 
   :is(.switch.on, .buffer-row.active, .settings-rail-item.active, .account-row.active, .side-tabs-item.active) .icon-mask {
-    background: HighlightText !important;
+    background: Canvas !important;
   }
 
   /* Faces with no picture are a letter on a filled shape. */
@@ -16242,8 +16248,21 @@ select.text-field {
     border: 1px solid CanvasText;
   }
 
+  /* Sliders, the system's ticks, and the bar beside the chosen settings page
+     would otherwise come out in the highlight colour. */
+  input[type='range'],
+  input[type='checkbox'],
+  input[type='radio'] {
+    forced-color-adjust: none;
+    accent-color: CanvasText;
+  }
+
+  .settings-rail-item.active::before {
+    display: none;
+  }
+
   /* A shadow was these fields' focus mark. */
   :is(input, textarea, select, button):focus-visible {
-    outline: 2px solid Highlight;
+    outline: 2px solid CanvasText;
   }
 }
