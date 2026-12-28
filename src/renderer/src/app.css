@@ -16034,3 +16034,216 @@ select.text-field {
 .filter-editor-buttons {
   justify-content: flex-end;
 }
+
+/* --- high contrast (Windows contrast themes) --------------------------------
+
+   The system repaints every background as its own window colour and drops
+   box shadows, so whatever was said by a fill alone goes unsaid: a switch
+   loses its knob, a chosen option looks like the others, a dot is gone.
+   These say it again in the system's colours. Keep this last in the file. */
+@media (forced-colors: active) {
+  /* Switched on, or the one chosen. The descendants are named because an
+     element that opts out passes that on, and their theme colours would
+     otherwise come through on the highlight. */
+  :is(
+    .switch.on,
+    .setting-segmented button.active,
+    .segmented button.active,
+    .route-level-option.on,
+    .settings-rail-item.active,
+    .side-tabs-item.active,
+    .account-row.active,
+    .account-list-add.active,
+    .buffer-row.active,
+    .switcher-row.selected,
+    .command-option.active,
+    .mention-option.active,
+    .shortcode-option.active,
+    .status-choice.current,
+    .friend-row.picked,
+    .join-row.picked,
+    .staged-action.on,
+    .lc-chip.on,
+    .lc-mark.on,
+    .service-chip.active,
+    .stage-button.active,
+    .event-button.on,
+    .event-where.on,
+    .emoji-tab.active,
+    .emoji-rail-item.active,
+    .emoji-tone-choice.active,
+    .icon-button.active,
+    .signal-call .call-toggle.on,
+    .vp-speed-option.on,
+    .reaction-pill.mine,
+    .debug-pill.active,
+    .debug-privacy-btn.active
+  ) {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+
+  :is(
+    .setting-segmented button.active,
+    .segmented button.active,
+    .route-level-option.on,
+    .settings-rail-item.active,
+    .side-tabs-item.active,
+    .account-row.active,
+    .account-list-add.active,
+    .buffer-row.active,
+    .switcher-row.selected,
+    .command-option.active,
+    .mention-option.active,
+    .shortcode-option.active,
+    .status-choice.current,
+    .friend-row.picked,
+    .join-row.picked,
+    .staged-action.on,
+    .lc-chip.on,
+    .service-chip.active,
+    .event-where.on,
+    .reaction-pill.mine
+  ) * {
+    /* Over the icon colours the themes set with longer selectors. */
+    color: HighlightText !important;
+  }
+
+  /* The sliding thumb would sit under the highlighted option. */
+  .route-level-thumb {
+    display: none;
+  }
+
+  .tab.active,
+  .tabs-tab.active,
+  .reply-ping.on,
+  .room-settings-tab.active {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+
+  /* The switch: an outlined track and a solid knob, filled when on. */
+  .switch {
+    forced-color-adjust: none;
+    border-color: ButtonText;
+  }
+
+  .switch:not(.on) {
+    background: Canvas;
+  }
+
+  .switch-knob {
+    background: ButtonText;
+  }
+
+  .switch.on .switch-knob {
+    background: HighlightText;
+  }
+
+  /* The system's own boxes and circles draw their ticks correctly. */
+  input[type='checkbox'],
+  input[type='radio'] {
+    appearance: auto;
+    background-image: none;
+  }
+
+  /* Marks that are nothing but a fill. Pseudo-elements are listed outside
+     :is(), which silently drops them. */
+  .rail-pill,
+  .context-menu-separator,
+  .rail-divider,
+  .status-rule,
+  .typing-dots i,
+  .voice-bar,
+  .buffer-row.unread:not(.active)::before,
+  .date-divider::before,
+  .date-divider::after,
+  .new-divider::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  .unread-dot,
+  .tabs-badge,
+  .voice-bar.played,
+  .voice-meter-fill,
+  .voice-panel .voice-level-fill,
+  .transfer-bar-fill,
+  .debug-card-bar-fill,
+  .rail-tile.drop-before::before,
+  .rail-tile.drop-after::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+
+  :is(.voice-meter, .voice-panel .voice-level, .transfer-bar, .debug-card-bar) {
+    border: 1px solid CanvasText;
+  }
+
+  /* Status dots and colour choices mean what their colour says: left as they are. */
+  :is(
+    .status-dot,
+    .connection-dot,
+    .profile-status-dot,
+    .live-event-dot,
+    .stream-live-dot,
+    .voice-recording-dot,
+    .presence-online,
+    .presence-idle,
+    .presence-dnd,
+    .presence-focus,
+    .presence-offline,
+    .presence-connecting,
+    .state-pill-dot,
+    .account-row-dot,
+    .user-state-dot,
+    .lc-swatch,
+    .accent-swatch
+  ) {
+    forced-color-adjust: none;
+  }
+
+  /* Counts, which would otherwise be a number with nothing round it. */
+  :is(.unread-badge, .rail-count, .rail-downloads, .mentions-count, .live-badge, .live-pill, .new-divider > span) {
+    border: 1px solid CanvasText;
+  }
+
+  /* Rings drawn with a shadow. */
+  :is(.voice-member.speaking .voice-member-face, .lightbox-thumb.current, .accent-swatch.active) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .stage-tile.speaking::after {
+    border: 3px solid Highlight;
+  }
+
+  .rail-tile.active .rail-face,
+  .reward-emote.selected {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  /* A masked glyph is a background cut to shape: it went with the rest. */
+  .icon-mask {
+    forced-color-adjust: none;
+    background: CanvasText !important;
+  }
+
+  :is(.switch.on, .buffer-row.active, .settings-rail-item.active, .account-row.active, .side-tabs-item.active) .icon-mask {
+    background: HighlightText !important;
+  }
+
+  /* Faces with no picture are a letter on a filled shape. */
+  .rail-face,
+  .avatar-fallback {
+    border: 1px solid CanvasText;
+  }
+
+  /* A shadow was these fields' focus mark. */
+  :is(input, textarea, select, button):focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
