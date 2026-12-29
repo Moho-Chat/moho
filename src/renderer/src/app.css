@@ -11507,6 +11507,7 @@ html[data-reduce-motion] *::after {
 }
 
 .hotkey-recorder.recording {
+  background: var(--primary-pressed);
   border-color: var(--primary);
   color: var(--primary);
 }

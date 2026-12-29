@@ -677,7 +677,7 @@ function HotkeyRecorder(): JSX.Element {
           effect under X11; on Wayland, bind your compositor to focus moho instead.
         </div>
         {refused && (
-          <div className="small error-text" role="alert">
+          <div className="small warn-text" role="alert">
             {refused}.
           </div>
         )}
