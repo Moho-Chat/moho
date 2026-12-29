@@ -44,6 +44,7 @@ import {
   type RailDropTarget,
   type RailSlot,
   type RailFolder,
+  type RailDrop,
   type RailEntry,
   type RailFolderEntry,
   type RailLayout,
@@ -57,6 +58,17 @@ import {
   isDirectMessage,
   type RailGroup
 } from '../lib/groups'
+import {
+  arrangeByHand,
+  followed,
+  followService,
+  keeperOf,
+  keepOwnOrder,
+  readyToMove,
+  withLooks,
+  type FolderLooks,
+  type KeptFolders
+} from '../lib/serviceorder'
 import type { BufferEntry } from '../state/store'
 
 /**
@@ -494,7 +506,14 @@ export function ServerRail(): JSX.Element | null {
     ],
     [fluxerFolders, slackWorkspaces, disconnected]
   )
-  const effectiveFolders = normalizedFolders(withSynced(folders, synced))
+  // Discord's order and folders are drawn inside its badge: see lib/serviceorder.ts for how they and what was arranged here combine.
+  const discordFolders = useChat((s) => s.discordFolders)
+  const [looks, setLooks] = usePref<FolderLooks>('ui.folderLooks', {})
+  const kept = useMemo<KeptFolders>(
+    () => Object.fromEntries(Object.entries(discordFolders).map(([id, list]) => [id, withLooks(list, looks)])),
+    [discordFolders, looks]
+  )
+  const effectiveFolders = normalizedFolders(withSynced(followed(folders, activeGroups, kept), withLooks(synced, looks)))
   // Which folders are showing their contents - as many as the user has opened,
   // each staying open until shut, whatever else is opened or selected.
   // Remembered: a column that forgets which folders were open and shuts them
@@ -625,6 +644,16 @@ export function ServerRail(): JSX.Element | null {
   // the one thing the user needs.
 
   const layout: RailLayout = { order: railOrder, folders }
+  /** The layout a move starts from. */
+  const layoutToMove = (ref: string, to: Parameters<typeof readyToMove>[4]): RailLayout => ({
+    order: railOrder,
+    folders: readyToMove(folders, activeGroups, kept, ref, to)
+  })
+  /** The badge around a folder of the service's, or the badge itself, arranged by hand from here on. */
+  const layoutByHand = (entry: RailFolderEntry): RailLayout => {
+    const badge = entry.head ? entry.id : folders.some((f) => f.id === entry.id) ? undefined : ancestorsOf(effectiveFolders, folderRef(entry.id))[0]
+    return badge ? { order: railOrder, folders: arrangeByHand(folders, activeGroups, kept, badge) } : layout
+  }
   const apply = (next: RailLayout): void => {
     if (next.order !== railOrder) setRailOrder(next.order)
     if (next.folders !== folders) setFolders(next.folders)
@@ -639,31 +668,25 @@ export function ServerRail(): JSX.Element | null {
     const target = activeDropRef.current ?? fallback ?? null
     if (from && target && canDropOn(effectiveFolders, from, target)) {
       if (target.kind === 'tail') {
-        apply(moveInRail(ordered, layout, from, { kind: 'end' }, synced))
+        apply(moveInRail(ordered, layoutToMove(from, { kind: 'end' }), from, { kind: 'end' }, synced))
       } else {
         const { ref, zone } = target
         const folderId = folderIdOf(ref)
         if (folderId !== null) {
-          apply(
-            moveInRail(
-              ordered,
-              layout,
-              from,
-              zone === 'merge' ? { kind: 'into', folder: folderId } : { kind: 'beside', target: ref, after: zone === 'after' },
-              synced
-            )
-          )
+          const to: RailDrop = zone === 'merge' ? { kind: 'into', folder: folderId } : { kind: 'beside', target: ref, after: zone === 'after' }
+          apply(moveInRail(ordered, layoutToMove(from, to), from, to, synced))
         } else {
           const group = ordered.find((g) => g.id === ref)
           if (group && !isFixedEntry(group)) {
             if (zone === 'merge' && group.kind === 'account') {
-              const withBadge = withBadgeFolder(folders, group)
+              const withBadge = withBadgeFolder(layoutToMove(from, { kind: 'onto', target: group.id }).folders, group)
               const badge = withBadge.find((f) => f.head === group.id)!
               apply(moveInRail(ordered, { order: railOrder, folders: withBadge }, from, { kind: 'into', folder: badge.id }, synced))
             } else if (zone === 'merge') {
-              apply(foldTogether(ordered, layout, group.id, from, synced))
+              apply(foldTogether(ordered, layoutToMove(from, { kind: 'onto', target: group.id }), group.id, from, synced))
             } else {
-              apply(moveInRail(ordered, layout, from, { kind: 'beside', target: group.id, after: zone === 'after' }, synced))
+              const to: RailDrop = { kind: 'beside', target: group.id, after: zone === 'after' }
+              apply(moveInRail(ordered, layoutToMove(from, to), from, to, synced))
             }
           }
         }
@@ -905,6 +928,22 @@ export function ServerRail(): JSX.Element | null {
               // Closes them; it does not remove them. Removing is below, and
               // marked as the destructive thing it is.
               { label: 'Close All Folders', icon: 'folder', onClick: () => setOpenFolders([]) },
+              // Whose order the badge's servers are in, where the service keeps one.
+              ...(head && keeperOf(entry.folder, activeGroups, kept)
+                ? [
+                    entry.folder.arranged
+                      ? ({
+                          label: "Use Discord's Order and Folders",
+                          icon: 'sync',
+                          onClick: () => setFolders(followService(folders, activeGroups, entry.id))
+                        } as const)
+                      : ({
+                          label: 'Use My Own Order',
+                          icon: 'swap_vert',
+                          onClick: () => setFolders(keepOwnOrder(folders, entry.id))
+                        } as const)
+                  ]
+                : []),
               { separator: true },
               // What it held stays in the rail, where the folder was; only the
               // folder goes. A badge stays too - it is the account's tile - so
@@ -914,13 +953,13 @@ export function ServerRail(): JSX.Element | null {
                     label: 'Take Everything Out',
                     icon: 'folder_off',
                     disabled: entry.folder.members.length === 0,
-                    onClick: () => apply(dissolveFolder(ordered, layout, entry.id, synced))
+                    onClick: () => apply(dissolveFolder(ordered, layoutByHand(entry), entry.id, synced))
                   }
                 : {
                     label: 'Remove folder',
                     icon: 'delete',
                     danger: true,
-                    onClick: () => apply(dissolveFolder(ordered, layout, entry.id, synced))
+                    onClick: () => apply(dissolveFolder(ordered, layoutByHand(entry), entry.id, synced))
                   }
             ]}
             onClose={() => setFolderMenu(null)}
@@ -934,7 +973,12 @@ export function ServerRail(): JSX.Element | null {
           // A badge goes by its account's name.
           named={!settings.head}
           onSave={(name, colour) => {
-            setFolders(folders.map((f) => (f.id === settings.id ? { ...f, name, colour } : f)))
+            if (folders.some((f) => f.id === settings.id)) {
+              setFolders(folders.map((f) => (f.id === settings.id ? { ...f, name, colour } : f)))
+            } else {
+              // The service's own folder: what it holds is still the service's to say.
+              setLooks({ ...looks, [settings.id]: { name, colour } })
+            }
             setSettings(null)
           }}
           onClose={() => setSettings(null)}

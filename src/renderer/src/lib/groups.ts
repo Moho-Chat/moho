@@ -278,11 +278,12 @@ export const FOLDER_COLOURS: { name: string; value: string }[] = [
 /**
  * A folder in the rail: several entries behind one tile.
  *
- * Entirely this client's idea. Discord has folders of its own, but they are
+ * This client's idea rather than any service's: Discord's folders are
  * per-account and say nothing about the Matrix spaces or IRC networks sitting
  * beside them in the same column - and the point of the rail is that those all
  * live together. So a folder here can hold anything the rail can show,
- * including other folders.
+ * including other folders. Discord's own are drawn inside its badge's folder:
+ * see lib/serviceorder.ts.
  */
 export interface RailFolder {
   id: string
@@ -303,6 +304,8 @@ export interface RailFolder {
    * the foot of a column somebody arranged.
    */
   head?: string
+  /** On a badge's folder whose service keeps an order of its own: arranged here, so the service's is not followed (see lib/serviceorder.ts). */
+  arranged?: boolean
 }
 
 /**

@@ -1,6 +1,6 @@
 import { MattermostCall } from '../lib/mattermostcall'
 import { SlackHuddle } from '../lib/slackhuddle'
-import type { SlackWorkspace } from '../lib/groups'
+import type { RailFolder, SlackWorkspace } from '../lib/groups'
 import { GoogleMeetCall, type MeetKnock } from '../lib/googlemeetcall'
 import type {
   SignalCallState,
@@ -865,6 +865,8 @@ export interface ChatState {
   steamGroups: Record<string, SteamGroup[]>
   /** Each Telegram account's chat folders as Telegram last said them, in its order; absent until it has. */
   telegramFolders: Record<string, TelegramFolder[]>
+  /** The folders each Discord account keeps its servers in, for every Discord account the daemon has. */
+  discordFolders: Record<string, RailFolder[]>
   /** Each Fluxer account's guild folders from `user_settings.guild_folders`. */
   fluxerFolders: Record<string, { id: string; name: string; colour?: string; members: string[] }[]>
   replyingTo: { id: string; from: string; body: string } | null
@@ -1042,6 +1044,7 @@ const INITIAL: ChatState = {
   profileHover: false,
   steamGroups: {},
   telegramFolders: {},
+  discordFolders: {},
   fluxerFolders: {},
   replyingTo: null,
   replyPing: true,
@@ -1793,6 +1796,12 @@ export class ChatStore {
         void window.moho
           .rpc<SlackWorkspace>('slack', { action: 'workspace', accountId: a.id })
           .then((w) => this.set({ slackWorkspaces: { ...this.state.slackWorkspaces, [a.id]: w } }))
+          .catch(() => {})
+      }
+      if (this.state.accounts.some((a) => a.service === 'discord')) {
+        void window.moho
+          .rpc<Record<string, RailFolder[]>>('discordGuildFolders')
+          .then((discordFolders) => this.set({ discordFolders }))
           .catch(() => {})
       }
       if (this.state.accounts.some((a) => a.service === 'fluxer')) {
@@ -6114,6 +6123,10 @@ export class ChatStore {
       }
       case 'telegramFolders': {
         this.set({ telegramFolders: { ...this.state.telegramFolders, [data.accountId as string]: (data.folders ?? []) as TelegramFolder[] } })
+        break
+      }
+      case 'discordGuildFolders': {
+        this.set({ discordFolders: { ...this.state.discordFolders, [data.accountId as string]: (data.folders ?? []) as RailFolder[] } })
         break
       }
       case 'fluxerGuildFolders': {
