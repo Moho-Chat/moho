@@ -25,7 +25,7 @@ import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import { resolveCacheRoot } from './cache-root'
 import { defaultSocketPath, NobilisClient } from './nobilis-client'
 import { NobilisProcess } from './nobilis-process'
-import { Prefs } from './prefs'
+import { isPrefKey, Prefs } from './prefs'
 import { Notifier } from './notifications'
 import { IdleWatcher } from './idle'
 import { NOTHING_WAITING, PAUSED_FOREVER, isPaused, pauseEnd, trayIconFile, trayMenu, trayTooltip, type TrayMode, type TrayState, type TrayStatus, type TrayWaiting } from './tray'
@@ -1053,7 +1053,12 @@ function wireIpc(): void {
   })
 
   ipcMain.handle(IPC.prefsGetAll, () => prefs.all())
-  ipcMain.handle(IPC.prefsSet, (e, key: string, value: unknown) => {
+  ipcMain.handle(IPC.prefsSet, (e, key: unknown, value: unknown) => {
+    // Text and nothing else: a list of one name reads as that name, and would pass the checks below unseen.
+    if (!isPrefKey(key)) {
+      log.warn('prefs: refused something that is not a preference')
+      return
+    }
     // Where main itself saves downloads and log exports: a folder the person chose, or back to the default.
     if (key === 'downloads.directory' && value !== '' && value !== undefined && value !== null) {
       if (typeof value !== 'string' || !(pathGrants.isFolder(value) || pathGrants.same(value, String(prefs.get('downloads.directory', ''))))) {
