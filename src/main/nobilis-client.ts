@@ -181,7 +181,8 @@ export class NobilisClient extends EventEmitter {
       try {
         msg = JSON.parse(line)
       } catch {
-        log.warn('[nobilis] unparseable line:', line.slice(0, 200))
+        // Its length only: what the daemon sends holds what people said.
+        log.warn(`[nobilis] unparseable line of ${line.length} characters`)
         continue
       }
       this.dispatch(msg)

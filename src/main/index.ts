@@ -2001,7 +2001,7 @@ app.whenReady().then(async () => {
   // that reached its markup would be exactly that request.
   session.defaultSession.webRequest.onBeforeRequest({ urls: ['file://*/*'] }, (details, callback) => {
     const cancel = isRemoteFileUrl(details.url)
-    if (cancel) log.warn('[media] refused a file:// request to another machine:', details.url)
+    if (cancel) log.warn('[media] refused a file:// request to another machine')
     callback({ cancel })
   })
   installRoutedHandler((method, params) => client.request(method, params))

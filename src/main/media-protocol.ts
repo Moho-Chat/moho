@@ -389,7 +389,7 @@ export function installMediaHandler(): void {
       // sender ever posted, and logging each one buries anything else.
       if (!refused.has(filePath)) {
         refused.add(filePath)
-        log.warn('[media] refused request:', filePath)
+        log.warn('[media] refused a request for a file outside what may be shown')
       }
       return new Response('forbidden', { status: 403 })
     }
