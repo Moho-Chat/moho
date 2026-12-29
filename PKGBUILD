@@ -1,12 +1,12 @@
 pkgname=moho-git
-pkgver=r1.268751e
+pkgver=1.7.2.r1386.0f74045
 pkgrel=1
 pkgdesc="Unified desktop chat client for IRC, Discord, Matrix, Kick, Sneedchat and Steam"
 arch=('x86_64')
 url="https://github.com/Moho-Chat/moho"
 license=('GPL3')
 depends=('gtk3' 'nss' 'alsa-lib' 'libxss' 'libnotify')
-makedepends=('git' 'cargo' 'nodejs' 'npm')
+makedepends=('git' 'cargo' 'nodejs' 'npm' 'protobuf' 'cmake' 'clang')
 provides=('moho')
 conflicts=('moho')
 source=("git+https://github.com/Moho-Chat/moho.git")
@@ -24,6 +24,7 @@ prepare() {
   cd "$srcdir/moho"
   git submodule update --init --recursive
   npm ci
+  cargo fetch --locked --manifest-path nobilis/Cargo.toml
 }
 
 build() {
