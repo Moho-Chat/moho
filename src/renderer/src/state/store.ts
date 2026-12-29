@@ -1628,8 +1628,7 @@ export class ChatStore {
       window.moho.onTrayCommand((command, arg) => {
         if (command === 'settings') this.setActivePanel('settings')
         else if (command === 'mentions') {
-          this.setActivePanel('')
-          this.selectGroup(MENTIONS_GROUP_ID)
+          this.openGroup(MENTIONS_GROUP_ID)
         } else if (command === 'markAllRead') {
           // Everything the tray was counting: each conversation with something unread in it.
           void this.markBuffersRead(this.state.buffers.filter((b) => b.unread > 0 || b.mentions > 0).map((b) => b.id))
@@ -3785,6 +3784,16 @@ export class ChatStore {
     if (groupId === this.state.activeGroupId) return
     this.set({ activeGroupId: groupId, peek: null })
     if (!this.state.pinnedBufferId) void window.moho.prefs.set('ui.activeGroupId', groupId)
+  }
+
+  /**
+   * Somebody asking to see an account's page or a server: a rail tile, or a "Go to" button. It is selected, and a
+   * pane that has the window (Settings, Downloads, "+") gets out of the way (#374). `selectGroup` alone stays for
+   * the rail moving under its own steam, which must not take a pane from whoever is using it.
+   */
+  openGroup(groupId: string): void {
+    if (this.state.activePanel) this.setActivePanel('')
+    this.selectGroup(groupId)
   }
 
   async refreshBuffers(): Promise<void> {

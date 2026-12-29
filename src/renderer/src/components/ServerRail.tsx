@@ -464,6 +464,7 @@ export function ServerRail(): JSX.Element | null {
   const invitations = useInvitations()
   const activeGroupId = useChat((s) => s.activeGroupId)
   const activeBufferId = useChat((s) => s.activeBufferId)
+  const paneOpen = useChat((s) => s.activePanel !== '')
   const buffers = useChat((s) => s.buffers)
   const disconnected = useMemo(() => disconnectedAccountIds(accounts), [accounts])
   const activeGroups = useMemo(() => withSharedBadges(groups.filter((g) => !disconnected.has(g.accountId))), [groups, disconnected])
@@ -735,7 +736,7 @@ export function ServerRail(): JSX.Element | null {
         draggable={!isFixedEntry(g)}
         dropAt={dropAt(g.id)}
         lifted={dragging === g.id}
-        onSelect={() => store.selectGroup(g.id)}
+        onSelect={() => store.openGroup(g.id)}
         onDragStart={() => beginDrag(g.id)}
         onDragOver={(zone) => {
           if (isFixedEntry(g)) return
@@ -787,8 +788,9 @@ export function ServerRail(): JSX.Element | null {
           onToggle={() => {
             // A badge is its account's page as well as a folder: the first
             // click goes to the page, and opens the folder on the way.
-            if (head && selectableIds.has(head.id) && activeGroupId !== head.id) {
-              store.selectGroup(head.id)
+            // Behind Settings or another pane its page is not being looked at, even when it is the chosen one.
+            if (head && selectableIds.has(head.id) && (activeGroupId !== head.id || paneOpen)) {
+              store.openGroup(head.id)
               if (!open && entry.children.length > 0) toggleFolder(entry.id)
             } else if (!head || open || entry.children.length > 0 || !selectableIds.has(head.id)) {
               // A badge with no page and nothing in it still opens, empty:

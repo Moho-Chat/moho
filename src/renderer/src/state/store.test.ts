@@ -229,3 +229,34 @@ describe('what another program says to this one', () => {
     expect(openExternal).toHaveBeenCalledWith('https://example.org/p')
   })
 })
+
+describe('asking to see an account or a server while a pane has the window (#374)', () => {
+  function inSettings(activeGroupId: string): { store: ChatStore; state: () => Record<string, unknown> } {
+    vi.stubGlobal('window', { moho: { prefs: { set: vi.fn().mockResolvedValue(undefined) } } })
+    const store = new ChatStore()
+    const held = store as unknown as { state: Record<string, unknown> }
+    held.state = { ...held.state, activePanel: 'settings', activeGroupId }
+    return { store, state: () => held.state }
+  }
+
+  it('closes Settings and selects it', () => {
+    const { store, state } = inSettings('account:a')
+    store.openGroup('account:b')
+    expect([state().activePanel, state().activeGroupId]).toEqual(['', 'account:b'])
+    vi.unstubAllGlobals()
+  })
+
+  it('closes Settings for the one already chosen behind it', () => {
+    const { store, state } = inSettings('account:a')
+    store.openGroup('account:a')
+    expect(state().activePanel).toBe('')
+    vi.unstubAllGlobals()
+  })
+
+  it('leaves Settings open when the rail moves by itself', () => {
+    const { store, state } = inSettings('account:a')
+    store.selectGroup('account:b')
+    expect(state().activePanel).toBe('settings')
+    vi.unstubAllGlobals()
+  })
+})
