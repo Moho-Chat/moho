@@ -1,5 +1,6 @@
 import { outsideUrl } from '../../../shared/outside'
 import { visibleName } from '../../../shared/filenames'
+import { ROUTE_KEPT } from '../../../shared/routing'
 import { MattermostAccountTools } from './MattermostAccountTools'
 import { SwitchRow } from './Switch'
 import { useEffect, useRef, useState } from 'react'
@@ -534,7 +535,7 @@ function AccountPage({ account, serviceName }: { account: Account; serviceName: 
     void window.moho
       .rpc(method, params)
       .then(() => store.refreshAccounts())
-      .catch((e: Error) => store.toast('error', e.message))
+      .catch((e: Error) => store.toast(e.message === ROUTE_KEPT ? 'info' : 'error', e.message))
   }
 
   const hasServers =
@@ -3781,7 +3782,7 @@ function SneedChatForm(): JSX.Element {
             })
             .catch((e: Error) => {
               store.setSneedChatLoginStatus('')
-              store.toast('error', e.message)
+              store.toast(e.message === ROUTE_KEPT ? 'info' : 'error', e.message)
             })
         }}
       >

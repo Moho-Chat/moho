@@ -4,6 +4,7 @@ import { SwitchRow } from './Switch'
 import { AccountFace, Asking, SideTabs, ToolPane } from './AccountList'
 import { XmppDataForm, type XmppForm } from './XmppDataForm'
 import { useStore } from '../state/hooks'
+import { ROUTE_KEPT } from '../../../shared/routing'
 import type { Account } from '../../../shared/wire'
 
 /**
@@ -111,7 +112,7 @@ function XmppConnectionSettings({ account, always }: { account: Account; always?
         void store.refreshAccounts()
         load()
       })
-      .catch((e: Error) => store.toast('error', e.message))
+      .catch((e: Error) => store.toast(e.message === ROUTE_KEPT ? 'info' : 'error', e.message))
       .finally(() => setBusy(false))
   }
   const set = (patch: Partial<XmppSettings>): void => setS(s ? { ...s, ...patch } : s)
@@ -816,7 +817,7 @@ function XmppStoppedTools({ account }: { account: Account }): JSX.Element | null
         setCert(null)
         void store.refreshAccounts()
       })
-      .catch((e: Error) => store.toast('error', e.message))
+      .catch((e: Error) => store.toast(e.message === ROUTE_KEPT ? 'info' : 'error', e.message))
   }
   const change = (): void => {
     void window.moho

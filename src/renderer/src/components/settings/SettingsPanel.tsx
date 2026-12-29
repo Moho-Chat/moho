@@ -23,6 +23,7 @@ import { DEFAULT_SEARCH_ENGINE, SEARCH_ENGINES, validTemplate } from '../../lib/
 import { TunnelAllSwitch, useNetSettings } from './Tunnel'
 import { DebugSettings } from './DebugSettings'
 import { FilterSettings } from './FilterSettings'
+import { ROUTE_KEPT } from '../../../../shared/routing'
 import type { Account, DccPrefs } from '../../../../shared/wire'
 
 /**
@@ -1696,7 +1697,7 @@ function TorSettings(): JSX.Element {
         // Tor or a proxy decides the composer's route icon.
         void store.refreshNetSettings()
       })
-      .catch((e: Error) => store.toast('error', e.message))
+      .catch((e: Error) => store.toast(e.message === ROUTE_KEPT ? 'info' : 'error', e.message))
   }
 
   return (

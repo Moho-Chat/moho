@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Icon } from '../Icon'
 import { useStore } from '../../state/hooks'
+import { ROUTE_KEPT } from '../../../../shared/routing'
 
 /** The daemon-wide network settings, as getNetSettings reports them. */
 export interface NetSettings {
@@ -59,7 +60,8 @@ export function TunnelAllSwitch(): JSX.Element | null {
         )
       }
     } catch (e) {
-      store.toast('error', (e as Error).message)
+      const why = (e as Error).message
+      store.toast(why === ROUTE_KEPT ? 'info' : 'error', why)
       setStatus(null)
     } finally {
       setBusy(false)

@@ -25,6 +25,8 @@ import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import { resolveCacheRoot } from './cache-root'
 import { defaultSocketPath, NobilisClient } from './nobilis-client'
 import { NobilisProcess } from './nobilis-process'
+import { askPerson } from './ask'
+import { RouteGuard } from './route-guard'
 import { isPrefKey, Prefs } from './prefs'
 import { Notifier } from './notifications'
 import { IdleWatcher } from './idle'
@@ -998,15 +1000,19 @@ function wireIpc(): void {
     }
   })
   ipcMain.on(IPC.signalCallFrame, (_e, width: number, height: number, rgba: Uint8Array) => signalCalls.sendFrame(width, height, rgba))
-  ipcMain.handle(IPC.rpc, async (_e, method: string, params: Record<string, unknown>) => {
+  const routeGuard = new RouteGuard((method, params) => client.request(method, params ?? {}))
+  ipcMain.handle(IPC.rpc, async (e, method: string, params: Record<string, unknown>) => {
     // The window's calls, not main's own: those go to the client directly. See rpc-guard.
     const refusal = rendererRefusal(method, params, pathRules)
     if (refusal) {
       log.warn(`rpc: refused the window's ${typeof method === 'string' ? method : 'call'}: ${refusal}`)
       return { ok: false, error: refusal }
     }
+    // Taking Tor or the proxy away is asked about here, not in the window that asks for it.
+    const route = await routeGuard.check(method, params, (question) => askPerson(callerWindow(e), question))
+    if ('refused' in route) return { ok: false, error: route.refused }
     try {
-      return { ok: true, result: await client.request(method, params) }
+      return { ok: true, result: await client.request(method, route.params as Record<string, unknown>) }
     } catch (err) {
       // Surfaced as a value rather than a rejection so the renderer sees
       // nobilis's own error text (which is often the actionable part - "account
@@ -1664,7 +1670,9 @@ function wireIpc(): void {
    * from the daemon is passed through, but the token never appears in one.
    */
   const ask = (method: string, params?: Record<string, unknown>): Promise<unknown> => client.request(method, params ?? {})
-  ipcMain.handle(IPC.browserLogin, async (_e, service: string, accountId?: string, options?: { useTor?: boolean; routed?: boolean; server?: string }) => {
+  ipcMain.handle(IPC.browserLogin, async (_e, service: string, accountId?: string, chosen?: { useTor?: boolean; routed?: boolean; server?: string }) => {
+    // An account that is there already signs in the way it is set to connect, whatever the window says (C5).
+    const options = accountId ? { server: chosen?.server } : chosen
     // Google refuses to sign in from any window of moho's, so its sign-in happens in Firefox (google-signin.ts). The
     // session goes from there straight to the daemon, as every other sign-in's does.
     if (service === 'googlechat') {
