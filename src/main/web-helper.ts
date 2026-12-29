@@ -12,7 +12,9 @@
  * The helper knows nothing about any chat. Each line in is one instruction,
  * each line out one answer or event, JSON both ways:
  *
- *   request    method, url, headers, body (base64)  -> status, headers, body
+ *   request    method, url, headers, body (base64), timeoutMs, maxBytes
+ *                -> status, headers, body
+ *              An answer longer than maxBytes is given up on as it arrives.
  *              Cookies are whatever the caller puts in the headers: the
  *              daemon keeps the jar, as it does for every other request.
  *   clearGate  url, cookies  -> the cookies after a hidden page has
@@ -34,6 +36,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
+import { LimitedBody } from './limited-body'
 
 /**
  * The user agent everything goes out with: Chromium's own, without Electron's
@@ -206,7 +209,7 @@ function request(msg: Msg): Promise<Msg> {
           if (!OWN_HEADERS.has(k.toLowerCase()) && k.toLowerCase() !== 'user-agent') req.setHeader(k, v)
         }
         req.setHeader('User-Agent', UA)
-        const chunks: Buffer[] = []
+        const body = new LimitedBody(msg.maxBytes)
         // How far the body has gone, said as it goes: only for a request that
         // asked, which is an upload somebody is watching.
         let poll: ReturnType<typeof setInterval> | null = null
@@ -219,11 +222,17 @@ function request(msg: Msg): Promise<Msg> {
           req.abort()
           resolve({ ok: false, error: 'timed out' })
         }, msg.timeoutMs || 60_000)
+        const tooLarge = (): void => {
+          clearTimeout(timer)
+          stopPolling()
+          req.abort()
+          resolve({ ok: false, error: `the answer is larger than ${body.most} bytes` })
+        }
         const answer = (status: number, headers: Record<string, string | string[]>): void => {
           stopPolling()
           const flat: [string, string][] = []
           for (const [k, v] of Object.entries(headers)) for (const one of Array.isArray(v) ? v : [v]) flat.push([k, one])
-          resolve({ ok: true, status, headers: flat, body: Buffer.concat(chunks).toString('base64') })
+          resolve({ ok: true, status, headers: flat, body: body.whole().toString('base64') })
         }
         req.on('redirect', (status, _method, location, headers) => {
           clearTimeout(timer)
@@ -233,8 +242,14 @@ function request(msg: Msg): Promise<Msg> {
           answer(status, h)
         })
         req.on('response', (res) => {
-          res.on('data', (d: Buffer) => chunks.push(Buffer.from(d)))
+          if (!body.allows(res.headers['content-length'])) return tooLarge()
+          res.on('data', (d: Buffer) => {
+            // Said once: what still arrives while the request is being given up is dropped.
+            if (body.over) return
+            if (!body.add(d)) tooLarge()
+          })
           res.on('end', () => {
+            if (body.over) return
             clearTimeout(timer)
             answer(res.statusCode, res.headers as Record<string, string | string[]>)
           })
