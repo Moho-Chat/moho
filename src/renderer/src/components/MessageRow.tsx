@@ -3,7 +3,7 @@ import { SneedchatInvite } from './SneedchatInvite'
 import { steamRoomIds } from '../lib/steamchat'
 import { signalDeletesHereOnly } from '../lib/signaldelete'
 import { isRoomEvent } from '../lib/searchmarks'
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Component, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from './Icon'
 import { Modal } from './Modal'
@@ -639,6 +639,7 @@ function MessageRowBody({
       html:
         message.html ??
         formatMessage(body, {
+          service,
           revealedSpoilers: revealed,
           isSneedchat,
           smilies: smilieIndex,
@@ -1611,7 +1612,7 @@ function MessageRowBody({
                   {embed.title}
                 </div>
               )}
-              {embed.kind === 'notice' && embed.timestamp && (
+              {embed.kind === 'notice' && embed.timestamp && Number.isFinite(Date.parse(embed.timestamp)) && (
                 <div className="small muted" title={formatFullTime(Math.floor(Date.parse(embed.timestamp) / 1000))}>
                   {formatRelativeTime(Math.floor(Date.parse(embed.timestamp) / 1000))}
                 </div>
@@ -1635,7 +1636,7 @@ function MessageRowBody({
               {embed.description && (
                 <div className="rich-embed-desc small">
                   <RichText
-                    html={formatMessage(embed.description, { channels, markdownEscapes: service === 'discord' || service === 'fluxer' })}
+                    html={formatMessage(embed.description, { service, channels, markdownEscapes: service === 'discord' || service === 'fluxer' })}
                     ownMarkup
                     onOpenChannel={(id) => void store.selectBuffer(id, true)}
                   onOpenLink={(url) => store.followDeepLink(url)}
@@ -1650,7 +1651,7 @@ function MessageRowBody({
                       {/* Markdown on Discord, like the description above; plain text elsewhere. */}
                       {service === 'discord' || service === 'fluxer' ? (
                         <RichText
-                          html={formatMessage(f.value, { channels, markdownEscapes: true })}
+                          html={formatMessage(f.value, { service, channels, markdownEscapes: true })}
                           ownMarkup
                           onOpenChannel={(id) => void store.selectBuffer(id, true)}
                           onOpenLink={(url) => store.followDeepLink(url)}
@@ -2155,7 +2156,7 @@ function ReactionPill({
       }}
       aria-label={sentence}
     >
-      <ReactionEmoji emoji={r.emoji} />
+      <ReactionEmoji emoji={r.emoji} service={store.accountFor(bufferId)?.service} />
       <span className="small">{r.count}</span>
       {tip && (
         <span className="reaction-tip small" role="tooltip">
@@ -2175,20 +2176,28 @@ function ReactionPill({
  * Without this branch every custom reaction was drawn as its literal token
  * beside the count.
  */
-function ReactionEmoji({ emoji }: { emoji: string }): JSX.Element {
+function ReactionEmoji({ emoji, service }: { emoji: string; service?: string }): JSX.Element {
   const media = useMediaUrl()
   // Steam's, held as a token naming the emoticon or sticker.
-  const steam = steamTokenOf(emoji)
-  if (steam) return <img className="reaction-emoji" src={media(steamPictureUrl(steam.kind, steam.name))} alt={steam.name} />
-  // Stoat's, which the daemon holds as the picture's own token (see format.ts) so the pill is drawn with it.
+  if (service === 'steam') {
+    const steam = steamTokenOf(emoji)
+    if (steam) return <img className="reaction-emoji" src={media(steamPictureUrl(steam.kind, steam.name))} alt={steam.name} />
+  }
   // Kiwi Farms', held with the site's name for it and the picture the daemon cached.
-  const sneed = sneedchatReactionOf(emoji)
-  if (sneed) return sneed.path ? <img className="reaction-emoji" src={media(sneed.path)} alt={sneed.title || sneed.code} /> : <span>{sneed.title || sneed.code}</span>
-  const own = serviceEmojiOf(emoji)
-  if (own) return <img className="reaction-emoji" src={media(own.path)} alt={own.name} />
-  const custom = emoji.match(/^<?a?:?([A-Za-z0-9_~]{2,32}):(\d+)>?$/)
-  if (!custom) return <span>{emoji}</span>
-  return <img className="reaction-emoji" src={media(discordEmojiUrl(custom[2]))} alt={custom[1]} />
+  if (service === 'sneedchat') {
+    const sneed = sneedchatReactionOf(emoji)
+    if (sneed) return sneed.path ? <img className="reaction-emoji" src={media(sneed.path)} alt={sneed.title || sneed.code} /> : <span>{sneed.title || sneed.code}</span>
+  }
+  // Stoat, Fluxer, Mattermost and Slack: only accepted on their own service (C2).
+  if (service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'slack') {
+    const own = serviceEmojiOf(emoji, service)
+    if (own) return <img className="reaction-emoji" src={media(own.path)} alt={own.name} />
+  }
+  if (service === 'discord') {
+    const custom = emoji.match(/^<?a?:?([A-Za-z0-9_~]{2,32}):(\d+)>?$/)
+    if (custom) return <img className="reaction-emoji" src={media(discordEmojiUrl(custom[2]))} alt={custom[1]} />
+  }
+  return <span>{emoji}</span>
 }
 
 function twitchAct(
@@ -2334,7 +2343,7 @@ function MessageControls({
                   target="_blank"
                   rel="noreferrer"
                 >
-                  {c.emoji && <ReactionEmoji emoji={c.emoji} />}
+                  {c.emoji && <ReactionEmoji emoji={c.emoji} service={store.accountFor(bufferId)?.service} />}
                   <span className="ellipsis">{c.label || c.url}</span>
                   <Icon name="open_in_new" size={13} />
                 </a>
@@ -2346,7 +2355,7 @@ function MessageControls({
                   disabled={c.disabled || !c.customId}
                   onClick={() => c.customId && store.useComponent(bufferId, messageId, c.customId, false, [])}
                 >
-                  {c.emoji && <ReactionEmoji emoji={c.emoji} />}
+                  {c.emoji && <ReactionEmoji emoji={c.emoji} service={store.accountFor(bufferId)?.service} />}
                   <span className="ellipsis">{c.label || 'Press'}</span>
                 </button>
               )
@@ -2354,6 +2363,63 @@ function MessageControls({
           </div>
         ))}
     </div>
+  )
+}
+
+/**
+ * Keeps one malformed or throwing message row from crashing the whole window (C2).
+ * Falls back to rendering the sender and body as plain text so the rest of the
+ * conversation stays readable and usable.
+ */
+export class MessageRowErrorBoundary extends Component<
+  { message: Pick<ChatMessage, 'id' | 'from' | 'body' | 'html'>; children?: ReactNode },
+  { failed: boolean; resetKey: string }
+> {
+  state = { failed: false, resetKey: '' }
+
+  static keyFor(message: Pick<ChatMessage, 'id' | 'from' | 'body' | 'html'>): string {
+    return `${message.id}\0${message.body ?? ''}\0${message.html ?? ''}`
+  }
+
+  static getDerivedStateFromProps(
+    props: { message: Pick<ChatMessage, 'id' | 'from' | 'body' | 'html'> },
+    state: { failed: boolean; resetKey: string }
+  ): { failed: boolean; resetKey: string } | null {
+    const key = MessageRowErrorBoundary.keyFor(props.message)
+    if (key !== state.resetKey) {
+      return { failed: false, resetKey: key }
+    }
+    return null
+  }
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true }
+  }
+
+  componentDidCatch(error: Error, _info: ErrorInfo): void {
+    // Log only the error type/message, never the message text (D9, C13).
+    console.error(`[moho] message row render failed: ${error.name}: ${error.message}`)
+  }
+
+  render(): ReactNode {
+    if (!this.state.failed) return this.props.children
+    const { message } = this.props
+    return (
+      <div className="message-row selectable" data-msg-id={message.id}>
+        <div className="message-content">
+          {message.from ? <span className="message-sender">{message.from} </span> : null}
+          <span className="message-body selectable">{message.body || ''}</span>
+        </div>
+      </div>
+    )
+  }
+}
+
+function GuardedMessageRow(props: Props): JSX.Element {
+  return (
+    <MessageRowErrorBoundary message={props.message}>
+      <MessageRowBody {...props} />
+    </MessageRowErrorBoundary>
   )
 }
 
@@ -2366,7 +2432,7 @@ function MessageControls({
  * props above are the whole of what a row draws from, and all of them are
  * either values or references held steady by whoever draws the list.
  */
-export const MessageRow = memo(MessageRowBody)
+export const MessageRow = memo(GuardedMessageRow)
 
 /** How far one of your own messages got: one tick sent, two delivered, two filled in read. */
 function DeliveryTick({ delivery }: { delivery: 'sent' | 'delivered' | 'read' }): JSX.Element {

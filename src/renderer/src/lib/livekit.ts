@@ -66,7 +66,12 @@ class MatrixKeyProvider extends BaseKeyProvider {
 
   /** Somebody's key, for the participant the media server knows them as. */
   async setParticipantKey(identity: string, index: number, keyBase64: string): Promise<void> {
-    const raw = Uint8Array.from(atob(keyBase64.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
+    let raw: Uint8Array
+    try {
+      raw = Uint8Array.from(atob(keyBase64.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
+    } catch {
+      return
+    }
     // Imported as HKDF material rather than as a key: LiveKit derives the
     // cipher key from it, and Element hands it the same material, which is
     // what makes the two agree.

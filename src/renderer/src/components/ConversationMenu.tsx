@@ -210,7 +210,7 @@ export function ConversationMenu({ buffer }: { buffer: BufferEntry }): JSX.Eleme
         {buffer.kind === 'dm' && buffer.accountId.startsWith('twitch:') && <span className="header-status small muted">Whisper</span>}
       </button>
 
-      {buffer.topic && <HeaderTopic topic={buffer.topic} />}
+      {buffer.topic && <HeaderTopic topic={buffer.topic} service={account?.service} />}
 
       {menu && <ContextMenu x={menu.x} y={menu.y} entries={entries} onClose={close} />}
 

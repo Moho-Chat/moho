@@ -77,6 +77,11 @@ describe('resolveMediaUrl', () => {
     expect(resolveMediaUrl('https://example.com/a.png')).toBe('https://example.com/a.png')
     expect(resolveMediaUrl('')).toBe('')
   })
+
+  it('refuses malformed percent-escapes in file:// URLs instead of throwing (C2)', () => {
+    expect(resolveMediaUrl('file:///%/stoat-media/a')).toBe('')
+    expect(resolveMediaUrl('file:///%E0%A4%A/a.png')).toBe('')
+  })
 })
 
 describe('files', () => {

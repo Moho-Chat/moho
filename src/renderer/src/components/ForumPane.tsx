@@ -123,7 +123,7 @@ export function ForumPane({ buffer }: { buffer: BufferEntry }): JSX.Element {
         {(post.author || post.content) && (
           <span className="forum-post-text small">
             {post.author && <strong>{post.author}: </strong>}
-            <RichText html={formatMessage(post.content)} ownMarkup onOpenLink={() => {}} />
+            <RichText html={formatMessage(post.content, { service: 'discord' })} ownMarkup onOpenLink={() => {}} />
           </span>
         )}
         <span className="forum-post-meta small muted">

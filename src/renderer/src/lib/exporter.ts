@@ -152,9 +152,11 @@ async function renderMessage(
   service: string | undefined,
   localMedia: boolean
 ): Promise<string> {
-  const when = new Date(m.ts * 1000)
-  const stamp = when.toISOString().replace('T', ' ').slice(0, 19)
+  const when = Number.isFinite(m.ts) ? new Date(m.ts * 1000) : new Date(0)
+  const iso = Number.isNaN(when.getTime()) ? new Date(0).toISOString() : when.toISOString()
+  const stamp = iso.replace('T', ' ').slice(0, 19)
   const body = formatMessage(m.body ?? '', {
+    service,
     isSneedchat: service === 'sneedchat',
     ircFormatting: service === 'irc' ? 'render' : 'strip'
   })
@@ -212,7 +214,7 @@ async function renderMessage(
   const edited = m.edited ? ' <span class="dim">(edited)</span>' : ''
   return (
     `<div class="msg${system}" id="m-${escapeHtml(m.id)}">` +
-    `<time datetime="${when.toISOString()}">${escapeHtml(stamp)}</time>` +
+    `<time datetime="${iso}">${escapeHtml(stamp)}</time>` +
     `<span class="who">${escapeHtml(who)}</span>` +
     `<span class="what">${body}${edited}${cards}${media}</span>` +
     `</div>\n`

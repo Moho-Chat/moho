@@ -105,8 +105,12 @@ export function drawableEmoteUrl(url: string): string {
 
 /** The emote id in a local copy's media URL, or null for anything else. */
 function localEmoteId(src: string): string | null {
-  const path = new URL(src, location.href).searchParams.get('p')
-  return path?.match(/kick-emotes[\\/](\d+)\.(?:gif|png)$/)?.[1] ?? null
+  try {
+    const path = new URL(src, location.href).searchParams.get('p')
+    return path?.match(/kick-emotes[\\/](\d+)\.(?:gif|png)$/)?.[1] ?? null
+  } catch {
+    return null
+  }
 }
 
 /**

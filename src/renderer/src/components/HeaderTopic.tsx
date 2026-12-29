@@ -12,12 +12,12 @@ import { formatMessage } from '../lib/format'
  * often a rule, a schedule and a few links, and one line holds the start of
  * that.
  */
-export function HeaderTopic({ topic }: { topic: string }): JSX.Element {
+export function HeaderTopic({ topic, service }: { topic: string; service?: string }): JSX.Element {
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   // Through the same pipeline every other body goes through, so a link is a
   // link. Built only when opened.
-  const html = useMemo(() => (open ? formatMessage(topic) : ''), [open, topic])
+  const html = useMemo(() => (open ? formatMessage(topic, { service }) : ''), [open, topic, service])
   const oneLine = topic.replace(/\s+/g, ' ').trim()
 
   return (

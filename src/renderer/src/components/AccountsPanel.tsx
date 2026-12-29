@@ -4018,7 +4018,7 @@ function MatrixForm(): JSX.Element {
           Matrix told them sign-up was impossible. */}
       {signUpSite ? (
         <p className="small muted">
-          This server signs people up on its own website, {new URL(signUpSite).host}. Make the
+          This server signs people up on its own website, {safeUrlHost(signUpSite)}. Make the
           account there, then come back and use Sign in with a code.
         </p>
       ) : (
@@ -4472,4 +4472,13 @@ function RocketChatForm({ onDone }: { onDone: () => void }): JSX.Element {
       )}
     </div>
   )
+}
+
+/** Host of a server-supplied URL, or the raw text if it cannot be parsed (C2). */
+function safeUrlHost(raw: string): string {
+  try {
+    return new URL(raw).host || raw
+  } catch {
+    return raw
+  }
 }

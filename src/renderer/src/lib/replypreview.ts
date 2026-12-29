@@ -20,6 +20,7 @@ export function replyPreviewHtml(
   if (!singleLine) return ''
   const sneedchat = options.service === 'sneedchat'
   const html = formatMessage(sneedchat ? normalizeBBCode(singleLine) : singleLine, {
+    service: options.service,
     isSneedchat: sneedchat,
     smilies: options.smilies,
     channels: options.channels,

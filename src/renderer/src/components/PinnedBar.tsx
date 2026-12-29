@@ -41,12 +41,14 @@ export function PinnedBar({ bufferId }: { bufferId: string }): JSX.Element | nul
   return <PinnedLine bufferId={bufferId} pin={pin} />
 }
 
-function PinnedLine({ pin }: { bufferId: string; pin: { id: string; from: string; body: string } }): JSX.Element | null {
+function PinnedLine({ bufferId, pin }: { bufferId: string; pin: { id: string; from: string; body: string } }): JSX.Element | null {
+  const store = useStore()
+  const service = store.accountFor(bufferId)?.service
   const [dismissed, setDismissed] = usePref<string[]>('kick.pinDismissed', [])
   // Through the same pipeline every other body goes through, so a link in a
   // pin is a link and an emote is an emote - a pin is very often exactly a
   // link, which is most of why a channel pins one.
-  const html = useMemo(() => formatMessage(normalizeBBCode(pin.body || '')), [pin.body])
+  const html = useMemo(() => formatMessage(normalizeBBCode(pin.body || ''), { service }), [pin.body, service])
 
   if (dismissed.includes(pin.id)) return null
 
