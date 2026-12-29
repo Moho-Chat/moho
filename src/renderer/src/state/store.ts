@@ -8032,6 +8032,17 @@ export class ChatStore {
       }
       return
     }
+    if (account?.service === 'discord') {
+      try {
+        // Worked out from the roles the daemon has already: nothing is asked of Discord.
+        const powers = await window.moho.rpc<{ canRedactOthers?: boolean }>('getDiscordPowers', { bufferId })
+        // Only a yes is kept: the account's own roles can arrive after the first opening.
+        if (powers.canRedactOthers) this.set({ matrixPermissions: { ...this.state.matrixPermissions, [bufferId]: { canRedactOthers: true } } })
+      } catch {
+        /* advisory only */
+      }
+      return
+    }
     if (account?.service !== 'matrix') return
     try {
       const perms = await window.moho.rpc<RoomPermissions>('getMatrixRoomPermissions', {

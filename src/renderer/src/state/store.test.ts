@@ -467,3 +467,31 @@ describe('deep-link account selection in store (D19)', () => {
     vi.unstubAllGlobals()
   })
 })
+
+describe('deleting what others wrote in a Discord server', () => {
+  const asked = async (answer: Record<string, unknown>): Promise<{ methods: string[]; kept: unknown }> => {
+    const rpc = vi.fn().mockResolvedValue(answer)
+    vi.stubGlobal('window', { moho: { rpc, prefs: { getAll: vi.fn().mockResolvedValue({}) } } })
+    const store = new ChatStore() as unknown as {
+      state: { accounts: unknown[]; buffers: unknown[]; matrixPermissions: Record<string, unknown> }
+      refreshMatrixPermissions: (bufferId: string) => Promise<void>
+    }
+    store.state = {
+      ...store.state,
+      accounts: [{ id: 'discord:1', service: 'discord' }],
+      buffers: [{ id: 'discord:1|9', accountId: 'discord:1', kind: 'channel', name: 'general' }]
+    }
+    await store.refreshMatrixPermissions('discord:1|9')
+    return { methods: rpc.mock.calls.map((c) => c[0] as string), kept: store.state.matrixPermissions['discord:1|9'] }
+  }
+
+  it('is offered to somebody whose roles allow it, and only that', async () => {
+    const { methods, kept } = await asked({ canRedactOthers: true, canKick: true })
+    expect(methods).toContain('getDiscordPowers')
+    expect(kept).toEqual({ canRedactOthers: true })
+  })
+
+  it('is asked about again when the roles do not allow it, or are not known yet', async () => {
+    expect((await asked({ canRedactOthers: false })).kept).toBeUndefined()
+  })
+})
