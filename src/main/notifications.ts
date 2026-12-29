@@ -1,7 +1,9 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { Notification, nativeImage, net } from 'electron'
+import { Notification, nativeImage } from 'electron'
+import { guardedFetch } from './guarded-fetch'
+import { isRemotePath } from './remote-path'
 import type { WebContents } from 'electron'
 import type { Prefs } from './prefs'
 import type { TrayState } from './tray'
@@ -122,7 +124,7 @@ export class Notifier {
 
     // How much a notification may say, for whoever else can see the screen or the desktop's notification history.
     const shows = this.prefs.get<string>('notifications.content', 'all')
-    const icon = shows === 'none' ? null : await this.notificationIcon(payload.avatarUrl)
+    const icon = shows === 'none' ? null : await this.notificationIcon(payload.avatarUrl, payload.accountId)
     const notification = new Notification({
       title: shows === 'none' ? 'moho' : payload.title || 'moho',
       body: shows === 'all' ? payload.body || '' : 'New message',
@@ -147,8 +149,8 @@ export class Notifier {
    * Chromium itself decodes all of those, so anything nativeImage rejects is
    * handed to the renderer to be redrawn as a PNG.
    */
-  private async notificationIcon(url?: string): Promise<string | null> {
-    const file = await this.fetchAvatar(url)
+  private async notificationIcon(url?: string, accountId?: string): Promise<string | null> {
+    const file = await this.fetchAvatar(url, accountId)
     if (!file) return null
     if (!nativeImage.createFromPath(file).isEmpty()) return file
 
@@ -265,21 +267,25 @@ export class Notifier {
    * couple hundred milliseconds, and a missing icon on one of them is a fine
    * trade for not building a real queue.
    */
-  private async fetchAvatar(url?: string): Promise<string | null> {
+  private async fetchAvatar(url?: string, accountId?: string): Promise<string | null> {
     if (!url || this.avatarFetchInFlight) return null
     // Less the version a daemon may put on a file that keeps its name.
-    if (url.startsWith('file://')) return decodeURI(url.slice('file://'.length).replace(/#\d+$/, ''))
+    if (url.startsWith('file://')) {
+      const local = decodeURI(url.slice('file://'.length).replace(/#\d+$/, ''))
+      // Not a network path: reading one connects to it (#345).
+      return isRemotePath(local) ? null : local
+    }
     if (!/^https?:\/\//i.test(url)) return null
 
     this.avatarFetchInFlight = true
     try {
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), 3000)
-      // Electron's net, which follows the session's proxy - see tunnel.ts.
-      const res = await net.fetch(url, { signal: controller.signal })
+      const res = await guardedFetch(url, { signal: controller.signal, accountId })
       clearTimeout(timer)
       if (!res.ok) return null
-      const ext = (url.split('?')[0].split('.').pop() || 'png').slice(0, 4)
+      // Letters and digits only: this ends up in a path, and the address is somebody else's text.
+      const ext = /\.([a-z0-9]{1,4})$/i.exec(new URL(url).pathname)?.[1] ?? 'png'
       const file = path.join(os.tmpdir(), `moho-notify-avatar-${++this.avatarSeq}.${ext}`)
       fs.writeFileSync(file, global.Buffer.from(await res.arrayBuffer()))
       return file

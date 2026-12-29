@@ -1,5 +1,5 @@
 import { PLAYER_SANDBOX } from '../lib/player'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { Lightbox, type LightboxSource } from './Lightbox'
 import { registerMedia } from '../lib/gallery'
@@ -7,7 +7,7 @@ import { VideoPlayer } from './VideoPlayer'
 import { VoiceMessage } from './VoiceMessage'
 import { LottieSticker, lottieStickerId } from './LottieSticker'
 import { fullImageFor, knownFullImage } from '../lib/fullimage'
-import { useMediaUrl, useStrictRoute } from '../lib/route'
+import { RouteAccount, useMediaUrl, useStrictRoute } from '../lib/route'
 import { classes, humanSize } from '../lib/util'
 import { mediaKey } from '../lib/mediaSpoiler'
 import { useIdSetPref, useStore } from '../state/hooks'
@@ -105,6 +105,7 @@ export function MediaEmbed({
 }: Props): JSX.Element | null {
   // Through the account's route when it is strictly routed (#257).
   const media = useMediaUrl()
+  const account = useContext(RouteAccount)
   const [failed, setFailed] = useState(false)
   /**
    * The locally cached preview is gone, so fall back to the original.
@@ -457,7 +458,7 @@ export function MediaEmbed({
       // a request made because somebody clicked, and never before - and the
       // viewer swaps the thumbnail for the real picture when the answer lands.
       if (item?.page && !item.full && !fromPage) {
-        void fullImageFor(item.page).then(setFromPage)
+        void fullImageFor(item.page, account).then(setFromPage)
       }
       setExpanded(true)
     }

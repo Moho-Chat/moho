@@ -93,6 +93,11 @@ export class StrictRouteGuard {
     this.windowAccount.set(webContentsId, accountId || null)
   }
 
+  /** The account a window is showing, when it is showing one. */
+  accountOf(webContentsId: number): string | undefined {
+    return this.windowAccount.get(webContentsId) ?? undefined
+  }
+
   /** Forgets a closed app window. */
   forgetWindow(webContentsId: number): void {
     this.windowAccount.delete(webContentsId)

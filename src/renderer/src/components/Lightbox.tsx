@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { RouteAccount } from '../lib/route'
 import { useEscapeLayer } from '../lib/layers'
 import { createPortal } from 'react-dom'
 import { Icon, IconButton } from './Icon'
@@ -57,6 +58,7 @@ export function Lightbox({ source: opened, anchor = null, onClose }: Props): JSX
   const source = gallery && index !== first ? gallery.items[index]() : opened
   const count = gallery?.items.length ?? 1
 
+  const account = useContext(RouteAccount)
   const [view, setView] = useState<View>(FIT)
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null)
   const [saving, setSaving] = useState(false)
@@ -175,7 +177,7 @@ export function Lightbox({ source: opened, anchor = null, onClose }: Props): JSX
     setSaving(true)
     setNote('')
     void window.moho
-      .downloadMedia(source.externalUrl || source.src, source.filename)
+      .downloadMedia(source.externalUrl || source.src, source.filename, account)
       .then((res) => setNote(res.error ? `Couldn't save: ${res.error}` : `Saved to ${res.path}`))
       .catch((e: Error) => setNote(`Couldn't save: ${e.message}`))
       .finally(() => setSaving(false))
@@ -201,7 +203,7 @@ export function Lightbox({ source: opened, anchor = null, onClose }: Props): JSX
       pixels = undefined
     }
     void window.moho
-      .copyImage(source.externalUrl || source.src, pixels)
+      .copyImage(source.externalUrl || source.src, pixels, account)
       .then((res) => setNote(res.error ? `Couldn't copy: ${res.error}` : 'Copied the picture'))
       .catch((e: Error) => setNote(`Couldn't copy: ${e.message}`))
   }

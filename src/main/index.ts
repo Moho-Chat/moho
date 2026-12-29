@@ -81,7 +81,8 @@ let firstWindowTimed = false
 let firstLinkTimed = false
 import { SignalCalls } from './signal-calls'
 import { applyPolicy, applyTunnel, holdTunnelClosed, isTunnelled } from './tunnel'
-import { installRoutedHandler, resetRoute, routedFetch } from './routed'
+import { guardedFetch, installGuardedFetch } from './guarded-fetch'
+import { installRoutedHandler, resetRoute } from './routed'
 import { StrictRouteGuard } from './strict-guard'
 
 registerMediaScheme()
@@ -239,6 +240,12 @@ function mayReadLocal(source: unknown): boolean {
     return false
   }
 }
+/** Whose conversation a request is for: as the window says, or else the one it is showing. And what the window itself is held to. */
+const asker = (e: Electron.IpcMainInvokeEvent, accountId: unknown): { accountId?: string; windowStrict: boolean } => ({
+  accountId: typeof accountId === 'string' && accountId ? accountId : strictGuard.accountOf(e.sender.id),
+  windowStrict: strictGuard.isWindowStrict(e.sender.id, isTunnelled())
+})
+
 let nobilis: NobilisProcess
 let client: NobilisClient
 let signalCalls: SignalCalls
@@ -1060,6 +1067,8 @@ function wireIpc(): void {
       }
       return { ok: true, result }
     } catch (err) {
+      // Held closed above for settings that were then not taken: back to what is in force.
+      if (method === 'setNetSettings') void applyTunnel((m, p) => client.request(m, p ?? {}))
       // Surfaced as a value rather than a rejection so the renderer sees
       // nobilis's own error text (which is often the actionable part - "account
       // not connected", "no such buffer") instead of a generic IPC failure.
@@ -1219,7 +1228,7 @@ function wireIpc(): void {
    * cross-origin reply, and asked only when somebody opens a picture - never
    * as a message arrives.
    */
-  ipcMain.handle(IPC.resolveImagePage, async (e, raw: string): Promise<string | null> => {
+  ipcMain.handle(IPC.resolveImagePage, async (e, raw: string, accountId?: unknown): Promise<string | null> => {
     let page: URL
     try {
       page = new URL(clearnetLinks(raw))
@@ -1231,12 +1240,8 @@ function wireIpc(): void {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 8000)
     try {
-      // For a strictly routed window, fetch through the routed session (failing closed) instead of defaultSession (C11).
-      const strict = strictGuard.isWindowStrict(e.sender.id, isTunnelled())
-      const res = strict
-        ? await routedFetch(page.toString(), { signal: controller.signal, redirect: 'follow' })
-        : await net.fetch(page.toString(), { signal: controller.signal, redirect: 'follow' })
-      if (!res) return null
+      // The way its account and its window go (C11), and never to an address around here - see guarded-fetch.ts.
+      const res = await guardedFetch(page.toString(), { signal: controller.signal, ...asker(e, accountId) })
       // Only a page has the tag, and only a page is small enough to read
       // without asking how big it is first. Anything else - a file, a stream,
       // a download - is refused before a byte of the body is touched.
@@ -1373,16 +1378,14 @@ function wireIpc(): void {
   // defaultDownloadDir.
   ipcMain.handle(IPC.defaultDownloadDir, () => defaultDownloadDir(app.getPath('downloads')))
 
-  ipcMain.handle(IPC.downloadMedia, async (_e, source: string, filename?: string) => {
+  ipcMain.handle(IPC.downloadMedia, async (e, source: string, filename?: string, accountId?: unknown) => {
     if (!mayReadLocal(source)) return { error: 'that file is not one moho fetched or you chose' }
     return saveMedia(
       String(source),
       filename,
       downloadsFolder(),
-      // Electron's net rather than global fetch: it follows the app's own
-      // proxy and certificate settings, which a plain fetch would not.
       async (url) => {
-        const res = await net.fetch(url)
+        const res = await guardedFetch(url, asker(e, accountId))
         return {
           ok: res.ok,
           status: res.status,
@@ -1491,7 +1494,7 @@ function wireIpc(): void {
   // page's own pixels when it could read them (that also covers formats the
   // clipboard does not take as they are, such as WebP), and otherwise from
   // wherever the picture lives.
-  ipcMain.handle(IPC.copyImage, async (_e, source: string, dataUrl?: string) => {
+  ipcMain.handle(IPC.copyImage, async (e, source: string, dataUrl?: string, accountId?: unknown) => {
     try {
       if (!(typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) && !mayReadLocal(source)) {
         return { error: 'that file is not one moho fetched or you chose' }
@@ -1502,7 +1505,7 @@ function wireIpc(): void {
           : nativeImage.createFromBuffer(
               Buffer.from(
                 await readMedia(String(source), async (url) => {
-                  const res = await net.fetch(url)
+                  const res = await guardedFetch(url, asker(e, accountId))
                   return { ok: res.ok, status: res.status, bytes: async () => new Uint8Array(await res.arrayBuffer()) }
                 })
               )
@@ -2056,6 +2059,7 @@ app.whenReady().then(async () => {
     }
   )
   installRoutedHandler((method, params) => client.request(method, params))
+  installGuardedFetch((method, params) => client.request(method, params ?? {}))
   // YouTube's player refuses to play (error 153) for an embedder it cannot
   // name, and a window loaded from a file sends no Referer at all. YouTube's
   // own answer for an app with no web address is to send its app id as one.

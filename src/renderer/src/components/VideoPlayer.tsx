@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { classes } from '../lib/util'
+import { RouteAccount } from '../lib/route'
 import { useStore } from '../state/hooks'
 
 /**
@@ -51,6 +52,7 @@ export function VideoPlayer({
   onError: () => void
 }): JSX.Element {
   const store = useStore()
+  const account = useContext(RouteAccount)
   const wrap = useRef<HTMLDivElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const [playing, setPlaying] = useState(false)
@@ -125,7 +127,7 @@ export function VideoPlayer({
     if (saving) return
     setSaving(true)
     void window.moho
-      .downloadMedia(saveFrom || src, filename)
+      .downloadMedia(saveFrom || src, filename, account)
       .then((res) => store.toast(res.error ? 'error' : 'info', res.error ? `Couldn't save: ${res.error}` : `Saved to ${res.path}`))
       .catch((e: Error) => store.toast('error', `Couldn't save: ${e.message}`))
       .finally(() => setSaving(false))

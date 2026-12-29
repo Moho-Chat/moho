@@ -193,8 +193,8 @@ const api = {
    * comes back and the browser refuses to let the page read it. The main
    * process has no such rule, being the thing that would enforce it.
    */
-  resolveImagePage: (url: string): Promise<string | null> =>
-    ipcRenderer.invoke(IPC.resolveImagePage, url),
+  resolveImagePage: (url: string, accountId?: string): Promise<string | null> =>
+    ipcRenderer.invoke(IPC.resolveImagePage, url, accountId),
 
   /** Puts a line of text on the system clipboard. */
   /** How large everything is drawn: 1 is as designed. */
@@ -251,10 +251,10 @@ const api = {
    */
   /** How big a file is, for the tray it is staged in; null for what cannot be read. */
   fileSize: (path: string): Promise<number | null> => ipcRenderer.invoke(IPC.fileSize, path),
-  copyImage: (source: string, dataUrl?: string): Promise<{ error?: string }> =>
-    ipcRenderer.invoke(IPC.copyImage, source, dataUrl),
-  downloadMedia: (source: string, filename?: string): Promise<{ path?: string; error?: string }> =>
-    ipcRenderer.invoke(IPC.downloadMedia, source, filename),
+  copyImage: (source: string, dataUrl?: string, accountId?: string): Promise<{ error?: string }> =>
+    ipcRenderer.invoke(IPC.copyImage, source, dataUrl, accountId),
+  downloadMedia: (source: string, filename?: string, accountId?: string): Promise<{ path?: string; error?: string }> =>
+    ipcRenderer.invoke(IPC.downloadMedia, source, filename, accountId),
   readClipboardImage: (): Promise<string | null> => ipcRenderer.invoke(IPC.readClipboardImage),
   /** Keeps a video recorded in the box as a file, to be sent like one picked. */
   saveVideoClip: (webm: ArrayBuffer): Promise<string> => ipcRenderer.invoke(IPC.saveVideoClip, webm),

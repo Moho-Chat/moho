@@ -120,7 +120,7 @@ export async function readMedia(
 ): Promise<Uint8Array> {
   const local = localPath(source)
   if (local) return fsp.readFile(local)
-  if (!/^(https?|moho-media):\/\//i.test(source)) throw new Error('unsupported link')
+  if (!/^(https?|moho-media|moho-routed):\/\//i.test(source)) throw new Error('unsupported link')
   const res = await fetchRemote(source)
   if (!res.ok) throw new Error(`server returned ${res.status}`)
   return res.bytes()
@@ -153,7 +153,7 @@ export async function saveMedia(
     if (local) {
       await placeFromInternet(target, (file) => fsp.copyFile(local, file))
     } else {
-      if (!/^https?:\/\//i.test(source)) return { error: 'unsupported link' }
+      if (!/^(https?|moho-routed):\/\//i.test(source)) return { error: 'unsupported link' }
       const res = await fetchRemote(source)
       if (!res.ok) return { error: `server returned ${res.status}` }
       const bytes = await res.bytes()

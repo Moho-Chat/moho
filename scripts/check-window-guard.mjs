@@ -23,7 +23,10 @@ const check = (name, ok, detail = '') => {
 const asked = []
 let settings = { torMode: 'embedded', proxy: null, tunnelAll: true }
 const answers = {
-  listAccounts: () => [{ id: 'xmpp:me@example.org', service: 'xmpp', displayName: 'Me', state: 'connected', useTor: true, routeLevel: 'strict' }],
+  listAccounts: () => [
+    { id: 'xmpp:me@example.org', service: 'xmpp', displayName: 'Me', state: 'connected', useTor: true, routeLevel: 'strict' },
+    { id: 'irc:plain', service: 'irc', displayName: 'plain', state: 'connected', useTor: false, routeLevel: 'clearnet' }
+  ],
   listBuffers: () => [],
   listBufferGroups: () => [],
   listTransfers: () => [{ id: 'dcc-1', accountId: 'irc:a', outgoing: false, from: 'wren', fileName: 'notes.desktop', rawName: 'notes.desktop', size: 4, received: 4, rate: 0, state: 'done', path: received }],
@@ -32,7 +35,9 @@ const answers = {
   setAccountRoute: () => ({ ok: true }),
   // Not tunnelled as far as Chromium is told: there is no Tor here to point it at.
   netTunnel: () => ({ tunnelAll: false }),
-  accountServers: () => [],
+  // One server of the person's own, on this machine: the second web server below.
+  accountServers: () => [{ accountId: 'irc:plain', host: '127.0.0.1', port: home2.address().port }],
+  netRoute: () => ({ socks: `127.0.0.1:${proxy.address().port}` }),
   version: () => ({ version: 'check' })
 }
 /** A file that was sent, whose opening would run it. */
@@ -81,6 +86,34 @@ const web = http.createServer((req, res) => {
 })
 await new Promise((r) => web.listen(0, '127.0.0.1', r))
 const at = `http://127.0.0.1:${web.address().port}`
+
+/** The person's own server: a picture, and one that is said to be on the other server. */
+const homeVisits = []
+const home2 = http.createServer((req, res) => {
+  homeVisits.push(req.url)
+  if (req.url === '/moved.png') return res.writeHead(302, { location: `${at}/x.png` }).end()
+  res.writeHead(200, { 'content-type': 'image/png' }).end('picture')
+})
+await new Promise((r) => home2.listen(0, '127.0.0.1', r))
+const mine = `http://127.0.0.1:${home2.address().port}`
+
+/** Stands in for Tor: notes which names it is asked for, and answers all of them itself. */
+const viaProxy = []
+const proxy = net.createServer((s) => {
+  s.on('error', () => {})
+  s.once('data', () => {
+    s.write(Buffer.from([5, 0]))
+    s.once('data', (b) => {
+      viaProxy.push(b[3] === 3 ? b.subarray(5, 5 + b[4]).toString() : `address ${b.subarray(4, 8).join('.')}`)
+      s.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]))
+      s.once('data', (http) => {
+        const inward = http.toString().startsWith('GET /inward')
+        s.end(inward ? `HTTP/1.1 302 Found\r\nlocation: ${at}/x.png\r\ncontent-length: 0\r\nconnection: close\r\n\r\n` : 'HTTP/1.1 200 OK\r\ncontent-type: image/png\r\ncontent-length: 7\r\nconnection: close\r\n\r\npicture')
+      })
+    })
+  })
+})
+await new Promise((r) => proxy.listen(0, '127.0.0.1', r))
 
 let fake
 const { page, stop, port } = await launchApp({
@@ -215,17 +248,37 @@ try {
   check('opening a program that was sent asks, by name and type', opened === '{}' && /\[ask\].*notes\.desktop.*Type: \.desktop/.test(logged()), opened)
 
   // Main's own fetches keep off this machine and the network it is on.
+  settings = { ...settings, tunnelAll: false }
   visits.length = 0
-  const saved = await attempt(`window.moho.downloadMedia('${at}/x.png', 'x.png').then((r) => r.error || 'saved')`)
-  check('nothing is fetched from this machine for a download', saved !== 'saved' && visits.length === 0, saved)
-  const copied = await attempt(`window.moho.copyImage('${at}/x.png').then((r) => r.error || 'copied')`)
-  check('nor for a picture to copy', copied !== 'copied' && visits.length === 0, copied)
+  const save = (url, account) => attempt(`window.moho.downloadMedia('${url}', 'x.png', ${JSON.stringify(account)}).then((r) => r.error || 'saved')`)
+  const saved = await save(`${at}/x.png`, 'irc:plain')
+  check('nothing is fetched from this machine for a download', /does not fetch from this computer/.test(saved) && visits.length === 0, saved)
+  const copied = await attempt(`window.moho.copyImage('${at}/x.png', undefined, 'irc:plain').then((r) => r.error || 'copied')`)
+  check('nor for a picture to copy', /does not fetch from this computer/.test(copied) && visits.length === 0, copied)
+  const ownServer = await save(`${mine}/x.png`, 'irc:plain')
+  check("a server of the person's own is", ownServer === 'saved' && homeVisits.includes('/x.png'), ownServer)
+  const moved = await save(`${mine}/moved.png`, 'irc:plain')
+  check('but not where it sends one on to', moved !== 'saved' && homeVisits.includes('/moved.png') && visits.length === 0, moved)
+  const strict = await save('http://pictures.example/x.png', 'xmpp:me@example.org')
+  check('an account held to Tor has its pictures saved through it', strict === 'saved' && viaProxy.join() === 'pictures.example', `${strict}, asked for ${viaProxy}`)
+  viaProxy.length = 0
+  const unnamed = await save('http://elsewhere.example/x.png')
+  check('and so has a picture nobody says the account of', unnamed === 'saved' && viaProxy.join() === 'elsewhere.example', unnamed)
+  viaProxy.length = 0
+  const drawn = await attempt(`fetch('moho-routed://fetch/?u=' + encodeURIComponent('http://drawn.example/x.png')).then((r) => r.status + ' ' + r.headers.get('content-type'))`)
+  check('what the window draws for such an account still comes that way', drawn === '200 image/png' && viaProxy.join() === 'drawn.example', drawn)
+  viaProxy.length = 0
+  const inward = await save('http://pictures.example/inward', 'xmpp:me@example.org')
+  const literal = await save(`${at}/x.png`, 'xmpp:me@example.org')
+  check('nothing on the route leads back to this machine', inward !== 'saved' && literal !== 'saved' && viaProxy.join() === 'pictures.example' && visits.length === 0, `${inward}; ${literal}; asked for ${viaProxy}`)
   check('the size of a file nobody chose is not said', (await attempt(`window.moho.fileSize('/etc/hostname')`)) === null)
 } catch (e) {
   if (!process.argv.includes('--guards-only')) check('the run finished', false, e.message)
 } finally {
   await stop()
   web.close()
+  home2.close()
+  proxy.close()
   ;(await fake)?.close()
 }
 const failed = results.filter((ok) => !ok).length
