@@ -96,4 +96,16 @@ describe('Do not disturb', () => {
     await n.handle(payload)
     expect(shown).toHaveLength(1)
   })
+
+  it('respects DND and privacy mode for live stream notifications', async () => {
+    const livePayload = { accountId: 'twitch:a', bufferId: 'twitch:a|bob', title: 'Bob is live', body: 'Chess · Games', kind: 'live' }
+    const { n: dndNotifier } = notifier({}, ['twitch:a'])
+    await dndNotifier.handle(livePayload)
+    expect(shown).toHaveLength(0)
+
+    const { n: redacted } = notifier({ 'notifications.content': 'sender' })
+    await redacted.handle(livePayload)
+    expect(shown).toHaveLength(1)
+    expect((shown[0] as { body?: string }).body).toBe('Stream is live')
+  })
 })

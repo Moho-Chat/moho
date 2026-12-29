@@ -29,6 +29,9 @@ export interface BufferMenuInput {
   live: boolean
   watched: boolean
   autojoins?: boolean
+  /** Kick and Twitch channels only: per-channel autojoin and live notification flags. */
+  channelAutojoin?: boolean
+  notifyLive?: boolean
   spaces?: BufferGroup[]
   onTogglePin: () => void
   /**
@@ -44,6 +47,10 @@ export interface BufferMenuInput {
    */
   onTag?: (tag: 'favourite' | 'lowPriority', on: boolean) => void
   onToggleAutojoin?: () => void
+  /** Kick and Twitch channels only: ticked "Join automatically" entry. */
+  onToggleChannelAutojoin?: () => void
+  /** Kick and Twitch channels only: ticked "Notify me when live" entry. */
+  onToggleNotifyLive?: () => void
   onSpace?: (spaceId: string, child: boolean) => void
   onWatch?: () => void
   onStopWatching?: () => void
@@ -148,12 +155,16 @@ export function bufferMenuEntries({
   live,
   watched,
   autojoins,
+  channelAutojoin,
+  notifyLive,
   spaces,
   onTogglePin,
   notifyLevels,
   onSetNotify,
   onTag,
   onToggleAutojoin,
+  onToggleChannelAutojoin,
+  onToggleNotifyLive,
   onSpace,
   onWatch,
   onStopWatching,
@@ -241,6 +252,26 @@ export function bufferMenuEntries({
             label: autojoins ? 'Do not join automatically' : 'Join automatically',
             icon: autojoins ? 'bookmark_remove' : 'bookmark_add',
             onClick: onToggleAutojoin
+          }
+        ] as MenuEntry[])
+      : []),
+    ...(onToggleChannelAutojoin
+      ? ([
+          {
+            label: 'Join automatically',
+            icon: 'bookmark_add',
+            checked: !!channelAutojoin,
+            onClick: onToggleChannelAutojoin
+          }
+        ] as MenuEntry[])
+      : []),
+    ...(onToggleNotifyLive
+      ? ([
+          {
+            label: 'Notify me when live',
+            icon: 'notifications',
+            checked: !!notifyLive,
+            onClick: onToggleNotifyLive
           }
         ] as MenuEntry[])
       : []),

@@ -10,6 +10,9 @@ import type {
   AudioDevice,
   Buffer as WireBuffer,
   BufferGroup,
+  ChannelPrefs,
+  ChannelState,
+  PriorChatEnd,
   CustomEmoji,
   IncomingCall,
   RocketChatCallOffer,
@@ -654,6 +657,8 @@ export interface ChatState {
    * most of what a viewer wants to know, were nowhere.
    */
   kickStreams: Record<string, KickStream>
+  /** Daemon-wide per-service autojoin-all switches for Kick and Twitch. */
+  channelPrefs: ChannelPrefs
   /** Whether the account may moderate each Twitch channel it has open, as Twitch last said. */
   twitchRights: Record<string, boolean>
   /** What the account may do in each Sneedchat room it has open, as the chat's page said. */
@@ -932,6 +937,7 @@ const INITIAL: ChatState = {
   tunnelAll: false,
   route: { kind: 'tor' },
   voicePrefs: { micMuted: false, deafened: false },
+  channelPrefs: { kickAutojoinAll: false, twitchAutojoinAll: false },
   audioDevices: [],
   voiceChannels: [],
   voiceGuildId: '',
@@ -1723,6 +1729,7 @@ export class ChatStore {
       this.refreshBuffers(),
       this.refreshGroups(),
       this.refreshVoicePrefs(),
+      this.refreshChannelPrefs(),
       // A call outlives this window: the daemon holds it, so a reconnecting
       // or restarted client has to pick the connection back up rather than
       // showing nothing while audio is still flowing.
@@ -1755,6 +1762,58 @@ export class ChatStore {
       this.set({ mentions: await window.moho.rpc<Message[]>('getMentions', { limit: MAX_MENTIONS }) })
     } catch {
       // Leave whatever is already there; a reconnect should not empty it.
+    }
+  }
+
+  async refreshChannelPrefs(): Promise<void> {
+    try {
+      const prefs = await window.moho.rpc<ChannelPrefs>('getChannelPrefs')
+      this.set({
+        channelPrefs: {
+          kickAutojoinAll: !!prefs.kickAutojoinAll,
+          twitchAutojoinAll: !!prefs.twitchAutojoinAll
+        }
+      })
+    } catch {
+      /* an older daemon has no such method */
+    }
+  }
+
+  async setChannelPrefs(patch: Partial<ChannelPrefs>): Promise<void> {
+    try {
+      const next = await window.moho.rpc<ChannelPrefs>('setChannelPrefs', patch)
+      this.set({
+        channelPrefs: {
+          kickAutojoinAll: !!next.kickAutojoinAll,
+          twitchAutojoinAll: !!next.twitchAutojoinAll
+        }
+      })
+    } catch (e) {
+      this.toast('error', (e as Error).message)
+    }
+  }
+
+  async setChannelAutojoin(bufferId: string, autojoin: boolean): Promise<void> {
+    try {
+      await window.moho.rpc('setChannelAutojoin', { bufferId, autojoin })
+    } catch (e) {
+      this.toast('error', (e as Error).message)
+    }
+  }
+
+  async setChannelNotifyLive(bufferId: string, notifyLive: boolean): Promise<void> {
+    try {
+      await window.moho.rpc('setChannelNotifyLive', { bufferId, notifyLive })
+    } catch (e) {
+      this.toast('error', (e as Error).message)
+    }
+  }
+
+  async retryChannelConnect(bufferId: string): Promise<void> {
+    try {
+      await window.moho.rpc('retryChannelConnect', { bufferId })
+    } catch (e) {
+      this.toast('error', (e as Error).message)
     }
   }
 
@@ -4681,12 +4740,43 @@ export class ChatStore {
       this.toast('info', `${bufferDisplayName(buffer.name)}: ${stream.playbackError}`)
       return
     }
-    if (!stream?.live || !stream.playbackUrl) {
+    if (!stream?.live) {
       this.toast('info', `${bufferDisplayName(buffer.name)} is not streaming right now`)
       return
     }
     if (this.state.activeCall) {
       this.toast('info', 'Finish the call first - the picture has one place to go')
+      return
+    }
+    // An idle live channel keeps its live dot without fetching a signed video
+    // URL until somebody chooses to watch; ask for it now and start once it lands.
+    if (!stream.playbackUrl) {
+      void window.moho
+        .rpc('refreshKickStream', { bufferId, force: true })
+        .then(() => {
+          let attempts = 0
+          const check = (): void => {
+            const latest = this.state.kickStreams[bufferId]
+            if (latest?.playbackUrl) {
+              this.set({
+                watchMinimized: false,
+                watching: {
+                  bufferId,
+                  accountId: buffer.accountId,
+                  title: latest.title || bufferDisplayName(buffer.name)
+                }
+              })
+              return
+            }
+            if (latest?.playbackError) {
+              this.toast('info', `${bufferDisplayName(buffer.name)}: ${latest.playbackError}`)
+              return
+            }
+            if (++attempts < 25) setTimeout(check, 200)
+          }
+          check()
+        })
+        .catch((e: Error) => this.toast('error', e.message))
       return
     }
     this.set({
@@ -6272,6 +6362,44 @@ export class ChatStore {
         break
       }
 
+      case 'channelStateChange': {
+        const bufferId = data.bufferId as string
+        const nextState = data.state as ChannelState
+        const error = data.error as string | undefined
+        const priorChatEnd = data.priorChatEnd as PriorChatEnd | undefined
+        if (!bufferId || !nextState) break
+        this.set({
+          buffers: this.state.buffers.map((b) =>
+            b.id === bufferId
+              ? { ...b, channelState: nextState, channelStateError: error, priorChatEnd }
+              : b
+          )
+        })
+        if (nextState === 'idle') {
+          // Returning later after going idle should fill the gap again.
+          this.twitchRecentAsked.delete(bufferId)
+        } else if (nextState === 'connected') {
+          const service = this.accountFor(bufferId)?.service
+          if (service === 'twitch' && this.state.activeBufferId === bufferId) {
+            void this.loadTwitchRecent(bufferId)
+          }
+          if (service === 'kick' || service === 'twitch') {
+            void this.fetchBufferEmoji(bufferId)
+          }
+        }
+        break
+      }
+
+      case 'channelPrefsChanged': {
+        this.set({
+          channelPrefs: {
+            kickAutojoinAll: !!data.kickAutojoinAll,
+            twitchAutojoinAll: !!data.twitchAutojoinAll
+          }
+        })
+        break
+      }
+
       // Accounts shown as idle because their person stepped away, or back as
       // online because they returned: nothing they chose changed, so the list
       // is read again rather than patched.
@@ -6625,6 +6753,11 @@ export class ChatStore {
                 slowmodeSecs: data.slowmodeSecs,
                 forum: data.forum ?? false,
                 ageRestricted: data.ageRestricted ?? false,
+                channelState: data.channelState,
+                channelStateError: data.channelStateError,
+                priorChatEnd: data.priorChatEnd,
+                autojoin: data.autojoin ?? false,
+                notifyLive: data.notifyLive ?? false,
                 ...seededCount(b, data, this.state.activeBufferId)
               }
             : b

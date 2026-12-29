@@ -2532,6 +2532,68 @@ button.video-tile {
   color: var(--on-accent);
 }
 
+/* Ephemeral marker showing where earlier stored chat ended before an on-demand
+   Kick/Twitch channel reconnected, plus the ephemeral connecting/failed line. */
+.prior-chat-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-s);
+  margin: var(--spacing-m) var(--spacing-m) var(--spacing-s);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-medium);
+}
+
+.prior-chat-divider::before,
+.prior-chat-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--outline-strong);
+}
+
+.prior-chat-divider > span {
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-container-high);
+  border: 1px solid var(--outline-medium);
+  white-space: nowrap;
+}
+
+.channel-state-line {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-s);
+  margin: var(--spacing-s) var(--spacing-m) var(--spacing-m);
+  padding: 6px 10px;
+  border-radius: var(--corner-radius-small);
+  background: var(--surface-container);
+  border: 1px solid var(--outline-medium);
+  color: var(--text-muted);
+  font-size: var(--font-size-small);
+}
+
+.channel-state-line.failed {
+  color: var(--danger-text);
+  border-color: color-mix(in srgb, var(--danger-text) 40%, var(--outline-medium));
+}
+
+.channel-state-retry {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.channel-state-retry:hover {
+  background: var(--surface-hover);
+}
+
 /* Across the top of the log while there is more unread above than is showing:
    how much, since when, and a way to be done with it - Discord's blue strip. */
 .unread-bar {

@@ -111,6 +111,21 @@ export interface SneedChatRoom {
   name: string
 }
 
+/** On-demand connection state for a Kick or Twitch channel. */
+export type ChannelState = 'idle' | 'connecting' | 'connected' | 'failed'
+
+/** Where stored chat ended right before an idle channel began connecting. */
+export interface PriorChatEnd {
+  messageId: string
+  ts: number
+}
+
+/** Daemon-wide per-service autojoin-all switches for Kick and Twitch. */
+export interface ChannelPrefs {
+  kickAutojoinAll: boolean
+  twitchAutojoinAll: boolean
+}
+
 /** `id` is "<accountId>|<name>"; Discord channel names are "Guild/#channel". */
 export interface Buffer {
   id: string
@@ -139,6 +154,16 @@ export interface Buffer {
   unreadSeed?: number
   /** How many of those mention this account. */
   mentionsSeed?: number
+  /** Kick and Twitch channels only: on-demand connection state. */
+  channelState?: ChannelState
+  /** Why an on-demand channel failed to connect when `channelState` is `failed`. */
+  channelStateError?: string
+  /** Where stored chat ended right before the current connection began. */
+  priorChatEnd?: PriorChatEnd
+  /** Kick and Twitch channels only: whether this channel joins automatically on startup. */
+  autojoin?: boolean
+  /** Kick and Twitch channels only: whether to notify when this channel goes live. */
+  notifyLive?: boolean
   /** Matrix only - absent, not false, for protocols with no encryption concept. */
   encrypted?: boolean
   /**

@@ -36,6 +36,7 @@ export interface NotificationPayload {
   title?: string
   body?: string
   avatarUrl?: string
+  kind?: string
 }
 
 export class Notifier {
@@ -127,7 +128,7 @@ export class Notifier {
     const icon = shows === 'none' ? null : await this.notificationIcon(payload.avatarUrl, payload.accountId)
     const notification = new Notification({
       title: shows === 'none' ? 'moho' : payload.title || 'moho',
-      body: shows === 'all' ? payload.body || '' : 'New message',
+      body: shows === 'all' ? payload.body || '' : payload.kind === 'live' ? 'Stream is live' : 'New message',
       // The system's own sound for it, unless asked to be quiet.
       silent: !this.prefs.get<boolean>('notifications.sound', true),
       ...(icon ? { icon } : {})

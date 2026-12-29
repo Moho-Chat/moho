@@ -422,6 +422,16 @@ export function BufferList(): JSX.Element {
           : undefined
       }
       autojoins={store.autojoins(b.accountId, bufferDisplayName(b.name))}
+      onToggleChannelAutojoin={
+        b.kind === 'channel' && (b.accountId.startsWith('kick:') || b.accountId.startsWith('twitch:'))
+          ? () => void store.setChannelAutojoin(b.id, !b.autojoin)
+          : undefined
+      }
+      onToggleNotifyLive={
+        b.kind === 'channel' && (b.accountId.startsWith('kick:') || b.accountId.startsWith('twitch:'))
+          ? () => void store.setChannelNotifyLive(b.id, !b.notifyLive)
+          : undefined
+      }
       // Which spaces this account has, so a room can be put in one. Matrix
       // only: a Discord guild is not something a channel is moved between.
       spaces={groups.filter((g) => g.kind === 'space' && g.accountId === b.accountId)}
@@ -430,12 +440,18 @@ export function BufferList(): JSX.Element {
           .setMatrixSpaceChild(spaceId, b.id, child)
           .catch((e: Error) => store.toast('error', e.message))
       }
-      onWatch={b.accountId.startsWith('kick:') ? () => store.watchStream(b.id) : undefined}
+      onWatch={
+        b.kind === 'channel' && (b.accountId.startsWith('kick:') || b.accountId.startsWith('twitch:'))
+          ? () => store.watchStream(b.id)
+          : undefined
+      }
       onStopWatching={() => store.stopWatching()}
       onOpenInBrowser={
-        b.accountId.startsWith('kick:')
+        b.kind === 'channel' && b.accountId.startsWith('kick:')
           ? () => void window.moho.openExternal(`https://kick.com/${bufferDisplayName(b.name)}`)
-          : undefined
+          : b.kind === 'channel' && b.accountId.startsWith('twitch:')
+            ? () => void window.moho.openExternal(`https://twitch.tv/${bufferDisplayName(b.name)}`)
+            : undefined
       }
       onHide={() => hideBuffer(b.id)}
       onClose={() => void store.closeBuffer(b.id)}
@@ -1033,6 +1049,9 @@ interface BufferRowProps {
   onSetNotify: (level: NotifyLevel) => void
   /** IRC channels only: rejoin this on every connect, or stop doing so. */
   onToggleAutojoin?: () => void
+  /** Kick and Twitch channels only: per-channel autojoin and live alerts. */
+  onToggleChannelAutojoin?: () => void
+  onToggleNotifyLive?: () => void
   /** Kick channels only: watch the stream where streams are watched. */
   onOpenInBrowser?: () => void
   /** Kick channels only: play the stream in this window, or stop. */
@@ -1082,6 +1101,8 @@ function BufferRow({
   notifyLevels,
   onSetNotify,
   onToggleAutojoin,
+  onToggleChannelAutojoin,
+  onToggleNotifyLive,
   autojoins,
   onOpenInBrowser,
   onWatch,
@@ -1193,11 +1214,15 @@ function BufferRow({
     live,
     watched,
     autojoins,
+    channelAutojoin: buffer.autojoin,
+    notifyLive: buffer.notifyLive,
     spaces,
     onTogglePin,
     notifyLevels,
     onSetNotify,
     onToggleAutojoin,
+    onToggleChannelAutojoin,
+    onToggleNotifyLive,
     onSpace,
     onWatch,
     onStopWatching,

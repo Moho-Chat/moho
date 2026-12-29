@@ -25,9 +25,41 @@ describe('an update to a conversation the window already has', () => {
   })
 
   it('clears the other flags the same way, and keeps the unread count it holds', () => {
-    const b = after({}, { favourite: true, lowPriority: true, readOnly: 'No permission', forum: true, unread: 4, mentions: 2, highlight: true })
-    expect([b.favourite, b.lowPriority, b.readOnly, b.forum]).toEqual([false, false, undefined, false])
+    const b = after({}, { favourite: true, lowPriority: true, readOnly: 'No permission', forum: true, autojoin: true, notifyLive: true, priorChatEnd: { messageId: 'm1', ts: 10 }, unread: 4, mentions: 2, highlight: true })
+    expect([b.favourite, b.lowPriority, b.readOnly, b.forum, b.autojoin, b.notifyLive, b.priorChatEnd]).toEqual([false, false, undefined, false, false, false, undefined])
     expect([b.unread, b.mentions, b.highlight]).toEqual([4, 2, true])
+  })
+
+  it('updates channelState, priorChatEnd and channelPrefs from daemon events', () => {
+    vi.stubGlobal('window', { moho: { rpc: vi.fn().mockResolvedValue(undefined), prefs: { getAll: vi.fn().mockResolvedValue({}) } } })
+    const store = new ChatStore() as unknown as {
+      state: { buffers: Record<string, unknown>[]; channelPrefs: { kickAutojoinAll: boolean; twitchAutojoinAll: boolean } }
+      handleEvent: (f: { event: string; data: unknown }) => void
+    }
+    store.state = {
+      ...store.state,
+      buffers: [{ id: 'kick:a|room', accountId: 'kick:a', kind: 'channel', name: 'room', lastActivityTs: 0, unread: 0, highlight: false, mentions: 0, channelState: 'idle' }]
+    }
+    store.handleEvent({
+      event: 'channelStateChange',
+      data: { bufferId: 'kick:a|room', state: 'connecting', priorChatEnd: { messageId: 'm9', ts: 1234 } }
+    })
+    expect(store.state.buffers[0].channelState).toBe('connecting')
+    expect(store.state.buffers[0].priorChatEnd).toEqual({ messageId: 'm9', ts: 1234 })
+
+    store.handleEvent({
+      event: 'channelStateChange',
+      data: { bufferId: 'kick:a|room', state: 'idle' }
+    })
+    expect(store.state.buffers[0].channelState).toBe('idle')
+    expect(store.state.buffers[0].priorChatEnd).toBeUndefined()
+
+    store.handleEvent({
+      event: 'channelPrefsChanged',
+      data: { kickAutojoinAll: true, twitchAutojoinAll: false }
+    })
+    expect(store.state.channelPrefs).toEqual({ kickAutojoinAll: true, twitchAutojoinAll: false })
+    vi.unstubAllGlobals()
   })
 })
 

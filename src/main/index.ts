@@ -209,6 +209,12 @@ let mainWindow: BrowserWindow | null = null
  * asking for one that is already out raises it instead.
  */
 const popouts = new Map<string, BrowserWindow>()
+/** Last on-demand channel viewing list reported by the main window, so hiding to tray releases it and showing restores it. */
+let mainViewingBufferIds: string[] = []
+
+function releaseViewer(viewerId: string): void {
+  void client.request('setChannelViewing', { viewerId, bufferIds: [] }).catch(() => {})
+}
 
 let tray: Tray | null = null
 let prefs: Prefs
@@ -412,6 +418,18 @@ function recoverFromCrash(win: BrowserWindow, name: string): void {
     log.error(
       `[window] ${name}: the page process is gone - ${details.reason} (exit code ${details.exitCode}) at ${win.isDestroyed() ? 'a destroyed window' : win.webContents.getURL()}`
     )
+    if (win === mainWindow) {
+      mainViewingBufferIds = []
+      releaseViewer('main')
+      releaseViewer('stream:main')
+    } else {
+      for (const [bufferId, pwin] of popouts) {
+        if (pwin === win) {
+          releaseViewer(`popout:${bufferId}`)
+          releaseViewer(`stream:popout:${bufferId}`)
+        }
+      }
+    }
     // A page that exits cleanly while its window is still there is no window
     // being closed - that would have taken the window with it - and left the
     // window empty just the same. Only the app quitting is let go.
@@ -527,11 +545,22 @@ function createWindow(): void {
     mainWindow?.webContents.send(IPC.deepLink, url)
   })
   // The tray's first action is to show or hide this window, and says which.
-  mainWindow.on('show', refreshTrayMenu)
-  mainWindow.on('hide', refreshTrayMenu)
+  mainWindow.on('show', () => {
+    refreshTrayMenu()
+    if (mainViewingBufferIds.length > 0) {
+      void client.request('setChannelViewing', { viewerId: 'main', bufferIds: mainViewingBufferIds }).catch(() => {})
+    }
+  })
+  mainWindow.on('hide', () => {
+    refreshTrayMenu()
+    releaseViewer('main')
+  })
   mainWindow.on('maximize', () => mainWindow?.webContents.send(IPC.maximizeChanged, true))
   mainWindow.on('unmaximize', () => mainWindow?.webContents.send(IPC.maximizeChanged, false))
   mainWindow.on('closed', () => {
+    mainViewingBufferIds = []
+    releaseViewer('main')
+    releaseViewer('stream:main')
     mainWindow = null
   })
 
@@ -720,6 +749,8 @@ function openPopout(bufferId: string, title?: string): void {
   win.on('closed', () => {
     strictGuard.forgetWindow(popoutWcId)
     popouts.delete(bufferId)
+    releaseViewer(`popout:${bufferId}`)
+    releaseViewer(`stream:popout:${bufferId}`)
     publishPopouts()
   })
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -1053,6 +1084,14 @@ function wireIpc(): void {
     // Turning tunnel-all on holds every session closed before the daemon even replies (C9).
     if (method === 'setNetSettings' && (route.params as { tunnelAll?: unknown }).tunnelAll === true) {
       await holdTunnelClosed()
+    }
+    if (method === 'setChannelViewing' && params && params.viewerId === 'main' && Array.isArray(params.bufferIds)) {
+      mainViewingBufferIds = params.bufferIds.filter((id): id is string => typeof id === 'string')
+      // While the main window is hidden to the tray, keep the remembered list
+      // locally but do not hold the channel connected until the window is shown.
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+        return { ok: true, result: { ok: true } }
+      }
     }
     try {
       const result = await client.request(method, route.params as Record<string, unknown>)

@@ -75,6 +75,29 @@ export function Popout({ bufferId }: { bufferId: string }): JSX.Element {
     if (name) document.title = name
   }, [name])
 
+  // Tell the daemon this popout window is holding its Kick/Twitch channel
+  // open (and any stream player open in it), released by main on close/crash.
+  const isOnDemand =
+    buffer?.kind === 'channel' && (buffer.accountId.startsWith('kick:') || buffer.accountId.startsWith('twitch:'))
+  useEffect(() => {
+    if (!booted || !linkUp || !isOnDemand) return
+    void window.moho.rpc('setChannelViewing', { viewerId: `popout:${bufferId}`, bufferIds: [bufferId] }).catch(() => {})
+    return () => {
+      void window.moho.rpc('setChannelViewing', { viewerId: `popout:${bufferId}`, bufferIds: [] }).catch(() => {})
+    }
+  }, [booted, linkUp, isOnDemand, bufferId])
+
+  useEffect(() => {
+    if (!booted || !linkUp) return
+    const streamId =
+      watching?.bufferId && (watching.accountId.startsWith('kick:') || watching.accountId.startsWith('twitch:'))
+        ? watching.bufferId
+        : ''
+    void window.moho
+      .rpc('setChannelViewing', { viewerId: `stream:popout:${bufferId}`, bufferIds: streamId ? [streamId] : [] })
+      .catch(() => {})
+  }, [booted, linkUp, bufferId, watching])
+
   const account = useChat((s) => s.accounts.find((a) => a.id === buffer?.accountId))
   const routeAccountId = buffer?.accountId ?? accountOfBuffer(bufferId)
   useEffect(() => {

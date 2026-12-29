@@ -12,7 +12,7 @@ import { ServiceBanner } from './ServiceBanner'
 import { ConversationNotice } from './ConversationNotice'
 import { RouteAccount, useStrictRoute } from '../lib/route'
 import { useChat, usePref, useStore } from '../state/hooks'
-import { buildChannelIndex, channelIndexKey, dayLabel, isChatKind, startsNewDay, dayOf } from '../lib/util'
+import { buildChannelIndex, channelIndexKey, dayLabel, formatTime, isChatKind, startsNewDay, dayOf } from '../lib/util'
 import type { ChannelIndex } from '../lib/format'
 import { applyRemoved, type RemovedMessages } from '../lib/moderation'
 import { applyFilters, FILTERS_PREF, parseFilterStore, ruleName, rulesFor, type FilterRule } from '../lib/messagefilters'
@@ -284,11 +284,15 @@ export function MessageList(): JSX.Element {
   const readers = useChat((s) => s.readersByBuffer)[bufferId]
 
 
-  const accountId = buffers.find((b) => b.id === bufferId)?.accountId || ''
+  const activeBuffer = buffers.find((b) => b.id === bufferId)
+  const accountId = activeBuffer?.accountId || ''
   const strictRoute = useStrictRoute(accountId || undefined)
   // Slack always keeps a thread's replies in the thread; a reply also sent to the channel is not one of them here.
   const collapsedThreads = useChat((s) => !!s.mattermostServers[accountId]?.collapsedOn) || accountId.startsWith('slack:')
-  const syncing = !!buffers.find((b) => b.id === bufferId)?.syncing
+  const syncing = !!activeBuffer?.syncing
+  const channelState = activeBuffer?.channelState
+  const channelStateError = activeBuffer?.channelStateError
+  const priorChatEnd = activeBuffer?.priorChatEnd
   const all = messagesByBuffer[bufferId] || []
 
   /**
@@ -640,7 +644,29 @@ export function MessageList(): JSX.Element {
     }
   }, [bufferId, dividerTs, messages])
 
-  /** Where the "New" line is against what is showing; read off the page, since that is what the person sees. */
+  // Anchor for the ephemeral "Earlier chat ended" marker on on-demand Kick
+  // and Twitch channels: matches the last stored message before connecting,
+  // falling back to the last loaded message at or before its timestamp so
+  // backfilled recent messages still appear below the marker.
+  const priorEndIndex = useMemo(() => {
+    if (!priorChatEnd || messages.length === 0) return -1
+    const exact = messages.findIndex((m) => m.id === priorChatEnd.messageId)
+    if (exact >= 0) return exact
+    for (let idx = messages.length - 1; idx >= 0; idx--) {
+      if (messages[idx].ts <= priorChatEnd.ts) return idx
+    }
+    return -1
+  }, [priorChatEnd, messages])
+
+  const priorEndLabel = useMemo(() => {
+    if (!priorChatEnd) return ''
+    const today = dayOf(Math.floor(Date.now() / 1000))
+    const endedDay = dayOf(priorChatEnd.ts)
+    const time = formatTime(priorChatEnd.ts)
+    return endedDay === today ? `Earlier chat ended · ${time}` : `Earlier chat ended · ${dayLabel(priorChatEnd.ts)}, ${time}`
+  }, [priorChatEnd])
+
+  // Where the "New" line is against what is showing; read off the page, since that is what the person sees.
   const measureDivider = useCallback(() => {
     const el = scrollRef.current
     const line = el?.querySelector<HTMLElement>('.new-divider')
@@ -1033,13 +1059,41 @@ export function MessageList(): JSX.Element {
                 shared={shared}
               />
               )}
+              {i === priorEndIndex && priorEndLabel && (
+                <div className="prior-chat-divider" role="separator">
+                  <span>{priorEndLabel}</span>
+                </div>
+              )}
             </div>
             )
           })}
+          {channelState === 'connecting' && (
+            <div className="channel-state-line connecting" role="status">
+              <span className="spinner" aria-hidden="true" />
+              <span>Connecting to chat…</span>
+            </div>
+          )}
+          {channelState === 'failed' && (
+            <div className="channel-state-line failed" role="alert">
+              <Icon name="error_outline" size={15} />
+              <span>
+                {channelStateError ? `Could not connect to chat: ${channelStateError}` : 'Could not connect to chat.'}
+              </span>
+              <button
+                type="button"
+                className="channel-state-retry"
+                onClick={() => void store.retryChannelConnect(bufferId)}
+              >
+                Try again
+              </button>
+            </div>
+          )}
           {/* A room that has been joined but not yet heard from is not an
               empty room, and saying "no messages here yet" of one would be a
               claim about its contents that nothing has established. */}
           {messages.length === 0 &&
+            channelState !== 'connecting' &&
+            channelState !== 'failed' &&
             (syncing ? (
               <div className="messagelist-empty muted">
                 <span className="spinner" />

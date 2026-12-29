@@ -84,6 +84,8 @@ export function ConversationMenu({ buffer }: { buffer: BufferEntry }): JSX.Eleme
       live,
       watched,
       autojoins: store.autojoins(buffer.accountId, name),
+      channelAutojoin: buffer.autojoin,
+      notifyLive: buffer.notifyLive,
       spaces: groups.filter((g) => g.kind === 'space' && g.accountId === buffer.accountId),
       onTogglePin: () => togglePin(buffer.id),
       notifyLevels: notifyLevelsFor(account?.service, buffer),
@@ -92,13 +94,27 @@ export function ConversationMenu({ buffer }: { buffer: BufferEntry }): JSX.Eleme
         buffer.kind === 'channel' && account?.service === 'irc'
           ? () => store.toggleAutojoin(buffer.accountId, name)
           : undefined,
+      onToggleChannelAutojoin:
+        buffer.kind === 'channel' && (account?.service === 'kick' || account?.service === 'twitch')
+          ? () => void store.setChannelAutojoin(buffer.id, !buffer.autojoin)
+          : undefined,
+      onToggleNotifyLive:
+        buffer.kind === 'channel' && (account?.service === 'kick' || account?.service === 'twitch')
+          ? () => void store.setChannelNotifyLive(buffer.id, !buffer.notifyLive)
+          : undefined,
       onSpace: (spaceId, child) =>
         void store.setMatrixSpaceChild(spaceId, buffer.id, child).catch((e: Error) => store.toast('error', e.message)),
-      onWatch: buffer.accountId.startsWith('kick:') ? () => store.watchStream(buffer.id) : undefined,
+      onWatch:
+        buffer.kind === 'channel' && (buffer.accountId.startsWith('kick:') || buffer.accountId.startsWith('twitch:'))
+          ? () => store.watchStream(buffer.id)
+          : undefined,
       onStopWatching: () => store.stopWatching(),
-      onOpenInBrowser: buffer.accountId.startsWith('kick:')
-        ? () => void window.moho.openExternal(`https://kick.com/${name}`)
-        : undefined,
+      onOpenInBrowser:
+        buffer.kind === 'channel' && buffer.accountId.startsWith('kick:')
+          ? () => void window.moho.openExternal(`https://kick.com/${name}`)
+          : buffer.kind === 'channel' && buffer.accountId.startsWith('twitch:')
+            ? () => void window.moho.openExternal(`https://twitch.tv/${name}`)
+            : undefined,
       onHide: () => {
         if (!hidden.includes(buffer.id)) setHidden([...hidden, buffer.id])
       },

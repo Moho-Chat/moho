@@ -192,6 +192,7 @@ export default function App(): JSX.Element {
   // only this side knows what is on screen - see lib/kickwatch.ts for why it
   // is exactly the open conversation plus anything playing video, and nothing
   // more.
+  const linkUp = useChat((s) => s.linkUp)
   const watchedRef = useRef<string[]>([])
   useEffect(() => {
     if (!booted) return
@@ -218,6 +219,56 @@ export default function App(): JSX.Element {
       void window.moho.rpc('setKickWatching', { bufferId, watching: true }).catch(() => {})
     }
   }, [booted, allBuffers, accounts, activeBufferId, activePanel, onPage, peeking, watching])
+
+  // Tell the daemon which on-demand Kick/Twitch channel this window is
+  // currently showing (and separately which one its stream player is playing)
+  // so channels connect on demand and go idle an hour after nobody holds them.
+  const shownChannelRef = useRef('')
+  useEffect(() => {
+    if (!booted || !linkUp) return
+    const shownId = activePanel === '' && !onPage && !peeking ? activeBufferId : ''
+    const shownBuf = allBuffers.find((b) => b.id === shownId)
+    const next =
+      shownBuf &&
+      shownBuf.kind === 'channel' &&
+      (shownBuf.accountId.startsWith('kick:') || shownBuf.accountId.startsWith('twitch:'))
+        ? shownBuf.id
+        : ''
+    if (next === shownChannelRef.current) return
+    shownChannelRef.current = next
+    void window.moho.rpc('setChannelViewing', { viewerId: 'main', bufferIds: next ? [next] : [] }).catch(() => {})
+  }, [booted, linkUp, allBuffers, activeBufferId, activePanel, onPage, peeking])
+
+  const streamChannelRef = useRef('')
+  useEffect(() => {
+    if (!booted || !linkUp) return
+    const watchId = watching?.bufferId ?? ''
+    const watchBuf = allBuffers.find((b) => b.id === watchId)
+    const next =
+      watchBuf &&
+      watchBuf.kind === 'channel' &&
+      (watchBuf.accountId.startsWith('kick:') || watchBuf.accountId.startsWith('twitch:'))
+        ? watchBuf.id
+        : ''
+    if (next === streamChannelRef.current) return
+    streamChannelRef.current = next
+    void window.moho
+      .rpc('setChannelViewing', { viewerId: 'stream:main', bufferIds: next ? [next] : [] })
+      .catch(() => {})
+  }, [booted, linkUp, allBuffers, watching])
+
+  // Re-assert on daemon reconnect so the daemon never loses track of what is open.
+  useEffect(() => {
+    if (!booted || !linkUp) return
+    if (shownChannelRef.current) {
+      void window.moho.rpc('setChannelViewing', { viewerId: 'main', bufferIds: [shownChannelRef.current] }).catch(() => {})
+    }
+    if (streamChannelRef.current) {
+      void window.moho
+        .rpc('setChannelViewing', { viewerId: 'stream:main', bufferIds: [streamChannelRef.current] })
+        .catch(() => {})
+    }
+  }, [booted, linkUp])
 
   const openThread = useChat((s) => s.openThread)
 

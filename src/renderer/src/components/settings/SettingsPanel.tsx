@@ -1310,6 +1310,32 @@ function SneedchatSettings(): JSX.Element {
  * worth having and not all are worth having at once, so they are separable -
  * the same reasoning as IRC's join and part filters, for the same reason.
  */
+function ChannelAutojoinAllSetting({ service }: { service: 'kick' | 'twitch' }): JSX.Element {
+  const store = useStore()
+  const checked = useChat((s) =>
+    service === 'kick' ? s.channelPrefs.kickAutojoinAll : s.channelPrefs.twitchAutojoinAll
+  )
+  const name = service === 'kick' ? 'Kick' : 'Twitch'
+  const description = `Connects to every ${name} channel when Moho starts instead of waiting until you open it. Uses more bandwidth, and ${name} may rate limit you if you have many channels. While a channel is not connected, mentions in it cannot be noticed.`
+  return (
+    <SettingsSection title="Channel connections">
+      <div className="setting-row">
+        <div className="setting-text">
+          <div className="setting-label">Join every channel automatically</div>
+          <div className="setting-description">{description}</div>
+        </div>
+        <Switch
+          checked={checked}
+          label="Join every channel automatically"
+          onChange={(on) =>
+            void store.setChannelPrefs(service === 'kick' ? { kickAutojoinAll: on } : { twitchAutojoinAll: on })
+          }
+        />
+      </div>
+    </SettingsSection>
+  )
+}
+
 function KickSettings(): JSX.Element {
   return (
     <>
@@ -1317,6 +1343,8 @@ function KickSettings(): JSX.Element {
         title="Kick"
         description="Channels are watched per account - open the Accounts pane, expand a Kick account and use Sync my follows, or add one by handle with the + beside the account. Kick chat is public, so an account signed out still reads everything."
       />
+
+      <ChannelAutojoinAllSetting service="kick" />
 
       <SettingsSection
         title="What to show besides chat"
@@ -1616,6 +1644,8 @@ function TwitchSettings(): JSX.Element {
         title="Twitch"
         description="Channels are opened from the Join panel by name. Twitch's chat is public, so an account that never signs in still reads every channel; signing in adds talking and the channels you follow. Add an account from the Accounts pane."
       />
+
+      <ChannelAutojoinAllSetting service="twitch" />
 
       <SettingsSection
         title="What to show besides chat"
