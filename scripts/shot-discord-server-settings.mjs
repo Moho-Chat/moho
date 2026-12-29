@@ -206,7 +206,48 @@ try {
   await sleep(300)
   await shot('discord-settings-audit.png')
 
-  // 7. Two-factor / captcha stop banner on Overview
+  // 7. A channel is renamed: its conversation, the only one here, goes away as it does from the daemon, and what is
+  // asked is refused unless it names the server. The window has to stay, on its page, with the new name.
+  await clickTab('Channels')
+  await ev(`(() => {
+    const before = window.__rpcFixture.discordManage
+    let renamed = null
+    window.__asked = []
+    window.__rpcFixture.discordManage = (p) => {
+      window.__asked.push([p.action, p.groupId, 'bufferId' in p])
+      if (p.groupId !== 'discord:1000|guild:100') return Promise.reject(new Error('discordManage requires a server\\'s "groupId"'))
+      if (p.action === 'editChannel') {
+        renamed = p
+        window.__mohoShots.patch({ buffers: [] })
+        return { ok: true }
+      }
+      const r = before(p)
+      return p.action === 'overview' && renamed ? { ...r, channels: r.channels.map((c) => (c.id === renamed.channelId ? { ...c, name: renamed.name } : c)) } : r
+    }
+  })()`)
+  await ev(`[...document.querySelectorAll('.stoat-server button')].find((b) => b.textContent.trim() === 'Edit')?.click()`)
+  await sleep(300)
+  await ev(`(() => {
+    const input = [...document.querySelectorAll('.stoat-server input.text-field')][0]
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    setter.call(input, 'renamed-here')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await sleep(200)
+  await ev(`[...document.querySelectorAll('.stoat-server button')].find((b) => b.textContent.trim() === 'Save' && !b.disabled)?.click()`)
+  await sleep(700)
+  const after = JSON.parse(await ev(`JSON.stringify({
+    open: !!document.querySelector('.stoat-server'),
+    tab: document.querySelector('.stoat-server .room-settings-tab.active')?.textContent.trim(),
+    named: document.querySelector('.stoat-server')?.textContent.includes('renamed-here') ?? false,
+    toasts: [...document.querySelectorAll('.toast')].map((t) => t.textContent),
+    asked: window.__asked
+  })`))
+  console.log('after a rename:', JSON.stringify(after))
+  if (!after.open || after.tab !== 'Channels' || !after.named || !after.asked.some(([a]) => a === 'editChannel')) throw new Error('the settings window did not outlive a rename')
+  await shot('discord-settings-renamed.png')
+
+  // 8. Two-factor / captcha stop banner on Overview
   await clickTab('Overview')
   await sleep(300)
   await ev(`(() => {

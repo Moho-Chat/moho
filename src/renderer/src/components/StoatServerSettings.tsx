@@ -15,20 +15,28 @@ import {
   type ChallengeBlock
 } from '../lib/discordsettings'
 
+/** Whose server this is, for the words that name the service: the same window serves Stoat, Fluxer and Discord. */
+function serviceKind(groupId: string): 'discord' | 'fluxer' | 'stoat' {
+  return groupId.startsWith('discord:') ? 'discord' : groupId.startsWith('fluxer:') ? 'fluxer' : 'stoat'
+}
+
+function serviceName(groupId: string): string {
+  const k = serviceKind(groupId)
+  return k === 'discord' ? 'Discord' : k === 'fluxer' ? 'Fluxer' : 'Stoat'
+}
+
+/**
+ * Any conversation in the server as it is called now, for the two calls that act through one. Looked up when it is
+ * needed and never kept: renaming a channel or the server gives its conversations other ids.
+ */
+function conversationIn(store: ReturnType<typeof useStore>, groupId: string): string | undefined {
+  return store.getSnapshot().buffers.find((b) => b.groupId === groupId)?.id
+}
+
 /**
  * Asks the daemon; or, in a window the screenshot harness started, takes the answer it left in `__rpcFixture`, since
  * the harness has no service account to ask.
  */
-/** Whose server this is, for the words that name the service: the same window serves Stoat, Fluxer and Discord. */
-function serviceKind(bufferId: string): 'discord' | 'fluxer' | 'stoat' {
-  return bufferId.startsWith('discord:') ? 'discord' : bufferId.startsWith('fluxer:') ? 'fluxer' : 'stoat'
-}
-
-function serviceName(bufferId: string): string {
-  const k = serviceKind(bufferId)
-  return k === 'discord' ? 'Discord' : k === 'fluxer' ? 'Fluxer' : 'Stoat'
-}
-
 function ask<T>(method: string, params: Record<string, unknown>): Promise<T> {
   const w = window as unknown as { __mohoShots?: unknown; __rpcFixture?: Record<string, (p: Record<string, unknown>) => unknown> }
   const stub = w.__mohoShots ? w.__rpcFixture?.[method] : undefined
@@ -158,9 +166,9 @@ const SLOWMODES: [number, string][] = [
  * Read from the daemon each time it is opened and after every change, so what is shown is what Stoat holds. What the
  * account may not change is not offered; Stoat checks again and refuses in words if it was wrong about that.
  */
-export function StoatServerSettings({ bufferId, onClose }: { bufferId: string; onClose: () => void }): JSX.Element {
+export function StoatServerSettings({ groupId, onClose }: { groupId: string; onClose: () => void }): JSX.Element {
   const store = useStore()
-  const kind = serviceKind(bufferId)
+  const kind = serviceKind(groupId)
   const discord = kind === 'discord'
   const fluxer = kind === 'fluxer'
   const rpcMethod = discord ? 'discordManage' : 'stoatManage'
@@ -170,13 +178,13 @@ export function StoatServerSettings({ bufferId, onClose }: { bufferId: string; o
   const [busy, setBusy] = useState(false)
 
   const reload = useCallback(async () => {
-    const res = await ask<Overview | ChallengeBlock>(rpcMethod, { bufferId, action: 'overview' })
+    const res = await ask<Overview | ChallengeBlock>(rpcMethod, { groupId, action: 'overview' })
     if (isChallengeBlock(res)) {
       setBlocked(res)
       return
     }
     setServer(res)
-  }, [bufferId, rpcMethod])
+  }, [groupId, rpcMethod])
   useEffect(() => {
     void reload().catch((e: Error) => {
       store.toast('error', e.message)
@@ -190,7 +198,7 @@ export function StoatServerSettings({ bufferId, onClose }: { bufferId: string; o
     async <T,>(action: string, extra: Record<string, unknown> = {}): Promise<T | undefined> => {
       setBusy(true)
       try {
-        const done = await ask<T | ChallengeBlock>(rpcMethod, { bufferId, action, ...extra })
+        const done = await ask<T | ChallengeBlock>(rpcMethod, { groupId, action, ...extra })
         if (isChallengeBlock(done)) {
           setBlocked(done)
           return undefined
@@ -204,7 +212,7 @@ export function StoatServerSettings({ bufferId, onClose }: { bufferId: string; o
         setBusy(false)
       }
     },
-    [bufferId, reload, rpcMethod, store]
+    [groupId, reload, rpcMethod, store]
   )
 
   const challengeBanner = blocked && (
@@ -227,7 +235,7 @@ export function StoatServerSettings({ bufferId, onClose }: { bufferId: string; o
       <Modal title="Server" icon="dns" onClose={onClose} className="steam-group stoat-server">
         {challengeBanner ?? (
           <p className="small muted">
-            <span className="spinner" /> Asking {serviceName(bufferId)}…
+            <span className="spinner" /> Asking {serviceName(groupId)}…
           </p>
         )}
       </Modal>
@@ -246,7 +254,7 @@ export function StoatServerSettings({ bufferId, onClose }: { bufferId: string; o
   const activeTab: Tab | undefined = tabs.some(([id]) => id === tab) ? tab : tabs[0]?.[0]
   return (
     <Modal title={server.name || 'Server'} icon="dns" onClose={onClose} className="steam-group stoat-server">
-      <RouteAccount.Provider value={accountOfBuffer(bufferId)}>
+      <RouteAccount.Provider value={accountOfBuffer(groupId)}>
         {challengeBanner}
         {tabs.length === 0 ? (
           <div className="room-settings-body steam-group-body">
@@ -263,10 +271,10 @@ export function StoatServerSettings({ bufferId, onClose }: { bufferId: string; o
             </div>
             <div className="room-settings-body steam-group-body">
               {activeTab === 'overview' && <Overview server={server} busy={busy} act={act} fluxer={fluxer} discord={discord} />}
-              {activeTab === 'overview' && fluxer && server.can.owner && <DeleteCommunity bufferId={bufferId} server={server} onDone={onClose} />}
+              {activeTab === 'overview' && fluxer && server.can.owner && <DeleteCommunity groupId={groupId} server={server} onDone={onClose} />}
               {activeTab === 'emojis' && <Emojis server={server} busy={busy} act={act} />}
-              {activeTab === 'invites' && <Invites bufferId={bufferId} server={server} busy={busy} act={act} discord={discord} />}
-              {activeTab === 'bans' && <Bans bufferId={bufferId} act={act} discord={discord} />}
+              {activeTab === 'invites' && <Invites groupId={groupId} server={server} busy={busy} act={act} discord={discord} />}
+              {activeTab === 'bans' && <Bans groupId={groupId} act={act} discord={discord} />}
               {activeTab === 'channels' && <Channels server={server} busy={busy} act={act} discord={discord} />}
               {activeTab === 'roles' && <Roles server={server} busy={busy} act={act} fluxer={fluxer} discord={discord} />}
               {activeTab === 'webhooks' && <Webhooks server={server} busy={busy} act={act} />}
@@ -948,7 +956,7 @@ function used(i: Invite): string {
 }
 
 /** A community's or server's invites: who made each and where it leads, how often it was used, and revoking one. */
-function Invites({ bufferId, server, busy, act, discord }: { bufferId: string; server: Overview; busy: boolean; act: Act; discord: boolean }): JSX.Element {
+function Invites({ groupId, server, busy, act, discord }: { groupId: string; server: Overview; busy: boolean; act: Act; discord: boolean }): JSX.Element {
   const store = useStore()
   const [list, setList] = useState<Invite[] | null>(null)
   const load = useCallback(() => {
@@ -956,7 +964,7 @@ function Invites({ bufferId, server, busy, act, discord }: { bufferId: string; s
   }, [act])
   useEffect(load, [load])
   const make = (): void => {
-    void ask<{ link: string }>('createStoatInvite', { bufferId })
+    void ask<{ link: string }>('createStoatInvite', { bufferId: conversationIn(store, groupId) })
       .then((r) => window.moho.copyText(r.link).then(() => store.toast('info', `Invite made and copied: ${r.link}`)))
       .then(load)
       .catch((e: Error) => store.toast('error', e.message))
@@ -1004,7 +1012,7 @@ function Invites({ bufferId, server, busy, act, discord }: { bufferId: string; s
 }
 
 /** Who is banned, and letting them back in. */
-function Bans({ bufferId, act, discord }: { bufferId: string; act: Act; discord: boolean }): JSX.Element {
+function Bans({ groupId, act, discord }: { groupId: string; act: Act; discord: boolean }): JSX.Element {
   const store = useStore()
   const [list, setList] = useState<{ userId: string; name: string; reason?: string | null }[] | null>(null)
   const [hasMore, setHasMore] = useState(false)
@@ -1029,7 +1037,7 @@ function Bans({ bufferId, act, discord }: { bufferId: string; act: Act; discord:
       })
       return
     }
-    void ask('moderateStoatMember', { bufferId, userId, action: 'unban' })
+    void ask('moderateStoatMember', { bufferId: conversationIn(store, groupId), userId, action: 'unban' })
       .then(() => {
         store.toast('info', `${name} may join again`)
         load()
@@ -1067,18 +1075,17 @@ function Bans({ bufferId, act, discord }: { bufferId: string; act: Act; discord:
  * at the keyboard - the account's password, or its authenticator's code when it has one - so both are asked here,
  * with the community's name typed out first.
  */
-function DeleteCommunity({ bufferId, server, onDone }: { bufferId: string; server: Overview; onDone: () => void }): JSX.Element {
+function DeleteCommunity({ groupId, server, onDone }: { groupId: string; server: Overview; onDone: () => void }): JSX.Element {
   const store = useStore()
   const [open, setOpen] = useState(false)
   const [typed, setTyped] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
-  const accountId = bufferId.split('|')[0]
   const go = (): void => {
     setBusy(true)
     void window.moho
-      .rpc('deleteFluxerGuild', { groupId: `${accountId}|guild:${server.serverId}`, password, code })
+      .rpc('deleteFluxerGuild', { groupId, password, code })
       .then(async () => {
         store.toast('info', `Deleted ${server.name}`)
         await store.refreshBuffers()

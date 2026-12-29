@@ -1006,7 +1006,7 @@ export function ServerRail(): JSX.Element | null {
         />
       )}
 
-      {stoatSettings && buffers.find((b) => b.groupId === stoatSettings.id) && <StoatServerSettings bufferId={buffers.find((b) => b.groupId === stoatSettings.id)!.id} onClose={() => setStoatSettings(null)} />}
+      {stoatSettings && <StoatServerSettings groupId={stoatSettings.id} onClose={() => setStoatSettings(null)} />}
       {configuring && <SteamGroupSettings accountId={configuring.accountId} railId={configuring.id} onClose={() => setConfiguring(null)} />}
       {browsing && (
         <SpaceRooms
