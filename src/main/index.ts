@@ -80,7 +80,7 @@ const startupTimer = createStartupTimer(devMode, (line) => log.info(line))
 let firstWindowTimed = false
 let firstLinkTimed = false
 import { SignalCalls } from './signal-calls'
-import { applyPolicy, applyTunnel } from './tunnel'
+import { applyPolicy, applyTunnel, holdTunnelClosed } from './tunnel'
 import { installRoutedHandler, resetRoute } from './routed'
 
 registerMediaScheme()
@@ -1018,6 +1018,10 @@ function wireIpc(): void {
     // Taking Tor or the proxy away is asked about here, not in the window that asks for it.
     const route = await routeGuard.check(method, params, (question) => askPerson(callerWindow(e), question))
     if ('refused' in route) return { ok: false, error: route.refused }
+    // Turning tunnel-all on holds every session closed before the daemon even replies (C9).
+    if (method === 'setNetSettings' && (route.params as { tunnelAll?: unknown }).tunnelAll === true) {
+      await holdTunnelClosed()
+    }
     try {
       return { ok: true, result: await client.request(method, route.params as Record<string, unknown>) }
     } catch (err) {
@@ -1831,7 +1835,7 @@ function wireIpc(): void {
   ipcMain.handle(IPC.sandboxState, () => sandboxed())
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // A losing second instance is on its way out; it must not spawn a daemon,
   // claim a tray icon or register a hotkey on the way.
   if (!isPrimaryInstance) return
@@ -2052,20 +2056,26 @@ app.whenReady().then(() => {
   })
 
   client.on('link', (up) => {
-    send(IPC.link, up)
-    // The tray says when the daemon is not answering.
-    updateTray(lastTray)
-    if (!up) return
+    if (!up) {
+      send(IPC.link, false)
+      // The tray says when the daemon is not answering.
+      updateTray(lastTray)
+      return
+    }
     if (devMode && !firstLinkTimed) {
       firstLinkTimed = true
       startupTimer.mark('rpc-link-up')
     }
     // A daemon that has just started knows nothing of this.
     if (idleWatcher.isIdle()) void client.request('setUserIdle', { idle: true }).catch(() => {})
-    // Before anything is fetched for the window: whether its own traffic goes
-    // through Tor or the proxy is the daemon's setting, asked of it here.
-    void applyTunnel((method, params) => client.request(method, params))
+    // Ask the daemon whether tunnel-all is on before waking the renderer: direct
+    // users get `{ mode: 'direct' }` immediately so nothing breaks, while
+    // tunnel-all users stay held closed until Tor or the proxy is ready (C9).
     resetRoute()
+    void applyTunnel((method, params) => client.request(method, params)).finally(() => {
+      send(IPC.link, true)
+      updateTray(lastTray)
+    })
     // How the daemon starts its web helper - this same binary - for sites that
     // admit only a browser's network stack (see web-helper.ts). Told on every
     // connection, because the daemon may have been started by something else.
@@ -2094,7 +2104,11 @@ app.whenReady().then(() => {
     } else if (frame.event === 'notification') {
       void notifier.handle(frame.data)
     } else if (frame.event === 'netSettings') {
-      void applyTunnel((method, params) => client.request(method, params))
+      if ((frame.data as { tunnelAll?: unknown } | undefined)?.tunnelAll === true) {
+        void holdTunnelClosed().then(() => applyTunnel((method, params) => client.request(method, params)))
+      } else {
+        void applyTunnel((method, params) => client.request(method, params))
+      }
       resetRoute()
     } else if (frame.event === 'signalCallMessage') {
       // RingRTC's, here; the windows hear what becomes of the call as signalCall events.
@@ -2113,6 +2127,9 @@ app.whenReady().then(() => {
 
   wireIpc()
   startupTimer.mark('prefs-and-handlers')
+  // Hold the default session closed before any window loads so nothing leaves
+  // directly while waiting for the daemon's tunnel setting (C9).
+  await holdTunnelClosed()
   // Adopt a daemon that is already listening rather than launching a second
   // one that would immediately lose the flock race and exit.
   void nobilis.ensureRunning(SOCKET_PATH).then(() => {
