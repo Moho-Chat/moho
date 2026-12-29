@@ -12098,6 +12098,33 @@ html[data-reduce-motion] *::after {
   text-align: center;
 }
 
+.gif-choice {
+  padding: var(--spacing-m);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-s);
+}
+
+.gif-choice p {
+  margin: 0;
+}
+
+.gif-choice-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-xs);
+  margin-top: var(--spacing-xs);
+}
+
+.gif-account-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-s);
+  padding: var(--spacing-xs) var(--spacing-xs) 0;
+  border-top: 1px solid var(--outline-light);
+}
+
 .gif-grid {
   display: flex;
   gap: var(--spacing-xs);

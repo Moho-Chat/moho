@@ -5,7 +5,14 @@ import { useEscapeLayer } from '../lib/layers'
 import { routedUrl, useStrictRoute } from '../lib/route'
 import { resolveMediaUrl } from '../lib/util'
 import { connectedDiscordAccounts, deepLinkAccountLabel } from '../lib/deeplink-account'
-import { useChat, useStore } from '../state/hooks'
+import {
+  GIF_ACCOUNT_PREF,
+  readGifAccountMap,
+  rememberedGifDiscordAccount,
+  setGifAccountPref,
+  type GifAccountMap
+} from '../lib/gif-account'
+import { useChat, usePref, useStore } from '../state/hooks'
 
 /** One of the GIFs the daemon lists: what to play, and what to send. */
 export interface GifEntry {
@@ -64,17 +71,24 @@ export function GifPicker({
   const accounts = useChat((s) => s.accounts)
   const route = useChat((s) => s.route)
   const discordAccounts = useMemo(() => connectedDiscordAccounts(accounts), [accounts])
+  const [rawGifAccounts, setGifAccounts] = usePref<GifAccountMap>(GIF_ACCOUNT_PREF, {})
+  const gifAccounts = useMemo(() => readGifAccountMap(rawGifAccounts), [rawGifAccounts])
+  const [changingAccount, setChangingAccount] = useState(false)
   // In a Discord conversation, use that conversation's own connected account.
-  // In another service, never silently search under a Discord identity: ask
-  // which connected Discord account to search with first (D19).
-  const [chosenDiscordId, setChosenDiscordId] = useState<string | null>(null)
+  // Outside Discord, remember one explicit choice per conversation account in
+  // prefs (forgotten when that Discord account goes or disconnects), and never
+  // pick for the user automatically, not even with one Discord account.
+  const rememberedDiscord = useMemo(
+    () => (discord || telegram ? null : rememberedGifDiscordAccount(gifAccounts, accountId, accounts)),
+    [discord, telegram, gifAccounts, accountId, accounts]
+  )
   const activeDiscordId = discord
     ? discordAccounts.some((a) => a.id === accountId)
       ? accountId
       : null
-    : chosenDiscordId && discordAccounts.some((a) => a.id === chosenDiscordId)
-      ? chosenDiscordId
-      : null
+    : changingAccount
+      ? null
+      : rememberedDiscord?.id ?? null
   const strictConv = useStrictRoute(accountId)
   const strictDiscord = useStrictRoute(activeDiscordId ?? undefined)
   const media = useMemo(
@@ -206,31 +220,77 @@ export function GifPicker({
     heights[into] += gif.width && gif.height ? gif.height / gif.width : 0.75
   }
 
-  const needsChoice = !telegram && !discord && !activeDiscordId
+  const chooseDiscordAccount = (discordId: string): void => {
+    setGifAccounts(setGifAccountPref(gifAccounts, accountId, discordId))
+    setChangingAccount(false)
+  }
+
+  const forgetDiscordAccount = (): void => {
+    setGifAccounts(setGifAccountPref(gifAccounts, accountId, null))
+    setChangingAccount(false)
+  }
+
+  const needsChoice = !telegram && !discord && (!rememberedDiscord || changingAccount)
 
   return createPortal(
     <div ref={ref} className="gif-picker" style={{ left: pos.left, top: pos.top }} role="dialog" aria-label="GIFs">
       {needsChoice ? (
-        <div className="gif-empty" style={{ padding: 14, textAlign: 'left' }}>
-          <p className="small muted" style={{ marginBottom: 8 }}>
-            GIF search asks Discord. Choose which connected Discord account to search with:
-          </p>
+        <div className="gif-choice">
           {discordAccounts.length === 0 ? (
-            <p className="small muted">Connect a Discord account to search GIFs.</p>
-          ) : (
-            <div className="field" style={{ gap: 6 }}>
-              {discordAccounts.map((acc) => (
+            <p className="small muted">GIF search asks Discord. Connect a Discord account to search GIFs.</p>
+          ) : discordAccounts.length === 1 ? (
+            <>
+              <p className="small">
+                GIF search asks Discord using <strong>{deepLinkAccountLabel(discordAccounts[0], route.kind)}</strong>.
+              </p>
+              <p className="small muted">
+                Remembered for this account until you change it or disconnect that Discord account.
+              </p>
+              <div className="field" style={{ gap: 6 }}>
                 <button
-                  key={acc.id}
                   type="button"
-                  className="button subtle"
+                  className="button primary"
                   style={{ justifyContent: 'flex-start' }}
-                  onClick={() => setChosenDiscordId(acc.id)}
+                  onClick={() => chooseDiscordAccount(discordAccounts[0].id)}
                 >
                   <Icon name="person" size={16} />
-                  <span className="ellipsis">{deepLinkAccountLabel(acc, route.kind)}</span>
+                  <span className="ellipsis">Use {deepLinkAccountLabel(discordAccounts[0], route.kind)}</span>
                 </button>
-              ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="small">GIF search asks Discord. Choose which Discord account to search with:</p>
+              <p className="small muted">
+                Remembered for this account until you change it or disconnect that Discord account.
+              </p>
+              <div className="field" style={{ gap: 6 }}>
+                {discordAccounts.map((acc) => {
+                  const current = rememberedDiscord?.id === acc.id
+                  return (
+                    <button
+                      key={acc.id}
+                      type="button"
+                      className={current ? 'button primary' : 'button subtle'}
+                      style={{ justifyContent: 'flex-start' }}
+                      onClick={() => chooseDiscordAccount(acc.id)}
+                    >
+                      <Icon name="person" size={16} />
+                      <span className="ellipsis">{deepLinkAccountLabel(acc, route.kind)}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </>
+          )}
+          {changingAccount && rememberedDiscord && (
+            <div className="gif-choice-actions">
+              <button type="button" className="button quiet" onClick={forgetDiscordAccount}>
+                Forget choice
+              </button>
+              <button type="button" className="button quiet" onClick={() => setChangingAccount(false)}>
+                Back
+              </button>
             </div>
           )}
         </div>
@@ -274,6 +334,17 @@ export function GifPicker({
               </div>
             )}
           </div>
+
+          {!telegram && !discord && rememberedDiscord && (
+            <div className="gif-account-bar small muted">
+              <span className="ellipsis">
+                Via Discord: {deepLinkAccountLabel(rememberedDiscord, route.kind)}
+              </span>
+              <button type="button" className="link-button" onClick={() => setChangingAccount(true)}>
+                Change
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>,

@@ -35,7 +35,8 @@ export const PREF_DEFAULTS: Record<string, unknown> = {
   'filters.showJoinPart': true,
   'filters.showTopic': true,
   'filters.showMode': true,
-  'hotkey.toggle': 'Control+Shift+M'
+  'hotkey.toggle': 'Control+Shift+M',
+  'gif.discordAccounts': {}
 }
 
 /**

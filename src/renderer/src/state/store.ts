@@ -58,6 +58,7 @@ import {
   type DeepLinkAnchor,
   type DeepLinkPrompt
 } from '../lib/deeplink-account'
+import { GIF_ACCOUNT_PREF, pruneGifAccountMap, readGifAccountMap } from '../lib/gif-account'
 export { sameIrcNetwork }
 import { MatrixCalls, type CallMember, type MatrixCallEvent, type RingingCall } from '../lib/matrixcall'
 import { SfuCall, type SfuHandlers, type SfuParticipant } from '../lib/livekit'
@@ -1762,6 +1763,7 @@ export class ChatStore {
       const clearActive =
         !this.state.pinnedBufferId && !!activeBuffer && disconnected.has(activeBuffer.accountId)
       this.set({ accounts, ...(clearActive ? { activeBufferId: '' } : {}) })
+      void this.pruneGifAccountPrefs(accounts)
       // RingRTC is loaded only once there is a Signal account to call from.
       for (const a of this.state.accounts.filter((x) => x.service === 'signal')) {
         void window.moho
@@ -1803,6 +1805,25 @@ export class ChatStore {
       void this.refreshFriendRequests()
     } catch (e) {
       this.toast('error', `Couldn't list accounts: ${(e as Error).message}`)
+    }
+  }
+
+  /**
+   * Forgets remembered Discord GIF-search choices when the chosen Discord account
+   * has been removed or disconnected (R1).
+   */
+  private async pruneGifAccountPrefs(accounts: Account[]): Promise<void> {
+    if (!window.moho?.prefs?.getAll) return
+    try {
+      const all = await window.moho.prefs.getAll()
+      const current = readGifAccountMap(all?.[GIF_ACCOUNT_PREF])
+      if (Object.keys(current).length === 0) return
+      const { next, changed } = pruneGifAccountMap(current, accounts)
+      if (changed) {
+        await window.moho.prefs.set(GIF_ACCOUNT_PREF, next)
+      }
+    } catch {
+      /* best effort */
     }
   }
 
@@ -6674,18 +6695,22 @@ export class ChatStore {
         data.disconnected === true &&
         !this.state.pinnedBufferId &&
         activeBuffer?.accountId === data.accountId
+      const nextAccounts = accounts.map((a) =>
+        a.id === data.accountId
+          ? {
+              ...a,
+              state: data.state,
+              ...(data.disconnected !== undefined ? { disconnected: data.disconnected } : {})
+            }
+          : a
+      )
       this.set({
-        accounts: accounts.map((a) =>
-          a.id === data.accountId
-            ? {
-                ...a,
-                state: data.state,
-                ...(data.disconnected !== undefined ? { disconnected: data.disconnected } : {})
-              }
-            : a
-        ),
+        accounts: nextAccounts,
         ...(clearActive ? { activeBufferId: '' } : {})
       })
+      if (data.disconnected === true || data.state === 'disconnected') {
+        void this.pruneGifAccountPrefs(nextAccounts)
+      }
     } else {
       void this.refreshAccounts()
       // And its rail entry, which nothing else announces: a new account
