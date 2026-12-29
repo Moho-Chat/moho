@@ -1,5 +1,5 @@
 import { escapeHtml, extractMedia, formatMessage } from './format'
-import { fileNameOf, isChatKind } from './util'
+import { fileNameOf, isChatKind, MEDIA_SCHEME } from './util'
 import type { Message } from '../../../shared/wire'
 
 /**
@@ -136,6 +136,91 @@ async function reachBack(
   }
 }
 
+/** Brings a piece of media into the folder: where it is there, or null when it is not to be had. */
+type Fetch = (url: string, messageId: string) => Promise<string | null>
+
+/**
+ * What the daemon says of one piece of media. For a file on this computer it copies or refuses, and a refusal has no
+ * path: a page somebody is handed does not say where things were on the computer it was made on. For something on the
+ * web that could not be had, it answers with the address it was given.
+ */
+function fetcher(rpc: Rpc, id: string): Fetch {
+  // Asked once each: a custom emoji is in every other message.
+  const asked = new Map<string, Promise<string | null>>()
+  return (url, messageId) => {
+    let answer = asked.get(url)
+    if (!answer) {
+      answer = rpc<{ path?: string | null }>('fetchExportMedia', { id, url, messageId }).then((a) => (a.path && !isLocalAddress(a.path) ? a.path : null))
+      asked.set(url, answer)
+    }
+    return answer
+  }
+}
+
+/** Whether an address names a file on this computer, in any of the ways one is written here. */
+export function isLocalAddress(address: string): boolean {
+  return /^\s*(?:file:|[a-z]:[\\/]|[\\/])/i.test(address) || address.trim().toLowerCase().startsWith(`${MEDIA_SCHEME}:`)
+}
+
+/** The daemon's own name for a file the window draws through its media scheme (a Kick emote's small copy). */
+function daemonAddress(src: string): string {
+  if (!src.toLowerCase().startsWith(`${MEDIA_SCHEME}:`)) return src
+  try {
+    const path = new URL(src).searchParams.get('p')
+    return path ? `file://${path}` : src
+  } catch {
+    return src
+  }
+}
+
+const unescapeHtml = (text: string): string =>
+  text
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+
+/**
+ * The formatter's HTML with every picture that is a file on this computer - Stoat's, Fluxer's, Mattermost's and Slack's
+ * own emoji, Kick's emotes - pointing at a copy in the folder, or, where there is none, replaced by what it is called.
+ *
+ * Only tags are read, so a path somebody typed stays the text it is.
+ */
+export async function withoutLocalPictures(html: string, fetch: (url: string) => Promise<string | null>): Promise<string> {
+  let out = ''
+  let from = 0
+  for (const tag of html.matchAll(/<img\b[^>]*>/gi)) {
+    const src = /\ssrc="([^"]*)"/i.exec(tag[0])
+    if (!src) continue
+    const address = unescapeHtml(src[1])
+    if (!isLocalAddress(address)) continue
+    const copy = await fetch(daemonAddress(address))
+    const name = /\salt="([^"]*)"/i.exec(tag[0])?.[1] ?? ''
+    // By function: a `$` in either would mean something in a replacement string.
+    const drawn = copy ? tag[0].replace(src[0], () => ` src="${escapeHtml(copy)}"`) : name
+    out += html.slice(from, tag.index) + drawn
+    from = tag.index + tag[0].length
+  }
+  return out + html.slice(from)
+}
+
+/** One attachment in the page, under the name it was sent with. */
+function drawn(kind: string, src: string | null, label: string): string {
+  if (!src) return `<div>[${label}]</div>`
+  const at = escapeHtml(src)
+  switch (kind) {
+    case 'video':
+      return `<div><video controls src="${at}"></video></div>`
+    case 'audio':
+      return `<div><audio controls src="${at}"></audio> <a href="${at}">${label}</a></div>`
+    case 'file':
+      return `<div><a href="${at}">${label}</a></div>`
+    default:
+      return `<div><a href="${at}"><img loading="lazy" alt="${label}" src="${at}"></a></div>`
+  }
+}
+
 /**
  * One message, as the row it is on screen.
  *
@@ -143,23 +228,19 @@ async function reachBack(
  * options, so the export is the conversation rather than a description of it.
  * The media is rewritten to point inside the folder, which is the one way the
  * exported copy differs from the live one - and has to, or the page would go
- * blank the day the host expires it.
+ * blank the day the host expires it, and would say where things are kept on
+ * this computer to whoever is handed it.
  */
-async function renderMessage(
-  rpc: Rpc,
-  id: string,
-  m: Message,
-  service: string | undefined,
-  localMedia: boolean
-): Promise<string> {
+export async function renderMessage(fetch: Fetch, m: Message, service: string | undefined, localMedia: boolean): Promise<string> {
   const when = Number.isFinite(m.ts) ? new Date(m.ts * 1000) : new Date(0)
   const iso = Number.isNaN(when.getTime()) ? new Date(0).toISOString() : when.toISOString()
   const stamp = iso.replace('T', ' ').slice(0, 19)
-  const body = formatMessage(m.body ?? '', {
+  const formatted = formatMessage(m.body ?? '', {
     service,
     isSneedchat: service === 'sneedchat',
     ircFormatting: service === 'irc' ? 'render' : 'strip'
   })
+  const body = await withoutLocalPictures(formatted, (url) => (localMedia ? fetch(url, m.id) : Promise.resolve(null)))
 
   // Anything the live view would have drawn as a picture or a video, from all
   // three places one can come from: linked in the body, attached to the
@@ -173,25 +254,24 @@ async function renderMessage(
   // preferring it is the difference between an export with pictures in it and
   // one without.
   let media = ''
+  const seen = new Set<string>()
   if (localMedia) {
-    const wanted: { url: string; kind: string }[] = []
-    for (const item of extractMedia(m.body ?? '')) wanted.push({ url: item.url, kind: item.kind })
-    for (const a of m.attachments ?? []) {
-      const src = a.path || a.url
-      if (src && a.kind !== 'file') wanted.push({ url: src, kind: a.kind })
-    }
-    const seen = new Set<string>()
-    for (const item of wanted) {
+    for (const item of extractMedia(m.body ?? '')) {
       if (seen.has(item.url)) continue
       seen.add(item.url)
-      const answer = await rpc<{ path: string }>('fetchExportMedia', { id, url: item.url })
-      const src = escapeHtml(answer.path)
-      const label = escapeHtml(fileNameOf(item.url))
-      media +=
-        item.kind === 'video'
-          ? `<div><video controls src="${src}"></video></div>`
-          : `<div><a href="${src}"><img loading="lazy" alt="${label}" src="${src}"></a></div>`
+      media += drawn(item.kind, (await fetch(item.url, m.id)) ?? item.url, escapeHtml(fileNameOf(item.url)))
     }
+  }
+  for (const a of m.attachments ?? []) {
+    // A web address only: an encrypted file's (`aesgcm:`) carries the key to it, and a page is for handing on.
+    const web = a.url && /^https?:/i.test(a.url) ? a.url : null
+    const src = a.path || web
+    const label = escapeHtml(a.filename || (web ? fileNameOf(web.split(/[?#]/)[0]) : a.kind))
+    if (src && seen.has(src)) continue
+    if (src) seen.add(src)
+    const copy = localMedia && src ? await fetch(src, m.id) : null
+    // Without a copy in the folder it is a link rather than a picture the page goes to a server for.
+    media += copy ? drawn(a.kind, copy, label) : drawn('file', web, label)
   }
 
   // An embed is a card the live view draws around a link. Kept as text rather
@@ -201,7 +281,7 @@ async function renderMessage(
   for (const e of m.embeds ?? []) {
     const bits = [e.title, e.description].filter(Boolean).map((t) => escapeHtml(String(t)))
     if (!bits.length) continue
-    const link = e.url ? ` <a href="${escapeHtml(e.url)}">${escapeHtml(e.url)}</a>` : ''
+    const link = e.url && !isLocalAddress(e.url) ? ` <a href="${escapeHtml(e.url)}">${escapeHtml(e.url)}</a>` : ''
     cards += `<blockquote>${bits.join('<br>')}${link}</blockquote>`
   }
 
@@ -225,8 +305,8 @@ async function renderMessage(
  * Runs one export start to finish.
  *
  * Throws only for a failure worth surfacing; a cancel ends it quietly, because
- * somebody pressing cancel already knows what happened. The folder is left
- * either way - a half-finished export is sometimes exactly what was wanted.
+ * somebody pressing cancel already knows what happened. The pictures already
+ * fetched are left either way; the daemon takes the unfinished page away.
  */
 export async function runExport(
   rpc: Rpc,
@@ -253,6 +333,7 @@ export async function runExport(
     })
     const total = held.count
 
+    const fetch = fetcher(rpc, id)
     let after = range.since
     let done = 0
     for (;;) {
@@ -266,7 +347,7 @@ export async function runExport(
       if (!rows.length) break
 
       let html = ''
-      for (const m of rows) html += await renderMessage(rpc, id, m, target.service, opts.media)
+      for (const m of rows) html += await renderMessage(fetch, m, target.service, opts.media)
       done += rows.length
       await rpc('appendExport', { id, html, done, total })
 
