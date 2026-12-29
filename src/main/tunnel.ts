@@ -1,5 +1,6 @@
 import { session, webContents, type Session } from 'electron'
 import { log } from './log'
+import { releaseSpelling } from './spelling'
 
 /**
  * The window's own traffic, through Tor or the SOCKS5 proxy, when the daemon
@@ -49,6 +50,8 @@ export function _resetTunnelForTest(): void {
 
 async function applyAll(): Promise<void> {
   await Promise.all([session.defaultSession, ...extraSessions].map(routeOne))
+  // A dictionary is only fetched once there is a way for it to go.
+  if (rules !== REFUSING) releaseSpelling()
   for (const contents of webContents.getAllWebContents()) applyPolicy(contents)
 }
 

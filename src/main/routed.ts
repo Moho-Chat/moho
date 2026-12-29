@@ -74,8 +74,6 @@ let made: Electron.Session | null = null
 function routedSession(): Electron.Session {
   if (!made) {
     made = session.fromPartition(ROUTED_SCHEME)
-    // Nothing is written in it, and Chromium fetches a dictionary for each session that might be.
-    made.setSpellCheckerLanguages([])
     // Every request, and so every redirect too.
     made.webRequest.onBeforeRequest((details, callback) => callback({ cancel: refusedOnRoute(details.url, servers) }))
   }

@@ -21,6 +21,9 @@ vi.mock('electron', () => ({
   webContents: electron.webContents
 }))
 
+const spelling = vi.hoisted(() => ({ releaseSpelling: vi.fn() }))
+vi.mock('./spelling', () => spelling)
+
 vi.mock('./log', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 }))
@@ -32,6 +35,7 @@ describe('tunnel fail-closed startup and toggle (C9)', () => {
     _resetTunnelForTest()
     electron.defaultSession.setProxy.mockClear()
     electron.defaultSession.closeAllConnections.mockClear()
+    spelling.releaseSpelling.mockClear()
     electron.pages.length = 0
   })
 
@@ -112,5 +116,27 @@ describe('tunnel fail-closed startup and toggle (C9)', () => {
       throw new Error('daemon offline')
     })
     expect(electron.defaultSession.setProxy).not.toHaveBeenCalledWith({ mode: 'direct' })
+  })
+
+  it('lets a spelling dictionary be fetched only once a route is open', async () => {
+    await holdTunnelClosed()
+    let resolveRoute!: (v: unknown) => void
+    const pending = new Promise((r) => {
+      resolveRoute = r
+    })
+    await applyTunnel(async (method) => (method === 'getNetSettings' ? { tunnelAll: true } : await pending))
+    expect(spelling.releaseSpelling).not.toHaveBeenCalled()
+
+    resolveRoute({ tunnelAll: true, socks: '127.0.0.1:41234' })
+    await vi.waitFor(() => expect(spelling.releaseSpelling).toHaveBeenCalled())
+    // The proxy first.
+    expect(electron.defaultSession.setProxy).toHaveBeenLastCalledWith({ proxyRules: 'socks5://127.0.0.1:41234' })
+    expect(electron.defaultSession.setProxy.mock.invocationCallOrder.at(-1)).toBeLessThan(spelling.releaseSpelling.mock.invocationCallOrder[0])
+  })
+
+  it('or at once when nothing is tunnelled', async () => {
+    await holdTunnelClosed()
+    await applyTunnel(async () => ({ tunnelAll: false }))
+    expect(spelling.releaseSpelling).toHaveBeenCalled()
   })
 })

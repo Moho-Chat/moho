@@ -34,8 +34,6 @@ function direct(): Promise<Electron.Session> {
   ready ??= (async () => {
     const socks = await startCheckedSocks((host, port) => isAccountServer(host, port, servers))
     const ses = session.fromPartition(PARTITION)
-    // Nothing is written in it, and Chromium fetches a dictionary for each session that might be.
-    ses.setSpellCheckerLanguages([])
     await ses.setProxy({ proxyRules: `socks5://127.0.0.1:${socks.port}`, proxyBypassRules: '<-loopback>' })
     return ses
   })()

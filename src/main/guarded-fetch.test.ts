@@ -7,7 +7,6 @@ vi.mock('electron', () => ({
   session: {
     fromPartition: (name: string) => ({
       setProxy: async () => {},
-      setSpellCheckerLanguages: () => {},
       webRequest: { onBeforeRequest: () => {} },
       fetch: async (u: string, init: RequestInit) => {
         expect(init.credentials).toBe('omit')
