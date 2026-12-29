@@ -115,6 +115,10 @@ try {
   check(await page.evaluate('!!document.querySelector(\'button[title="GIFs"]\')'), 'a GIF button is offered where a GIF link shows as a picture')
   await page.evaluate(click('button[title="GIFs"]'))
   await until(page, 'document.querySelector(".gif-picker")', 'the picker')
+  // Outside Discord it asks which Discord account to search with before it asks Discord anything, one account or not.
+  check(await page.evaluate('!!document.querySelector(".gif-choice") && !document.querySelector(".gif-cell")'), 'outside Discord it first asks which account to search with')
+  await page.evaluate(click('.gif-choice button'))
+  await until(page, 'document.querySelector(".gif-cell")', 'the list, once an account is chosen')
   check((await page.evaluate('document.querySelectorAll(".gif-cell").length')) === 3, 'it lists what it was given')
   check((await page.evaluate('document.querySelectorAll(".gif-category").length')) === 2, 'with categories to start from')
   const inView = await page.evaluate(`(() => { const r = document.querySelector('.gif-picker').getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight })()`)
