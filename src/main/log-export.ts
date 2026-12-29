@@ -184,7 +184,7 @@ const FILE_EXT =
 const QUOTED_FILE = new RegExp(`"([^"\\n]*\\.${FILE_EXT})"`, 'gi')
 /** The last part of a path, spaces and all. */
 const PATH_FILE = new RegExp(`(?<=[/\\\\])[^/\\\\\\n"'<>|:]+?\\.${FILE_EXT}(?=$|[\\s"'),;:\\]]|\\.part\\b)`, 'gi')
-const BARE_FILE = new RegExp(`(?<![\\w/\\\\#.@-])[\\w()%+~\\[\\]-][\\w.()%+~\\[\\]-]*\\.${FILE_EXT}(?![\\w@#-]|\\.\\w|://)`, 'gi')
+const BARE_FILE = new RegExp(`(?<![\\p{L}\\p{N}_/\\\\#.@-])[\\p{L}\\p{N}_()%+~\\[\\]-][\\p{L}\\p{N}_.()%+~\\[\\]-]*\\.${FILE_EXT}(?![\\p{L}\\p{N}_@#-]|\\.[\\p{L}\\p{N}_]|://)`, 'giu')
 
 /** The words of an address's path that say which call it was. Anything else may be somebody's name or file. */
 const ROUTE_WORDS = new Set(

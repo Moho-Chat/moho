@@ -249,11 +249,11 @@ describe('Anonymizer', () => {
       'discord[discord:1]: MESSAGE_CREATE {"author":{"username":"zelda"},"filename":"a.bin"}',
       'error sending request for url (https://files.example.org/u/zelda/secret-plans?who=zelda&n=4#zelda)',
       'Grace Hopper: is typing',
-      'could not read report-final.docx and photo.PNG'
+      'could not read report-final.docx and (résumé.PNG).'
     ]
       .map((l) => a.line(l))
       .join('\n')
-    for (const gone of ['holiday', 'tax return', 'ada ', ' ada', 'Holiday', 'diary', 'Zelda', 'zelda', 'SecretFile', 'secret-plans', 'noon', 'Grace', 'report', 'photo.PNG'])
+    for (const gone of ['holiday', 'tax return', 'ada ', ' ada', 'Holiday', 'diary', 'Zelda', 'zelda', 'SecretFile', 'secret-plans', 'noon', 'Grace', 'report', 'sumé'])
       expect(out, gone).not.toContain(gone)
     expect(out).toContain('did not answer the resume')
   })
