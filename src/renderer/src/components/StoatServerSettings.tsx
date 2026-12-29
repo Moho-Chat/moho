@@ -787,7 +787,7 @@ function Roles({ server, busy, act, fluxer, discord }: { server: Overview; busy:
         return (
           <div key={r.id} className="steam-group-person">
             <div className="field-row steam-group-row">
-              <span style={{ width: 12, height: 12, borderRadius: 6, background: r.colour || 'var(--outline-medium)', display: 'inline-block' }} />
+              <span className="role-colour" style={{ width: 12, height: 12, borderRadius: 6, background: r.colour || 'var(--outline-medium)', display: 'inline-block' }} />
               <span className="grow ellipsis">{r.name}</span>
               {r.hoist && <span className="small muted">listed apart</span>}
               {discord && r.managed && <span className="small muted">managed</span>}

@@ -16528,6 +16528,42 @@ select.text-field {
     display: none;
   }
 
+  /* A button was a fill, and without it is a word like any other. */
+  .button {
+    border: 1px solid ButtonText;
+  }
+
+  .button:disabled {
+    border-color: GrayText;
+  }
+
+  /* What the pointer or the keyboard is on, where a fill said so. */
+  .button:hover:not(:disabled),
+  .context-menu-item:is(:hover, :focus-visible):not([disabled]) {
+    forced-color-adjust: none;
+    background: CanvasText;
+    border-color: CanvasText;
+    color: Canvas;
+  }
+
+  .context-menu-item:is(:hover, :focus-visible):not([disabled]) * {
+    color: Canvas !important;
+  }
+
+  .context-menu-item:is(:hover, :focus-visible):not([disabled]) .icon-mask {
+    background: Canvas !important;
+  }
+
+  /* The line under the page shown: a transparent one is drawn as well, under all of them. */
+  .room-settings-tab:not(.active) {
+    border-bottom-color: Canvas;
+  }
+
+  .role-colour {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+  }
+
   /* A shadow was these fields' focus mark. */
   :is(input, textarea, select, button):focus-visible {
     outline: 2px solid CanvasText;

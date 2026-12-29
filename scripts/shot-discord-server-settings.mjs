@@ -4,13 +4,15 @@
  * banner with its button to discord.com: made-up server ("Harbour Radio") and invented people, in a scratch home,
  * without a Discord account and without a window on any screen.
  *
- *   npx electron-vite build && ulimit -c 0 && node scripts/shot-discord-server-settings.mjs <output directory>
+ *   npx electron-vite build && ulimit -c 0 && node scripts/shot-discord-server-settings.mjs <output directory> [dark|light, for a contrast theme]
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { launchApp, sleep, until } from './lib/harness.mjs'
 
 const out = process.argv[2] ?? '.'
+/** `dark` or `light`: as under a Windows contrast theme of that kind. */
+const contrast = process.argv[3] ?? ''
 fs.mkdirSync(out, { recursive: true })
 for (const k of ['WAYLAND_DISPLAY', 'DISPLAY', 'HYPRLAND_INSTANCE_SIGNATURE', 'ELECTRON_RUN_AS_NODE']) delete process.env[k]
 
@@ -60,6 +62,9 @@ try {
   await until(page, 'window.moho.rpc("listAccounts", {}).then(() => true)', 'the daemon')
   await sleep(1200)
   await page.call('Emulation.setDeviceMetricsOverride', { width: 1200, height: 900, deviceScaleFactor: 1, mobile: false })
+  if (contrast) {
+    await page.call('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }, { name: 'prefers-color-scheme', value: contrast }] })
+  }
 
   await ev(`(() => {
     const id = 'discord:1000'
@@ -198,6 +203,7 @@ try {
   await until(page, '!document.querySelector(".stoat-server")', 'the settings to close')
   await ev(`document.querySelector('.group-title-name').click()`)
   await sleep(300)
+  await page.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 90, y: 24 })
   await shot('discord-name-menu.png')
   const fromName = await ev(`(() => {
     const b = [...document.querySelectorAll('.context-menu button, [role=menuitem]')].find((x) => x.textContent.includes('Server settings'))
@@ -214,6 +220,10 @@ try {
   await clickTab('Channels')
   await sleep(300)
   await columns('Channels')
+  {
+    const at = JSON.parse(await ev(`(() => { const r = document.querySelectorAll('.stoat-server .tool-edit')[1].getBoundingClientRect(); return JSON.stringify([r.left + 20, r.top + 10]) })()`))
+    await page.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] })
+  }
   await askDelete('discord-settings-remove.png')
   await ev(`(() => {
     const row = [...document.querySelectorAll('.stoat-server .steam-group-person')].find((x) => x.textContent.includes('requests'))
