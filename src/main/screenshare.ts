@@ -1,6 +1,8 @@
-import { desktopCapturer, ipcMain, webContents, type Session, type WebContents } from 'electron'
+import { desktopCapturer, webContents, type Session, type WebContents } from 'electron'
 import { IPC, type ScreenSource } from '../shared/ipc'
+import { ipcMain } from './ipc-guard'
 import { log } from './log'
+import { isOwnPage } from './own-page'
 
 /**
  * Sharing a screen, the same way on every desktop.
@@ -94,6 +96,11 @@ export function installScreenShare(ses: Session, fallback: () => WebContents | u
 
   ses.setDisplayMediaRequestHandler(
     (request, callback) => {
+      // Moho's own page, and not a frame in it (issue 372, C1).
+      if (!request.frame || request.frame.parent !== null || !isOwnPage(request.frame.url)) {
+        callback({})
+        return
+      }
       if (portal) {
         // Any id will do: the portal capturer ignores it and asks.
         callback({ video: { id: 'screen:0:0', name: 'Entire screen' } })

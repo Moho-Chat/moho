@@ -98,6 +98,13 @@ function orphaned(dir: string): boolean {
     }
   }
 }
+// The pages here are other sites', loaded where nobody sees them. Electron grants whatever a page asks for when nobody
+// answers, so this answers: no camera, no microphone, nothing (issue 372, C1).
+app.on('session-created', (ses) => {
+  ses.setPermissionRequestHandler((_page, _permission, callback) => callback(false))
+  ses.setPermissionCheckHandler(() => false)
+  ses.setDevicePermissionHandler(() => false)
+})
 app.disableHardwareAcceleration()
 app.on('window-all-closed', () => {
   // A helper with no page open is still a helper.

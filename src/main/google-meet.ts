@@ -9,10 +9,11 @@
  * The page's session is in memory and made for the one call: nothing of Google's is left on disk. A call's media would go
  * around Tor or a proxy, so the daemon is asked first whether it may be made at all, and no answer is a no.
  */
-import { BrowserWindow, ipcMain, session, type Session, type WebContents } from 'electron'
+import { BrowserWindow, ipcMain as anyIpc, session, type Session, type WebContents } from 'electron'
 import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { IPC } from '../shared/ipc'
+import { ipcMain } from './ipc-guard'
 import type { NobilisClient } from './nobilis-client'
 
 /** Google's cookies that hold on every one of its services, as the browser keeps them on `.google.com`. The rest of a
@@ -162,7 +163,8 @@ export function registerGoogleMeetBridge(client: Pick<NobilisClient, 'request'>,
     if (message.type === 'ready') for (const text of call.waiting.splice(0)) call.win.webContents.send('moho:meetBridge:in', text)
     if (message.type === 'state' && (message.state === 'ended' || message.state === 'error')) finish(call, false)
   }
-  ipcMain.on('moho:meetBridge:out', onPage)
+  // Google's page, not moho's: `onPage` says itself whom it listens to.
+  anyIpc.on('moho:meetBridge:out', onPage)
 
   const start = async (owner: WebContents, p: Record<string, unknown>): Promise<void> => {
     const address = meetAddress(String(p.url ?? ''))
@@ -278,7 +280,7 @@ export function registerGoogleMeetBridge(client: Pick<NobilisClient, 'request'>,
   })
 
   return () => {
-    ipcMain.off('moho:meetBridge:out', onPage)
+    anyIpc.off('moho:meetBridge:out', onPage)
     ipcMain.removeHandler(IPC.meetCall)
     if (active) finish(active, false)
   }

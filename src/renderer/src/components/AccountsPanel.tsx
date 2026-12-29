@@ -1,3 +1,5 @@
+import { outsideUrl } from '../../../shared/outside'
+import { visibleName } from '../../../shared/filenames'
 import { MattermostAccountTools } from './MattermostAccountTools'
 import { SwitchRow } from './Switch'
 import { useEffect, useRef, useState } from 'react'
@@ -3484,9 +3486,18 @@ function XmppForm({ onDone }: { onDone: () => void }): JSX.Element {
               {busy ? 'Asking…' : 'See what it asks for'}
             </button>
           )}
+          {/* The server's own words, so shown as text and only ever opened in the browser: never followed in this window (#372). */}
           {asked?.web && (
             <p className="small muted">
-              This server wants its own page used: <a href={asked.web}>{asked.web}</a>
+              This server wants its own page used:{' '}
+              {outsideUrl(asked.web) ? (
+                <button type="button" className="link-button" title="Opens in your browser" onClick={() => void window.moho.openExternal(asked.web!)}>
+                  {visibleName(asked.web)}
+                </button>
+              ) : (
+                visibleName(asked.web)
+              )}
+              {useTor && ' Your browser opens it from your own address, not through Tor.'}
             </p>
           )}
           {asked?.form && <XmppDataForm form={asked.form} submitLabel="Make the account" busy={busy} onSubmit={make} onCancel={() => setAsked(null)} />}

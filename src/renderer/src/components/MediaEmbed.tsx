@@ -1,3 +1,4 @@
+import { PLAYER_SANDBOX } from '../lib/player'
 import { useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { Lightbox, type LightboxSource } from './Lightbox'
@@ -688,6 +689,7 @@ function YouTubeEmbed({
         <iframe
           src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?autoplay=1&rel=0`}
           title="YouTube video"
+          sandbox={PLAYER_SANDBOX}
           allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
           allowFullScreen
           referrerPolicy="strict-origin-when-cross-origin"

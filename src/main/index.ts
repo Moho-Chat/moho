@@ -10,7 +10,6 @@ import {
   ClipboardItem,
   dialog,
   globalShortcut,
-  ipcMain,
   nativeImage,
   nativeTheme,
   net,
@@ -34,6 +33,10 @@ import { browserLogin, flowFor, rocketchatSsoLogin, slackSignIn } from './browse
 import { signInRouted } from './signin-route'
 import { googleSignIn } from './google-signin'
 import { registerGoogleMeetBridge } from './google-meet'
+// Electron's own answers any page; this answers moho's.
+import { ipcMain } from './ipc-guard'
+import { openOutside } from './outside'
+import { installWindowGuard, STAGE_WINDOWS } from './window-guard'
 import { feedTwitchSignIn, twitchSignIn } from './twitch-signin'
 import { answerIntegrity, mintIntegrity } from './twitch-integrity'
 import { EDIT_ACTIONS, IPC, POPOUT_FLAG, UI_SHOTS_FLAG, type EditAction, type EditMenuRequest, type PopoutState } from '../shared/ipc'
@@ -76,6 +79,8 @@ import { applyPolicy, applyTunnel } from './tunnel'
 import { installRoutedHandler, resetRoute } from './routed'
 
 registerMediaScheme()
+// Every window, page and session from here on: where it may go and what it may use.
+installWindowGuard()
 
 /**
  * A ceiling on Chromium's own HTTP cache - the pictures, emoji and embeds the
@@ -507,7 +512,7 @@ function createWindow(): void {
     // A Kick stream popped out of moho is the same kind of window.
     // And a stream kept over everything else: the same window, small, and asked to stay on top.
     const onTop = frameName === 'moho-stream-top'
-    if ((frameName === 'moho-call' || frameName === 'moho-stream' || onTop) && (url === '' || url === 'about:blank')) {
+    if (STAGE_WINDOWS.has(frameName) && (url === '' || url === 'about:blank')) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -522,11 +527,11 @@ function createWindow(): void {
         }
       }
     }
-    // The same schemes the window's own openExternal allows. The page now
+    // The same links the window's own openExternal takes. The page now
     // holds a frame of somebody else's (a YouTube player), and a frame can
     // call window.open with anything - a file: URL or another program's
     // scheme is not something it gets to have opened.
-    if (/^(https?|mailto):/i.test(url)) shell.openExternal(url)
+    openOutside(url)
     return { action: 'deny' }
   })
 
@@ -686,7 +691,7 @@ function openPopout(bufferId: string, title?: string): void {
   })
   win.webContents.setWindowOpenHandler(({ url }) => {
     // As the main window's: web addresses only, whatever a frame asks for.
-    if (/^(https?|mailto):/i.test(url)) shell.openExternal(url)
+    openOutside(url)
     return { action: 'deny' }
   })
 
@@ -1167,18 +1172,9 @@ function wireIpc(): void {
     }
   })
 
-  ipcMain.handle(IPC.openExternal, (_e, raw: string) => {
-    // The forum's onion address, sent to the browser as the clearnet one it is
-    // the same site as. Here as well as in the window because a link is not
-    // always something a message said: a picture fetched from the site carries
-    // an address of its own, and "open in browser" on one of those would hand
-    // the system a name it cannot resolve.
-    const url = clearnetLinks(raw)
-    // Only ever hand the OS a real web/mail link - a message body is fully
-    // attacker-controlled, and shell.openExternal will happily launch things
-    // like `file://` or a custom app scheme otherwise.
-    if (/^(https?|mailto):/i.test(url)) shell.openExternal(url)
-  })
+  // Only ever a real web or mail link - a message body is fully attacker-controlled, and the system will happily launch
+  // things like `file://` or a custom app scheme otherwise. See openOutside.
+  ipcMain.handle(IPC.openExternal, (_e, raw: unknown) => openOutside(raw))
 
   // An article, drawn from a document the daemon built (see nobilis's backend/telegram/instant.rs). It gets a window
   // of its own that can do nothing but show it: no script, no preload, no way to navigate away - a link opens in the
@@ -1196,18 +1192,10 @@ function wireIpc(): void {
       title: typeof title === 'string' && title ? title : 'Article',
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, javascript: false }
     })
-    const external = (url: string): void => {
-      if (/^(https?|mailto):/i.test(url)) shell.openExternal(url)
-    }
+    // A link in it opens in the browser; the window itself goes nowhere (see window-guard.ts).
     win.webContents.setWindowOpenHandler(({ url }) => {
-      external(url)
+      openOutside(url)
       return { action: 'deny' }
-    })
-    win.webContents.on('will-navigate', (event, url) => {
-      // A place in the same page is fine; anything else is somewhere else.
-      if (url.startsWith('data:') && url.includes('#')) return
-      event.preventDefault()
-      external(url)
     })
     void win.loadURL(`data:text/html;charset=utf-8;base64,${Buffer.from(html, 'utf8').toString('base64')}`)
   })
@@ -1890,16 +1878,10 @@ app.whenReady().then(() => {
   // being asked. Unanswered, the request does not fail - it hangs, which is
   // what a call that never started looked like: no error, no ringing, nothing.
   //
-  // Granted only to this application's own windows, on the default session.
-  // A sign-in window loads somebody else's page and runs in a partition of
-  // its own, which this handler never sees.
-  // And full screen, which a page asks for with requestFullscreen: a handler that does not name it refuses it, and the
+  // Who is given one is in window-guard.ts: this application's own page, and
+  // full screen for a video player in it. Full screen is asked for with
+  // requestFullscreen, and an answer that does not name it refuses it - the
   // video player's button then did nothing.
-  const allowed = new Set(['media', 'display-capture', 'audioCapture', 'videoCapture', 'fullscreen'])
-  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => {
-    callback(allowed.has(permission))
-  })
-  session.defaultSession.setPermissionCheckHandler((_contents, permission) => allowed.has(permission))
 
   // Every screen share in the app, on every desktop - see screenshare.ts.
   installScreenShare(session.defaultSession, () => mainWindow?.webContents)
