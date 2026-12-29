@@ -17,6 +17,8 @@ export const IPC = {
   /** Google Meet / Huddle calls bridged headlessly into moho's own CallStage (see main/google-meet.ts). */
   meetCall: 'moho:meetCall',
   meetCallEvent: 'moho:meetCallEvent',
+  /** Renderer -> main (sync): which account this app window is currently viewing, for the C11 strict-route guard. */
+  activeAccount: 'moho:activeAccount',
   /** A finished transfer's file, opened or shown in its folder; or the folder downloads go to. Named by the transfer, never by a path. */
   transferFile: 'moho:transferFile',
   resolveImagePage: 'moho:resolveImagePage',

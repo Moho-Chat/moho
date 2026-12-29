@@ -4,6 +4,7 @@ import { isGrouped } from './MessageList'
 import { IconButton } from './Icon'
 import { Composer } from './Composer'
 import { useChat, usePref, useStore } from '../state/hooks'
+import { accountOfBuffer, RouteAccount } from '../lib/route'
 import type { ChatMessage } from '../state/store'
 import { applyRemoved, type RemovedMessages } from '../lib/moderation'
 
@@ -66,6 +67,7 @@ export function ThreadPanel(): JSX.Element | null {
   const inLog = (messagesByBuffer[thread.bufferId] || []).some((m) => m.id === thread.rootId)
 
   return (
+    <RouteAccount.Provider value={accountOfBuffer(thread.bufferId)}>
     <div className="thread-pane">
       <div className="thread-header">
         <span className="thread-heading">
@@ -129,5 +131,6 @@ export function ThreadPanel(): JSX.Element | null {
           somebody opens one of these. */}
       <Composer thread />
     </div>
+    </RouteAccount.Provider>
   )
 }

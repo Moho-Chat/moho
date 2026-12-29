@@ -41,6 +41,7 @@ import { Icon, IconButton } from './components/Icon'
 import { ConversationMenu } from './components/ConversationMenu'
 import { watchDelta, watchedKickBuffers } from './lib/kickwatch'
 import { useActiveBuffer, useChat, usePref, usePrefsReady, useStore } from './state/hooks'
+import { RouteAccount } from './lib/route'
 import { useDmCategories } from './state/useDmCategories'
 import { bufferDisplayName, setHourFormat } from './lib/util'
 import type { BufferEntry } from './state/store'
@@ -176,6 +177,15 @@ export default function App(): JSX.Element {
   const peek = useChat((s) => s.peek)
   const peeking = !!peek && activePanel === ''
 
+  const activeAccountId = activePanel === '' && !onPage && !peeking && buffer ? buffer.accountId : null
+  const lastReportedAccount = useRef<string | null | undefined>(undefined)
+  // Tell main synchronously which account this window is showing before React
+  // commits DOM for a strict conversation, so the C11 main guard never lags a frame.
+  if (lastReportedAccount.current !== activeAccountId) {
+    lastReportedAccount.current = activeAccountId
+    window.moho?.setActiveAccount?.(activeAccountId)
+  }
+
   // Which Kick channels are actually being watched, told to the daemon as it
   // changes. Kick counts watch time from an authenticated subscription and
   // only this side knows what is on screen - see lib/kickwatch.ts for why it
@@ -267,6 +277,7 @@ export default function App(): JSX.Element {
           </>
         )}
 
+        <RouteAccount.Provider value={buffer ? buffer.accountId : undefined}>
         <div className="main-column">
           <div className="main-header">
             {/* Not while a pane has folded the list for itself: there is nothing for it to fold. */}
@@ -383,6 +394,7 @@ export default function App(): JSX.Element {
             </div>
           </>
         )}
+        </RouteAccount.Provider>
       </div>
 
       {/* Over everything: an answer to something just asked. */}

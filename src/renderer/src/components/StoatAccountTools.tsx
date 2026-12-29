@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Icon } from './Icon'
 import { useStore } from '../state/hooks'
-import { resolveMediaUrl } from '../lib/util'
+import { useMediaUrl } from '../lib/route'
 import type { Account } from '../../../shared/wire'
 
 /** What the account looks like to everybody on Stoat. */
@@ -20,6 +20,7 @@ interface OwnProfile {
  */
 export function StoatAccountTools({ account }: { account: Account }): JSX.Element | null {
   const store = useStore()
+  const media = useMediaUrl(account.id)
   const [profile, setProfile] = useState<OwnProfile | null>(null)
   const [form, setForm] = useState({ displayName: '', pronouns: '', bio: '', statusText: '' })
   const [busy, setBusy] = useState(false)
@@ -84,7 +85,7 @@ export function StoatAccountTools({ account }: { account: Account }): JSX.Elemen
         </div>
       </div>
       <div className="device-row">
-        {profile.avatarUrl ? <img className="account-avatar" src={resolveMediaUrl(profile.avatarUrl)} alt="" /> : <Icon name="account_circle" size={18} />}
+        {profile.avatarUrl ? <img className="account-avatar" src={media(profile.avatarUrl)} alt="" /> : <Icon name="account_circle" size={18} />}
         <div className="setting-text" />
         <button type="button" className="button subtle" disabled={busy} onClick={() => void window.moho.pickFile().then((path) => path && picture(path))}>
           Change picture

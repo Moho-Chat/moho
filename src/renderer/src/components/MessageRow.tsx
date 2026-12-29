@@ -2179,7 +2179,7 @@ function ReactionEmoji({ emoji }: { emoji: string }): JSX.Element {
   const media = useMediaUrl()
   // Steam's, held as a token naming the emoticon or sticker.
   const steam = steamTokenOf(emoji)
-  if (steam) return <img className="reaction-emoji" src={steamPictureUrl(steam.kind, steam.name)} alt={steam.name} />
+  if (steam) return <img className="reaction-emoji" src={media(steamPictureUrl(steam.kind, steam.name))} alt={steam.name} />
   // Stoat's, which the daemon holds as the picture's own token (see format.ts) so the pill is drawn with it.
   // Kiwi Farms', held with the site's name for it and the picture the daemon cached.
   const sneed = sneedchatReactionOf(emoji)

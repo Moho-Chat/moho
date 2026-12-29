@@ -298,6 +298,10 @@ const api = {
   /** Whether the screenshot harness started this window - see UI_SHOTS_FLAG. */
   uiShots: process.argv.includes(UI_SHOTS_FLAG),
 
+  setActiveAccount: (accountId: string | null): void => {
+    ipcRenderer.sendSync(IPC.activeAccount, accountId ?? null)
+  },
+
   popout: {
     /** Set only in a popped-out window, naming the conversation it shows. */
     bufferId: popoutBufferId,

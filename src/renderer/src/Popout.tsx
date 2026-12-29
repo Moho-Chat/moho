@@ -17,6 +17,7 @@ import { IncomingCallPanel } from './components/IncomingCallPanel'
 import { StreamStage } from './components/StreamStage'
 import { Icon, IconButton } from './components/Icon'
 import { useActiveBuffer, useChat, usePref, usePrefsReady, useStore } from './state/hooks'
+import { accountOfBuffer, RouteAccount } from './lib/route'
 import { bufferDisplayName } from './lib/util'
 
 /**
@@ -74,10 +75,15 @@ export function Popout({ bufferId }: { bufferId: string }): JSX.Element {
   }, [name])
 
   const account = useChat((s) => s.accounts.find((a) => a.id === buffer?.accountId))
+  const routeAccountId = buffer?.accountId ?? accountOfBuffer(bufferId)
+  useEffect(() => {
+    window.moho?.setActiveAccount?.(routeAccountId)
+  }, [routeAccountId])
   const searching = useChat((s) => s.searchPane) && !!buffer
   const showMembers = !membersFolded && buffer?.kind === 'channel'
 
   return (
+    <RouteAccount.Provider value={routeAccountId}>
     <div className="app popout">
       <TitleBar title={name || 'moho'} />
 
@@ -174,5 +180,6 @@ export function Popout({ bufferId }: { bufferId: string }): JSX.Element {
       <Toasts />
       <EditMenu />
     </div>
+    </RouteAccount.Provider>
   )
 }

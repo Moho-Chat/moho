@@ -80,8 +80,9 @@ const startupTimer = createStartupTimer(devMode, (line) => log.info(line))
 let firstWindowTimed = false
 let firstLinkTimed = false
 import { SignalCalls } from './signal-calls'
-import { applyPolicy, applyTunnel, holdTunnelClosed } from './tunnel'
-import { installRoutedHandler, resetRoute } from './routed'
+import { applyPolicy, applyTunnel, holdTunnelClosed, isTunnelled } from './tunnel'
+import { installRoutedHandler, resetRoute, routedFetch } from './routed'
+import { StrictRouteGuard } from './strict-guard'
 
 registerMediaScheme()
 // Every window, page and session from here on: where it may go and what it may use.
@@ -177,6 +178,23 @@ function deliverDeepLink(url: string | null): void {
     return
   }
   pendingDeepLink = url
+}
+
+const strictGuard = new StrictRouteGuard()
+
+function accountOfBufferId(bufferId: string): string {
+  const at = bufferId.indexOf('|')
+  return at === -1 ? bufferId : bufferId.slice(0, at)
+}
+
+function refreshStrictAccounts(): void {
+  if (!client) return
+  void client
+    .request('listAccounts')
+    .then((list) => {
+      if (Array.isArray(list)) strictGuard.setAccounts(list)
+    })
+    .catch(() => {})
 }
 
 let mainWindow: BrowserWindow | null = null
@@ -664,6 +682,8 @@ function openPopout(bufferId: string, title?: string): void {
     }
   })
   popouts.set(bufferId, win)
+  const popoutWcId = win.webContents.id
+  strictGuard.setWindowAccount(popoutWcId, accountOfBufferId(bufferId))
 
   // Focused as well as shown: unlike the main window at startup, this one was
   // asked for just now.
@@ -691,6 +711,7 @@ function openPopout(bufferId: string, title?: string): void {
   win.on('resize', () => rememberPopoutBounds(bufferId, win))
   win.on('move', () => rememberPopoutBounds(bufferId, win))
   win.on('closed', () => {
+    strictGuard.forgetWindow(popoutWcId)
     popouts.delete(bufferId)
     publishPopouts()
   })
@@ -1008,6 +1029,10 @@ function wireIpc(): void {
   })
   ipcMain.on(IPC.signalCallFrame, (_e, width: number, height: number, rgba: Uint8Array) => signalCalls.sendFrame(width, height, rgba))
   const routeGuard = new RouteGuard((method, params) => client.request(method, params ?? {}))
+  ipcMain.on(IPC.activeAccount, (e, accountId: unknown) => {
+    strictGuard.setWindowAccount(e.sender.id, typeof accountId === 'string' && accountId ? accountId : null)
+    e.returnValue = true
+  })
   ipcMain.handle(IPC.rpc, async (e, method: string, params: Record<string, unknown>) => {
     // The window's calls, not main's own: those go to the client directly. See rpc-guard.
     const refusal = rendererRefusal(method, params, pathRules)
@@ -1023,7 +1048,17 @@ function wireIpc(): void {
       await holdTunnelClosed()
     }
     try {
-      return { ok: true, result: await client.request(method, route.params as Record<string, unknown>) }
+      const result = await client.request(method, route.params as Record<string, unknown>)
+      if (method === 'setAccountRoute') {
+        const p = route.params as { accountId?: unknown; level?: unknown }
+        if (typeof p.accountId === 'string' && typeof p.level === 'string') {
+          strictGuard.setAccountLevel(p.accountId, p.level)
+        }
+        refreshStrictAccounts()
+      } else if (method === 'setAccountRouted') {
+        refreshStrictAccounts()
+      }
+      return { ok: true, result }
     } catch (err) {
       // Surfaced as a value rather than a rejection so the renderer sees
       // nobilis's own error text (which is often the actionable part - "account
@@ -1184,7 +1219,7 @@ function wireIpc(): void {
    * cross-origin reply, and asked only when somebody opens a picture - never
    * as a message arrives.
    */
-  ipcMain.handle(IPC.resolveImagePage, async (_e, raw: string): Promise<string | null> => {
+  ipcMain.handle(IPC.resolveImagePage, async (e, raw: string): Promise<string | null> => {
     let page: URL
     try {
       page = new URL(clearnetLinks(raw))
@@ -1196,9 +1231,12 @@ function wireIpc(): void {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 8000)
     try {
-      // Electron's net, not Node's fetch: it goes where the session's proxy
-      // says, so a tunnelled window's previews are tunnelled too.
-      const res = await net.fetch(page.toString(), { signal: controller.signal, redirect: 'follow' })
+      // For a strictly routed window, fetch through the routed session (failing closed) instead of defaultSession (C11).
+      const strict = strictGuard.isWindowStrict(e.sender.id, isTunnelled())
+      const res = strict
+        ? await routedFetch(page.toString(), { signal: controller.signal, redirect: 'follow' })
+        : await net.fetch(page.toString(), { signal: controller.signal, redirect: 'follow' })
+      if (!res) return null
       // Only a page has the tag, and only a page is small enough to read
       // without asking how big it is first. Anything else - a file, a stream,
       // a download - is refused before a byte of the body is touched.
@@ -1996,14 +2034,27 @@ app.whenReady().then(async () => {
   // Rail icons somebody chose, copied here after being checked as images.
   allowRoot(path.join(app.getPath('userData'), 'group-icons'))
   installMediaHandler()
-  // No file:// request to another machine, from any page: Chromium opens file://host/share as a network path and
-  // Windows offers the person's NetNTLM hash to whoever runs it (#345). The page is a file:// page, so a `//host/x`
-  // that reached its markup would be exactly that request.
-  session.defaultSession.webRequest.onBeforeRequest({ urls: ['file://*/*'] }, (details, callback) => {
-    const cancel = isRemoteFileUrl(details.url)
-    if (cancel) log.warn('[media] refused a file:// request to another machine')
-    callback({ cancel })
-  })
+  // No file:// request to another machine (#345), and no direct http(s) from
+  // app windows viewing a strictly routed account (C11). Combined in one
+  // listener because Electron replaces any prior onBeforeRequest on the same session.
+  session.defaultSession.webRequest.onBeforeRequest(
+    { urls: ['file://*/*', 'http://*/*', 'https://*/*'] },
+    (details, callback) => {
+      if (details.url.startsWith('file:')) {
+        const cancel = isRemoteFileUrl(details.url)
+        if (cancel) log.warn('[media] refused a file:// request to another machine')
+        callback({ cancel })
+        return
+      }
+      const pageUrl = details.webContents?.getURL() ?? ''
+      const cancel = strictGuard.shouldCancel(
+        { url: details.url, pageUrl, webContentsId: details.webContentsId },
+        isTunnelled()
+      )
+      if (cancel) log.warn('[route] cancelled direct request from strict app window')
+      callback({ cancel })
+    }
+  )
   installRoutedHandler((method, params) => client.request(method, params))
   // YouTube's player refuses to play (error 153) for an embedder it cannot
   // name, and a window loaded from a file sends no Referer at all. YouTube's
@@ -2072,6 +2123,7 @@ app.whenReady().then(async () => {
     // users get `{ mode: 'direct' }` immediately so nothing breaks, while
     // tunnel-all users stay held closed until Tor or the proxy is ready (C9).
     resetRoute()
+    refreshStrictAccounts()
     void applyTunnel((method, params) => client.request(method, params)).finally(() => {
       send(IPC.link, true)
       updateTray(lastTray)
@@ -2103,6 +2155,8 @@ app.whenReady().then(async () => {
       notifier.trackBuffer(frame.data as ChatBuffer, !!frame.data?.removed)
     } else if (frame.event === 'notification') {
       void notifier.handle(frame.data)
+    } else if (frame.event === 'accountsChanged') {
+      refreshStrictAccounts()
     } else if (frame.event === 'netSettings') {
       if ((frame.data as { tunnelAll?: unknown } | undefined)?.tunnelAll === true) {
         void holdTunnelClosed().then(() => applyTunnel((method, params) => client.request(method, params)))

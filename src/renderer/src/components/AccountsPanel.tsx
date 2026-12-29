@@ -22,6 +22,7 @@ import { IgnoreList } from './IgnoreList'
 import { BlockedList } from './BlockedList'
 import { TunnelAllSwitch } from './settings/Tunnel'
 import { useChat, useConnectionDetail, usePref, useStore } from '../state/hooks'
+import { useMediaUrl } from '../lib/route'
 import { slackAppUrl } from '../lib/slackapp'
 import { bufferDisplayName, classes, resolveMediaUrl, serviceIcon, serviceLabel } from '../lib/util'
 import { IRC_NETWORKS, ircNetworkFor } from '../lib/networks'
@@ -428,6 +429,7 @@ function HiddenAndMuted({ accountId }: { accountId: string }): JSX.Element | nul
  */
 function GroupIcons({ accountId }: { accountId: string }): JSX.Element | null {
   const store = useStore()
+  const media = useMediaUrl(accountId)
   const groups = useChat((s) => s.groups)
   const [icons, setIcons] = usePref<Record<string, string>>('groupIcons', {})
 
@@ -458,7 +460,7 @@ function GroupIcons({ accountId }: { accountId: string }): JSX.Element | null {
           <div key={g.id} className="group-icon-row">
             <span className="group-icon-preview">
               {shown ? (
-                <img src={resolveMediaUrl(shown)} alt="" />
+                <img src={media(shown)} alt="" />
               ) : (
                 <Icon name={g.kind === 'dms' ? 'forum' : 'tag'} size={16} />
               )}

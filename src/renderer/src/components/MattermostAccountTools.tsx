@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Icon } from './Icon'
 import { useChat, useStore } from '../state/hooks'
-import { formatFullTime, resolveMediaUrl } from '../lib/util'
+import { useMediaUrl } from '../lib/route'
+import { formatFullTime } from '../lib/util'
 import type { Account } from '../../../shared/wire'
 
 /** What the account looks like to everybody on the server. */
@@ -46,6 +47,7 @@ const DURATIONS: { label: string; hours: number }[] = [
  */
 export function MattermostAccountTools({ account }: { account: Account }): JSX.Element | null {
   const store = useStore()
+  const media = useMediaUrl(account.id)
   const server = useChat((s) => s.mattermostServers[account.id])
   const [profile, setProfile] = useState<OwnProfile | null>(null)
   const [form, setForm] = useState({ firstName: '', lastName: '', nickname: '', position: '' })
@@ -120,7 +122,7 @@ export function MattermostAccountTools({ account }: { account: Account }): JSX.E
         </div>
       </div>
       <div className="device-row">
-        {profile.avatarUrl ? <img className="account-avatar" src={resolveMediaUrl(profile.avatarUrl)} alt="" /> : <Icon name="account_circle" size={18} />}
+        {profile.avatarUrl ? <img className="account-avatar" src={media(profile.avatarUrl)} alt="" /> : <Icon name="account_circle" size={18} />}
         <div className="setting-text" />
         <button
           type="button"

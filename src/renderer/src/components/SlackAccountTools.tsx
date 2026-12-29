@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Icon } from './Icon'
 import { useChat, useStore } from '../state/hooks'
-import { formatFullTime, resolveMediaUrl } from '../lib/util'
+import { useMediaUrl } from '../lib/route'
+import { formatFullTime } from '../lib/util'
 import type { Account } from '../../../shared/wire'
 
 /** What the account looks like to everybody in the workspace, and how it stands (the daemon's `slack` `profile`). */
@@ -60,6 +61,7 @@ const SNOOZES: { label: string; minutes: number }[] = [
  */
 export function SlackAccountTools({ account }: { account: Account }): JSX.Element | null {
   const store = useStore()
+  const media = useMediaUrl(account.id)
   const [profile, setProfile] = useState<OwnProfile | null>(null)
   const [form, setForm] = useState({ displayName: '', realName: '', title: '', pronouns: '' })
   const [details, setDetails] = useState<Record<string, string>>({})
@@ -172,7 +174,7 @@ export function SlackAccountTools({ account }: { account: Account }): JSX.Elemen
         </div>
       </div>
       <div className="device-row">
-        {profile.avatarUrl ? <img className="account-avatar" src={resolveMediaUrl(profile.avatarUrl)} alt="" /> : <Icon name="account_circle" size={18} />}
+        {profile.avatarUrl ? <img className="account-avatar" src={media(profile.avatarUrl)} alt="" /> : <Icon name="account_circle" size={18} />}
         <div className="setting-text" />
         <button
           type="button"

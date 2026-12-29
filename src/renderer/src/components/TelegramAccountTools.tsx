@@ -3,7 +3,7 @@ import { Icon } from './Icon'
 import { Asking, SideTabs, ToolPane } from './AccountList'
 import { ask } from '../lib/ask'
 import { useStore } from '../state/hooks'
-import { resolveMediaUrl } from '../lib/util'
+import { useMediaUrl } from '../lib/route'
 import type { Account } from '../../../shared/wire'
 
 /** What the account looks like to everybody on Telegram. */
@@ -46,6 +46,7 @@ function lastUsed(ts: number): string {
  */
 export function TelegramAccountTools({ account }: { account: Account }): JSX.Element {
   const store = useStore()
+  const media = useMediaUrl(account.id)
   const [section, setSection] = useState<Section>('profile')
   const [profile, setProfile] = useState<OwnProfile | null>(null)
   const [form, setForm] = useState({ firstName: '', lastName: '', bio: '', username: '' })
@@ -136,7 +137,7 @@ export function TelegramAccountTools({ account }: { account: Account }): JSX.Ele
               <div className="card">
                 <div className="setting-row">
                   {profile.avatarUrl ? (
-                    <img className="tool-avatar" src={resolveMediaUrl(profile.avatarUrl)} alt="" />
+                    <img className="tool-avatar" src={media(profile.avatarUrl)} alt="" />
                   ) : (
                     <span className="tool-avatar placeholder">
                       <Icon name="person" size={24} />

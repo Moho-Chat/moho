@@ -6,6 +6,7 @@ import { Avatar } from './Avatar'
 import { Icon, IconButton } from './Icon'
 import { ContextMenu, useContextMenu, type MenuEntry } from './ContextMenu'
 import { useActiveBuffer, useChat, useComfy, useIdSetPref, useStore } from '../state/hooks'
+import { RouteAccount } from '../lib/route'
 import { classes, hasDirectMessages, ignoreLabel, nickColor } from '../lib/util'
 import { TwitchPoints } from './TwitchPoints'
 import { KickPoints } from './KickPoints'
@@ -319,6 +320,7 @@ export function NickList(): JSX.Element {
   }, [members, hasPresence, query, account?.service, buffer?.kind])
 
   return (
+    <RouteAccount.Provider value={buffer ? buffer.accountId : undefined}>
     <div className="nicklist">
       {inviting && account && <SneedchatInvite accountId={account.id} person={inviting} onClose={() => setInviting(null)} />}
       <div className="nicklist-header">
@@ -626,6 +628,7 @@ export function NickList(): JSX.Element {
         <TwitchPoints bufferId={buffer.id} />
       )}
     </div>
+    </RouteAccount.Provider>
   )
 }
 

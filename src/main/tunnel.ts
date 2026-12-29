@@ -34,6 +34,11 @@ const extraSessions = new Set<Session>()
 
 type Request = (method: string, params?: Record<string, unknown>) => Promise<unknown>
 
+/** Whether the default session is currently tunnelled (or held closed awaiting tunnel-all). */
+export function isTunnelled(): boolean {
+  return tunnelled
+}
+
 /** Test helper to restore initial fail-closed module state between tests. */
 export function _resetTunnelForTest(): void {
   tunnelled = true

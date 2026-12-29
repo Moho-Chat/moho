@@ -4,7 +4,7 @@ import { Icon } from './Icon'
 import { Switch, SwitchRow } from './Switch'
 import { ConfirmButton } from './ConfirmButton'
 import { useStore } from '../state/hooks'
-import { resolveMediaUrl } from '../lib/util'
+import { RouteAccount, accountOfBuffer, useMediaUrl } from '../lib/route'
 
 /**
  * Asks the daemon; or, in a window the screenshot harness started, takes the answer it left in `__rpcFixture`, since
@@ -175,31 +175,34 @@ export function StoatServerSettings({ bufferId, onClose }: { bufferId: string; o
   ]
   return (
     <Modal title={server.name || 'Server'} icon="dns" onClose={onClose} className="steam-group stoat-server">
-      <div className="room-settings-tabs" role="tablist">
-        {tabs
-          .filter(([id]) => id !== 'audit' || server.can.audit)
-          .map(([id, label]) => (
-            <button key={id} type="button" role="tab" aria-selected={tab === id} className={`room-settings-tab${tab === id ? ' active' : ''}`} onClick={() => setTab(id)}>
-              {label}
-            </button>
-          ))}
-      </div>
-      <div className="room-settings-body steam-group-body">
-        {tab === 'overview' && <Overview server={server} busy={busy} act={act} fluxer={bufferId.startsWith('fluxer:')} />}
-        {tab === 'overview' && bufferId.startsWith('fluxer:') && server.can.owner && <DeleteCommunity bufferId={bufferId} server={server} onDone={onClose} />}
-        {tab === 'emojis' && <Emojis server={server} busy={busy} act={act} />}
-        {tab === 'invites' && <Invites bufferId={bufferId} server={server} busy={busy} act={act} />}
-        {tab === 'bans' && <Bans bufferId={bufferId} act={act} />}
-        {tab === 'channels' && <Channels server={server} busy={busy} act={act} />}
-        {tab === 'roles' && <Roles server={server} busy={busy} act={act} fluxer={bufferId.startsWith('fluxer:')} />}
-        {tab === 'webhooks' && <Webhooks server={server} busy={busy} act={act} />}
-        {tab === 'audit' && <Audit act={act} />}
-      </div>
+      <RouteAccount.Provider value={accountOfBuffer(bufferId)}>
+        <div className="room-settings-tabs" role="tablist">
+          {tabs
+            .filter(([id]) => id !== 'audit' || server.can.audit)
+            .map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-selected={tab === id} className={`room-settings-tab${tab === id ? ' active' : ''}`} onClick={() => setTab(id)}>
+                {label}
+              </button>
+            ))}
+        </div>
+        <div className="room-settings-body steam-group-body">
+          {tab === 'overview' && <Overview server={server} busy={busy} act={act} fluxer={bufferId.startsWith('fluxer:')} />}
+          {tab === 'overview' && bufferId.startsWith('fluxer:') && server.can.owner && <DeleteCommunity bufferId={bufferId} server={server} onDone={onClose} />}
+          {tab === 'emojis' && <Emojis server={server} busy={busy} act={act} />}
+          {tab === 'invites' && <Invites bufferId={bufferId} server={server} busy={busy} act={act} />}
+          {tab === 'bans' && <Bans bufferId={bufferId} act={act} />}
+          {tab === 'channels' && <Channels server={server} busy={busy} act={act} />}
+          {tab === 'roles' && <Roles server={server} busy={busy} act={act} fluxer={bufferId.startsWith('fluxer:')} />}
+          {tab === 'webhooks' && <Webhooks server={server} busy={busy} act={act} />}
+          {tab === 'audit' && <Audit act={act} />}
+        </div>
+      </RouteAccount.Provider>
     </Modal>
   )
 }
 
 function Overview({ server, busy, act, fluxer }: { server: Overview; busy: boolean; act: Act; fluxer: boolean }): JSX.Element {
+  const media = useMediaUrl()
   const [name, setName] = useState(server.name)
   const [description, setDescription] = useState(server.description)
   const [nick, setNick] = useState(server.ownNick ?? '')
@@ -211,7 +214,7 @@ function Overview({ server, busy, act, fluxer }: { server: Overview; busy: boole
       <div className="field">
         <span className="small muted">Picture</span>
         <div className="field-row steam-group-row">
-          {server.iconUrl ? <img className="account-avatar" src={resolveMediaUrl(server.iconUrl)} alt="" /> : <Icon name="dns" size={18} />}
+          {server.iconUrl ? <img className="account-avatar" src={media(server.iconUrl)} alt="" /> : <Icon name="dns" size={18} />}
           <span className="grow small muted">{may ? 'Shown on the rail.' : `Only those who may manage the ${fluxer ? 'community' : 'server'} can change it.`}</span>
           <button type="button" className="button subtle small" disabled={!may || busy} onClick={() => void window.moho.pickFile(['jpg', 'jpeg', 'png', 'gif', 'webp']).then((path) => path && void act('editServer', { icon: path }))}>
             Change picture
@@ -881,6 +884,7 @@ function DeleteCommunity({ bufferId, server, onDone }: { bufferId: string; serve
 
 function Emojis({ server, busy, act }: { server: Overview; busy: boolean; act: Act }): JSX.Element {
   const store = useStore()
+  const media = useMediaUrl()
   const [list, setList] = useState<GuildEmoji[] | null>(null)
   const [name, setName] = useState('')
   const load = useCallback(() => {
@@ -924,7 +928,7 @@ function Emojis({ server, busy, act }: { server: Overview; busy: boolean; act: A
       ) : (
         list.map((e) => (
           <div key={e.id} className="field-row steam-group-row">
-            {e.url && <img src={resolveMediaUrl(e.url)} alt={`:${e.name}:`} style={{ width: 24, height: 24, objectFit: 'contain' }} />}
+            {e.url && <img src={media(e.url)} alt={`:${e.name}:`} style={{ width: 24, height: 24, objectFit: 'contain' }} />}
             <span className="grow">:{e.name}:</span>
             {mayDelete && (
               <ConfirmButton

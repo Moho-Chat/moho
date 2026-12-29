@@ -75,6 +75,12 @@ export function resetRoute(): void {
   configured = false
 }
 
+/** Fetches a web URL through the strict routed session, failing closed if no route is ready. */
+export async function routedFetch(url: string, init?: RequestInit): Promise<Response | null> {
+  if (!(await ensureRoute())) return null
+  return await routedSession().fetch(url, { ...init, credentials: 'omit' })
+}
+
 export function installRoutedHandler(request: Request): void {
   ask = request
   protocol.handle(ROUTED_SCHEME, async (req) => {
