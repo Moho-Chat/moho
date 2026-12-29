@@ -10,7 +10,6 @@ import {
   ClipboardItem,
   dialog,
   globalShortcut,
-  ipcMain,
   nativeImage,
   nativeTheme,
   net,
@@ -24,16 +23,27 @@ import {
 } from 'electron'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import { resolveCacheRoot } from './cache-root'
-import { defaultSocketPath, NobilisClient } from './nobilis-client'
+import { findEndpoint, surroundings, type Endpoint } from './endpoint'
+import { NobilisClient } from './nobilis-client'
 import { NobilisProcess } from './nobilis-process'
-import { Prefs } from './prefs'
+import { askPerson } from './ask'
+import { ACCEPT_RESTORED, newNotices, problemQuestion, type StartupProblem } from './startup-problem'
+import { markIfUnmarked, placeFromInternet } from './mark-of-web'
+import { OPEN, openQuestion, realFile, SHOW } from './open-file'
+import { hotkeyRefusal, isHotkey } from '../shared/hotkey'
+import { RouteGuard } from './route-guard'
+import { isPrefKey, Prefs } from './prefs'
 import { Notifier } from './notifications'
 import { IdleWatcher } from './idle'
 import { NOTHING_WAITING, PAUSED_FOREVER, isPaused, pauseEnd, trayIconFile, trayMenu, trayTooltip, type TrayMode, type TrayState, type TrayStatus, type TrayWaiting } from './tray'
 import { browserLogin, flowFor, rocketchatSsoLogin, slackSignIn } from './browser-login'
-import { signInRouted } from './signin-route'
+import { googleChatSignInRefusal, signInRouted } from './signin-route'
 import { googleSignIn } from './google-signin'
 import { registerGoogleMeetBridge } from './google-meet'
+// Electron's own answers any page; this answers moho's.
+import { ipcMain } from './ipc-guard'
+import { openOutside } from './outside'
+import { installWindowGuard, STAGE_WINDOWS } from './window-guard'
 import { feedTwitchSignIn, twitchSignIn } from './twitch-signin'
 import { answerIntegrity, mintIntegrity } from './twitch-integrity'
 import { EDIT_ACTIONS, IPC, POPOUT_FLAG, UI_SHOTS_FLAG, type EditAction, type EditMenuRequest, type PopoutState } from '../shared/ipc'
@@ -57,7 +67,7 @@ import {
 import { checkPasteGg, deleteFromPasteGg, LogUploadStore, toPublicUpload, uploadToPasteGg, type PasteGgFetch } from './paste-gg'
 import type { Account, Buffer as ChatBuffer } from '../shared/wire'
 import { createStartupTimer, formatStartupBanner, isDevMode } from './diagnostics'
-import { log } from './log'
+import { log, loggedMethod } from './log'
 
 declare const __APP_VERSION__: string
 declare const __BUILD_COMMIT__: string
@@ -72,10 +82,14 @@ const startupTimer = createStartupTimer(devMode, (line) => log.info(line))
 let firstWindowTimed = false
 let firstLinkTimed = false
 import { SignalCalls } from './signal-calls'
-import { applyPolicy, applyTunnel } from './tunnel'
+import { applyPolicy, applyTunnel, holdTunnelClosed, isTunnelled } from './tunnel'
+import { guardedFetch, installGuardedFetch } from './guarded-fetch'
 import { installRoutedHandler, resetRoute } from './routed'
+import { StrictRouteGuard } from './strict-guard'
 
 registerMediaScheme()
+// Every window, page and session from here on: where it may go and what it may use.
+installWindowGuard()
 
 /**
  * A ceiling on Chromium's own HTTP cache - the pictures, emoji and embeds the
@@ -169,6 +183,23 @@ function deliverDeepLink(url: string | null): void {
   pendingDeepLink = url
 }
 
+const strictGuard = new StrictRouteGuard()
+
+function accountOfBufferId(bufferId: string): string {
+  const at = bufferId.indexOf('|')
+  return at === -1 ? bufferId : bufferId.slice(0, at)
+}
+
+function refreshStrictAccounts(): void {
+  if (!client) return
+  void client
+    .request('listAccounts')
+    .then((list) => {
+      if (Array.isArray(list)) strictGuard.setAccounts(list)
+    })
+    .catch(() => {})
+}
+
 let mainWindow: BrowserWindow | null = null
 
 /**
@@ -180,6 +211,12 @@ let mainWindow: BrowserWindow | null = null
  * asking for one that is already out raises it instead.
  */
 const popouts = new Map<string, BrowserWindow>()
+/** Last on-demand channel viewing list reported by the main window, so hiding to tray releases it and showing restores it. */
+let mainViewingBufferIds: string[] = []
+
+function releaseViewer(viewerId: string): void {
+  void client.request('setChannelViewing', { viewerId, bufferIds: [] }).catch(() => {})
+}
 
 let tray: Tray | null = null
 let prefs: Prefs
@@ -211,6 +248,12 @@ function mayReadLocal(source: unknown): boolean {
     return false
   }
 }
+/** Whose conversation a request is for: as the window says, or else the one it is showing. And what the window itself is held to. */
+const asker = (e: Electron.IpcMainInvokeEvent, accountId: unknown): { accountId?: string; windowStrict: boolean } => ({
+  accountId: typeof accountId === 'string' && accountId ? accountId : strictGuard.accountOf(e.sender.id),
+  windowStrict: strictGuard.isWindowStrict(e.sender.id, isTunnelled())
+})
+
 let nobilis: NobilisProcess
 let client: NobilisClient
 let signalCalls: SignalCalls
@@ -377,6 +420,18 @@ function recoverFromCrash(win: BrowserWindow, name: string): void {
     log.error(
       `[window] ${name}: the page process is gone - ${details.reason} (exit code ${details.exitCode}) at ${win.isDestroyed() ? 'a destroyed window' : win.webContents.getURL()}`
     )
+    if (win === mainWindow) {
+      mainViewingBufferIds = []
+      releaseViewer('main')
+      releaseViewer('stream:main')
+    } else {
+      for (const [bufferId, pwin] of popouts) {
+        if (pwin === win) {
+          releaseViewer(`popout:${bufferId}`)
+          releaseViewer(`stream:popout:${bufferId}`)
+        }
+      }
+    }
     // A page that exits cleanly while its window is still there is no window
     // being closed - that would have taken the window with it - and left the
     // window empty just the same. Only the app quitting is let go.
@@ -492,11 +547,22 @@ function createWindow(): void {
     mainWindow?.webContents.send(IPC.deepLink, url)
   })
   // The tray's first action is to show or hide this window, and says which.
-  mainWindow.on('show', refreshTrayMenu)
-  mainWindow.on('hide', refreshTrayMenu)
+  mainWindow.on('show', () => {
+    refreshTrayMenu()
+    if (mainViewingBufferIds.length > 0) {
+      void client.request('setChannelViewing', { viewerId: 'main', bufferIds: mainViewingBufferIds }).catch(() => {})
+    }
+  })
+  mainWindow.on('hide', () => {
+    refreshTrayMenu()
+    releaseViewer('main')
+  })
   mainWindow.on('maximize', () => mainWindow?.webContents.send(IPC.maximizeChanged, true))
   mainWindow.on('unmaximize', () => mainWindow?.webContents.send(IPC.maximizeChanged, false))
   mainWindow.on('closed', () => {
+    mainViewingBufferIds = []
+    releaseViewer('main')
+    releaseViewer('stream:main')
     mainWindow = null
   })
 
@@ -507,7 +573,7 @@ function createWindow(): void {
     // A Kick stream popped out of moho is the same kind of window.
     // And a stream kept over everything else: the same window, small, and asked to stay on top.
     const onTop = frameName === 'moho-stream-top'
-    if ((frameName === 'moho-call' || frameName === 'moho-stream' || onTop) && (url === '' || url === 'about:blank')) {
+    if (STAGE_WINDOWS.has(frameName) && (url === '' || url === 'about:blank')) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -522,11 +588,11 @@ function createWindow(): void {
         }
       }
     }
-    // The same schemes the window's own openExternal allows. The page now
+    // The same links the window's own openExternal takes. The page now
     // holds a frame of somebody else's (a YouTube player), and a frame can
     // call window.open with anything - a file: URL or another program's
     // scheme is not something it gets to have opened.
-    if (/^(https?|mailto):/i.test(url)) shell.openExternal(url)
+    openOutside(url)
     return { action: 'deny' }
   })
 
@@ -654,6 +720,8 @@ function openPopout(bufferId: string, title?: string): void {
     }
   })
   popouts.set(bufferId, win)
+  const popoutWcId = win.webContents.id
+  strictGuard.setWindowAccount(popoutWcId, accountOfBufferId(bufferId))
 
   // Focused as well as shown: unlike the main window at startup, this one was
   // asked for just now.
@@ -681,12 +749,15 @@ function openPopout(bufferId: string, title?: string): void {
   win.on('resize', () => rememberPopoutBounds(bufferId, win))
   win.on('move', () => rememberPopoutBounds(bufferId, win))
   win.on('closed', () => {
+    strictGuard.forgetWindow(popoutWcId)
     popouts.delete(bufferId)
+    releaseViewer(`popout:${bufferId}`)
+    releaseViewer(`stream:popout:${bufferId}`)
     publishPopouts()
   })
   win.webContents.setWindowOpenHandler(({ url }) => {
     // As the main window's: web addresses only, whatever a frame asks for.
-    if (/^(https?|mailto):/i.test(url)) shell.openExternal(url)
+    openOutside(url)
     return { action: 'deny' }
   })
 
@@ -880,7 +951,8 @@ function updateTray(state: TrayState): void {
   send(IPC.link, client.linkUp)
 }
 
-const SOCKET_PATH = defaultSocketPath()
+/** Looked for each time: on Windows a daemon that has started again is somewhere else. */
+const findDaemon = (): Endpoint | null => findEndpoint(surroundings(app.getPath('home'), app.getPath('appData')))
 
 /**
  * Stop the daemon and wait for it to be gone. Asking over the socket is what
@@ -889,9 +961,32 @@ const SOCKET_PATH = defaultSocketPath()
  * out, so this waits rather than cutting them short.
  */
 async function stopDaemon(): Promise<void> {
-  await nobilis.stopAndWait(SOCKET_PATH, () => client.request('shutdown'))
+  await nobilis.stopAndWait(findDaemon, () => client.request('shutdown'))
   client.stop()
   send(IPC.link, false)
+}
+
+/** The daemon cannot open the saved accounts. Nothing works without them, so it is this question or nothing. */
+async function daemonCannotStart(problem: StartupProblem): Promise<void> {
+  if (quitting) return
+  log.error('[nobilis] did not start:', problem.message)
+  const question = problemQuestion(problem)
+  const answer = await askPerson(mainWindow, question)
+  if (quitting) return
+  if (answer === question.safe) app.quit()
+  else nobilis.start([ACCEPT_RESTORED])
+}
+
+const shownNotices = new Set<string>()
+let noticeShowing: Promise<unknown> = Promise.resolve()
+
+/** What the daemon has to tell about the files it keeps: each once, one after the other. */
+function showNotices(answer: unknown): void {
+  for (const text of newNotices(answer, shownNotices)) {
+    noticeShowing = noticeShowing.then(() =>
+      askPerson(mainWindow, { message: 'About the files moho keeps', detail: text, buttons: ['OK'], safe: 0 }).catch(() => {})
+    )
+  }
 }
 
 function applyHotkey(accelerator: string): void {
@@ -900,6 +995,10 @@ function applyHotkey(accelerator: string): void {
     registeredHotkey = null
   }
   if (!accelerator) return
+  if (!isHotkey(accelerator)) {
+    log.warn('[hotkey] not a combination of keys')
+    return
+  }
   try {
     if (globalShortcut.register(accelerator, toggleWindow)) registeredHotkey = accelerator
     else log.warn('[hotkey] refused by the system:', accelerator)
@@ -993,16 +1092,48 @@ function wireIpc(): void {
     }
   })
   ipcMain.on(IPC.signalCallFrame, (_e, width: number, height: number, rgba: Uint8Array) => signalCalls.sendFrame(width, height, rgba))
-  ipcMain.handle(IPC.rpc, async (_e, method: string, params: Record<string, unknown>) => {
+  const routeGuard = new RouteGuard((method, params) => client.request(method, params ?? {}))
+  ipcMain.on(IPC.activeAccount, (e, accountId: unknown) => {
+    strictGuard.setWindowAccount(e.sender.id, typeof accountId === 'string' && accountId ? accountId : null)
+    e.returnValue = true
+  })
+  ipcMain.handle(IPC.rpc, async (e, method: string, params: Record<string, unknown>) => {
     // The window's calls, not main's own: those go to the client directly. See rpc-guard.
     const refusal = rendererRefusal(method, params, pathRules)
     if (refusal) {
-      log.warn(`rpc: refused the window's ${typeof method === 'string' ? method : 'call'}: ${refusal}`)
+      log.warn(`rpc: refused the window's ${loggedMethod(method)}: ${refusal}`)
       return { ok: false, error: refusal }
     }
+    // Taking Tor or the proxy away is asked about here, not in the window that asks for it.
+    const route = await routeGuard.check(method, params, (question) => askPerson(callerWindow(e), question))
+    if ('refused' in route) return { ok: false, error: route.refused }
+    // Turning tunnel-all on holds every session closed before the daemon even replies (C9).
+    if (method === 'setNetSettings' && (route.params as { tunnelAll?: unknown }).tunnelAll === true) {
+      await holdTunnelClosed()
+    }
+    if (method === 'setChannelViewing' && params && params.viewerId === 'main' && Array.isArray(params.bufferIds)) {
+      mainViewingBufferIds = params.bufferIds.filter((id): id is string => typeof id === 'string')
+      // While the main window is hidden to the tray, keep the remembered list
+      // locally but do not hold the channel connected until the window is shown.
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+        return { ok: true, result: { ok: true } }
+      }
+    }
     try {
-      return { ok: true, result: await client.request(method, params) }
+      const result = await client.request(method, route.params as Record<string, unknown>)
+      if (method === 'setAccountRoute') {
+        const p = route.params as { accountId?: unknown; level?: unknown }
+        if (typeof p.accountId === 'string' && typeof p.level === 'string') {
+          strictGuard.setAccountLevel(p.accountId, p.level)
+        }
+        refreshStrictAccounts()
+      } else if (method === 'setAccountRouted') {
+        refreshStrictAccounts()
+      }
+      return { ok: true, result }
     } catch (err) {
+      // Held closed above for settings that were then not taken: back to what is in force.
+      if (method === 'setNetSettings') void applyTunnel((m, p) => client.request(m, p ?? {}))
       // Surfaced as a value rather than a rejection so the renderer sees
       // nobilis's own error text (which is often the actionable part - "account
       // not connected", "no such buffer") instead of a generic IPC failure.
@@ -1015,17 +1146,18 @@ function wireIpc(): void {
   // asked here. A path from the page is never opened: it is the one process
   // that renders what strangers send, and "open this file" is not something
   // it should be able to ask of an arbitrary path.
-  ipcMain.handle(IPC.transferFile, async (_e, action: string, id: string): Promise<{ error?: string }> => {
+  ipcMain.handle(IPC.transferFile, async (e, action: string, id: string): Promise<{ error?: string }> => {
     try {
       if (action === 'folder') {
         const dcc = (await client.request('getDccPrefs', {})) as { resolvedDirectory?: string }
         const dir = dcc.resolvedDirectory
-        if (!dir || !fs.existsSync(dir)) return { error: 'The downloads folder does not exist yet. It is made when the first file arrives.' }
+        if (!dir || !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return { error: 'The downloads folder does not exist yet. It is made when the first file arrives.' }
         const failed = await shell.openPath(dir)
         return failed ? { error: failed } : {}
       }
-      const all = (await client.request('listTransfers', {})) as { id: string; path?: string | null }[]
-      const file = all.find((t) => t.id === id)?.path
+      const all = (await client.request('listTransfers', {})) as { id: string; path?: string | null; kind?: string; outgoing?: boolean }[]
+      const row = all.find((t) => t.id === id)
+      const file = row?.path
       if (!file) return { error: 'moho has no record of where that file went.' }
       if (!fs.existsSync(file)) {
         // Moved, renamed or deleted since. Its folder is the next best thing to show, if that is still there.
@@ -1040,7 +1172,19 @@ function wireIpc(): void {
         shell.showItemInFolder(file)
         return {}
       }
-      const failed = await shell.openPath(file)
+      if (action !== 'open') return { error: 'moho does not know how to do that with a file.' }
+      const exported = row?.kind === 'export'
+      const real = await realFile(file, exported)
+      if (!real) return { error: 'That is not a file.' }
+      const question = openQuestion(file, real, exported)
+      if (question) {
+        const answer = await askPerson(callerWindow(e), question)
+        if (answer === SHOW) shell.showItemInFolder(file)
+        if (answer !== OPEN) return {}
+      }
+      // One that arrived before the daemon marked what it receives.
+      if (!exported && !row?.outgoing) await markIfUnmarked(real)
+      const failed = await shell.openPath(real)
       return failed ? { error: failed } : {}
     } catch (err) {
       return { error: (err as Error).message }
@@ -1048,13 +1192,23 @@ function wireIpc(): void {
   })
 
   ipcMain.handle(IPC.prefsGetAll, () => prefs.all())
-  ipcMain.handle(IPC.prefsSet, (e, key: string, value: unknown) => {
+  ipcMain.handle(IPC.prefsSet, (e, key: unknown, value: unknown) => {
+    // Text and nothing else: a list of one name reads as that name, and would pass the checks below unseen.
+    if (!isPrefKey(key)) {
+      log.warn('prefs: refused something that is not a preference')
+      return
+    }
     // Where main itself saves downloads and log exports: a folder the person chose, or back to the default.
     if (key === 'downloads.directory' && value !== '' && value !== undefined && value !== null) {
       if (typeof value !== 'string' || !(pathGrants.isFolder(value) || pathGrants.same(value, String(prefs.get('downloads.directory', ''))))) {
         log.warn('prefs: refused a downloads folder the window did not have chosen')
         return
       }
+    }
+    // Taken from every other program, so only a combination on the list (C8).
+    if (key === 'hotkey.toggle' && value !== '' && hotkeyRefusal(value)) {
+      log.warn('prefs: refused a hotkey')
+      return
     }
     applyPref(key, value, e.sender)
   })
@@ -1139,7 +1293,7 @@ function wireIpc(): void {
    * cross-origin reply, and asked only when somebody opens a picture - never
    * as a message arrives.
    */
-  ipcMain.handle(IPC.resolveImagePage, async (_e, raw: string): Promise<string | null> => {
+  ipcMain.handle(IPC.resolveImagePage, async (e, raw: string, accountId?: unknown): Promise<string | null> => {
     let page: URL
     try {
       page = new URL(clearnetLinks(raw))
@@ -1151,9 +1305,8 @@ function wireIpc(): void {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 8000)
     try {
-      // Electron's net, not Node's fetch: it goes where the session's proxy
-      // says, so a tunnelled window's previews are tunnelled too.
-      const res = await net.fetch(page.toString(), { signal: controller.signal, redirect: 'follow' })
+      // The way its account and its window go (C11), and never to an address around here - see guarded-fetch.ts.
+      const res = await guardedFetch(page.toString(), { signal: controller.signal, ...asker(e, accountId) })
       // Only a page has the tag, and only a page is small enough to read
       // without asking how big it is first. Anything else - a file, a stream,
       // a download - is refused before a byte of the body is touched.
@@ -1167,18 +1320,9 @@ function wireIpc(): void {
     }
   })
 
-  ipcMain.handle(IPC.openExternal, (_e, raw: string) => {
-    // The forum's onion address, sent to the browser as the clearnet one it is
-    // the same site as. Here as well as in the window because a link is not
-    // always something a message said: a picture fetched from the site carries
-    // an address of its own, and "open in browser" on one of those would hand
-    // the system a name it cannot resolve.
-    const url = clearnetLinks(raw)
-    // Only ever hand the OS a real web/mail link - a message body is fully
-    // attacker-controlled, and shell.openExternal will happily launch things
-    // like `file://` or a custom app scheme otherwise.
-    if (/^(https?|mailto):/i.test(url)) shell.openExternal(url)
-  })
+  // Only ever a real web or mail link - a message body is fully attacker-controlled, and the system will happily launch
+  // things like `file://` or a custom app scheme otherwise. See openOutside.
+  ipcMain.handle(IPC.openExternal, (_e, raw: unknown) => openOutside(raw))
 
   // An article, drawn from a document the daemon built (see nobilis's backend/telegram/instant.rs). It gets a window
   // of its own that can do nothing but show it: no script, no preload, no way to navigate away - a link opens in the
@@ -1196,18 +1340,10 @@ function wireIpc(): void {
       title: typeof title === 'string' && title ? title : 'Article',
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, javascript: false }
     })
-    const external = (url: string): void => {
-      if (/^(https?|mailto):/i.test(url)) shell.openExternal(url)
-    }
+    // A link in it opens in the browser; the window itself goes nowhere (see window-guard.ts).
     win.webContents.setWindowOpenHandler(({ url }) => {
-      external(url)
+      openOutside(url)
       return { action: 'deny' }
-    })
-    win.webContents.on('will-navigate', (event, url) => {
-      // A place in the same page is fine; anything else is somewhere else.
-      if (url.startsWith('data:') && url.includes('#')) return
-      event.preventDefault()
-      external(url)
     })
     void win.loadURL(`data:text/html;charset=utf-8;base64,${Buffer.from(html, 'utf8').toString('base64')}`)
   })
@@ -1249,7 +1385,7 @@ function wireIpc(): void {
     if (!parent) return 'cancelled'
     const res = await dialog.showSaveDialog(parent, { defaultPath: path.join(app.getPath('downloads'), attachmentName(name)) })
     if (res.canceled || !res.filePath) return 'cancelled'
-    await fsp.copyFile(fs.realpathSync(cached), res.filePath)
+    await placeFromInternet(res.filePath, (file) => fsp.copyFile(fs.realpathSync(cached), file))
     return 'saved'
   })
 
@@ -1307,16 +1443,14 @@ function wireIpc(): void {
   // defaultDownloadDir.
   ipcMain.handle(IPC.defaultDownloadDir, () => defaultDownloadDir(app.getPath('downloads')))
 
-  ipcMain.handle(IPC.downloadMedia, async (_e, source: string, filename?: string) => {
+  ipcMain.handle(IPC.downloadMedia, async (e, source: string, filename?: string, accountId?: unknown) => {
     if (!mayReadLocal(source)) return { error: 'that file is not one moho fetched or you chose' }
     return saveMedia(
       String(source),
       filename,
       downloadsFolder(),
-      // Electron's net rather than global fetch: it follows the app's own
-      // proxy and certificate settings, which a plain fetch would not.
       async (url) => {
-        const res = await net.fetch(url)
+        const res = await guardedFetch(url, asker(e, accountId))
         return {
           ok: res.ok,
           status: res.status,
@@ -1425,7 +1559,7 @@ function wireIpc(): void {
   // page's own pixels when it could read them (that also covers formats the
   // clipboard does not take as they are, such as WebP), and otherwise from
   // wherever the picture lives.
-  ipcMain.handle(IPC.copyImage, async (_e, source: string, dataUrl?: string) => {
+  ipcMain.handle(IPC.copyImage, async (e, source: string, dataUrl?: string, accountId?: unknown) => {
     try {
       if (!(typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) && !mayReadLocal(source)) {
         return { error: 'that file is not one moho fetched or you chose' }
@@ -1436,7 +1570,7 @@ function wireIpc(): void {
           : nativeImage.createFromBuffer(
               Buffer.from(
                 await readMedia(String(source), async (url) => {
-                  const res = await net.fetch(url)
+                  const res = await guardedFetch(url, asker(e, accountId))
                   return { ok: res.ok, status: res.status, bytes: async () => new Uint8Array(await res.arrayBuffer()) }
                 })
               )
@@ -1449,11 +1583,11 @@ function wireIpc(): void {
     }
   })
 
-  ipcMain.handle(IPC.fileSize, async (_e, file: string) => {
-    // Not a network path: stat-ing one connects to it and offers the NetNTLM hash (#345).
-    if (isRemotePath(String(file))) return null
+  ipcMain.handle(IPC.fileSize, async (_e, file: unknown) => {
+    // Only of a file the person chose or the daemon fetched: anything else would say which files this computer has (C7).
+    if (typeof file !== 'string' || !(isPickedFile(file) || isInCacheFolder(file) || isAllowed(file))) return null
     try {
-      const st = await fsp.stat(String(file))
+      const st = await fsp.stat(file)
       return st.isFile() ? st.size : null
     } catch {
       return null
@@ -1616,8 +1750,16 @@ function wireIpc(): void {
     }
   })
 
-  ipcMain.handle(IPC.logsUpload, async () => {
+  ipcMain.handle(IPC.logsUpload, async (e) => {
     try {
+      // Published, and by a site moho does not run: the person's own yes, asked for here (C8).
+      const answer = await askPerson(callerWindow(e), {
+        message: 'Upload moho’s logs to paste.gg?',
+        detail: 'Names, addresses and message text are taken out first. Anyone with the link can read the rest until it is deleted, which happens by itself after 7 days.',
+        buttons: ['Cancel', 'Upload'],
+        safe: 0
+      })
+      if (answer !== 1) return { cancelled: true }
       const res = await collectLogs(PASTE_GG_MAX_BYTES)
       const uploaded = await uploadToPasteGg(res.text, pasteFetch)
       const record = {
@@ -1671,10 +1813,18 @@ function wireIpc(): void {
    * from the daemon is passed through, but the token never appears in one.
    */
   const ask = (method: string, params?: Record<string, unknown>): Promise<unknown> => client.request(method, params ?? {})
-  ipcMain.handle(IPC.browserLogin, async (_e, service: string, accountId?: string, options?: { useTor?: boolean; routed?: boolean; server?: string }) => {
-    // Google refuses to sign in from any window of moho's, so its sign-in happens in Firefox (google-signin.ts). The
-    // session goes from there straight to the daemon, as every other sign-in's does.
+  ipcMain.handle(IPC.browserLogin, async (_e, service: string, accountId?: string, chosen?: { useTor?: boolean; routed?: boolean; server?: string }) => {
+    // An account that is there already signs in the way it is set to connect, whatever the window says (C5).
+    const options = accountId ? { server: chosen?.server } : chosen
+    // Google refuses to sign in from any window of moho's, so its sign-in happens in the user's own browser
+    // (google-signin.ts), which moho cannot route. Refuse when the account is routed or tunnel-all is on (D13).
     if (service === 'googlechat') {
+      try {
+        const refused = await googleChatSignInRefusal(ask, accountId, options)
+        if (refused) return { ok: false, error: refused }
+      } catch (e) {
+        return { ok: false, error: `Could not tell how this account connects: ${(e as Error).message}` }
+      }
       const outcome = await googleSignIn((m) => log.info(`[google-signin] ${m}`))
       if (!outcome.ok || !outcome.cookies) return { ok: false, error: outcome.error }
       try {
@@ -1709,7 +1859,8 @@ function wireIpc(): void {
             cookie: outcome.cookie,
             jar: outcome.jar ?? '',
             ...(s.url ? { url: s.url } : {}),
-            ...(typeof options?.useTor === 'boolean' ? { useTor: options.useTor } : {})
+            ...(routed ? { useTor: true } : typeof options?.useTor === 'boolean' ? { useTor: options.useTor } : {}),
+            ...(accountId ? { accountId } : {})
           })
           added += 1
         } catch (e) {
@@ -1737,7 +1888,7 @@ function wireIpc(): void {
         // How a new account should connect, chosen on the form that opened
         // this window. Named rather than passed through whole, so nothing the
         // renderer sends can stand in for the credential below.
-        ...(typeof options?.useTor === 'boolean' ? { useTor: options.useTor } : {}),
+        ...(routed ? { useTor: true } : typeof options?.useTor === 'boolean' ? { useTor: options.useTor } : {}),
         [flow.finish.param]: outcome.value,
         ...(outcome.extra ? { [outcome.extra.param]: outcome.extra.value } : {}),
         // The session the server's page made is this client's own, and is ended at the server when the account goes.
@@ -1790,7 +1941,7 @@ function wireIpc(): void {
   ipcMain.handle(IPC.sandboxState, () => sandboxed())
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // A losing second instance is on its way out; it must not spawn a daemon,
   // claim a tray icon or register a hotkey on the way.
   if (!isPrimaryInstance) return
@@ -1890,16 +2041,10 @@ app.whenReady().then(() => {
   // being asked. Unanswered, the request does not fail - it hangs, which is
   // what a call that never started looked like: no error, no ringing, nothing.
   //
-  // Granted only to this application's own windows, on the default session.
-  // A sign-in window loads somebody else's page and runs in a partition of
-  // its own, which this handler never sees.
-  // And full screen, which a page asks for with requestFullscreen: a handler that does not name it refuses it, and the
+  // Who is given one is in window-guard.ts: this application's own page, and
+  // full screen for a video player in it. Full screen is asked for with
+  // requestFullscreen, and an answer that does not name it refuses it - the
   // video player's button then did nothing.
-  const allowed = new Set(['media', 'display-capture', 'audioCapture', 'videoCapture', 'fullscreen'])
-  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => {
-    callback(allowed.has(permission))
-  })
-  session.defaultSession.setPermissionCheckHandler((_contents, permission) => allowed.has(permission))
 
   // Every screen share in the app, on every desktop - see screenshare.ts.
   installScreenShare(session.defaultSession, () => mainWindow?.webContents)
@@ -1957,15 +2102,29 @@ app.whenReady().then(() => {
   // Rail icons somebody chose, copied here after being checked as images.
   allowRoot(path.join(app.getPath('userData'), 'group-icons'))
   installMediaHandler()
-  // No file:// request to another machine, from any page: Chromium opens file://host/share as a network path and
-  // Windows offers the person's NetNTLM hash to whoever runs it (#345). The page is a file:// page, so a `//host/x`
-  // that reached its markup would be exactly that request.
-  session.defaultSession.webRequest.onBeforeRequest({ urls: ['file://*/*'] }, (details, callback) => {
-    const cancel = isRemoteFileUrl(details.url)
-    if (cancel) log.warn('[media] refused a file:// request to another machine:', details.url)
-    callback({ cancel })
-  })
+  // No file:// request to another machine (#345), and no direct http(s) from
+  // app windows viewing a strictly routed account (C11). Combined in one
+  // listener because Electron replaces any prior onBeforeRequest on the same session.
+  session.defaultSession.webRequest.onBeforeRequest(
+    { urls: ['file://*/*', 'http://*/*', 'https://*/*'] },
+    (details, callback) => {
+      if (details.url.startsWith('file:')) {
+        const cancel = isRemoteFileUrl(details.url)
+        if (cancel) log.warn('[media] refused a file:// request to another machine')
+        callback({ cancel })
+        return
+      }
+      const pageUrl = details.webContents?.getURL() ?? ''
+      const cancel = strictGuard.shouldCancel(
+        { url: details.url, pageUrl, webContentsId: details.webContentsId },
+        isTunnelled()
+      )
+      if (cancel) log.warn('[route] cancelled direct request from strict app window')
+      callback({ cancel })
+    }
+  )
   installRoutedHandler((method, params) => client.request(method, params))
+  installGuardedFetch((method, params) => client.request(method, params ?? {}))
   // YouTube's player refuses to play (error 153) for an embedder it cannot
   // name, and a window loaded from a file sends no Referer at all. YouTube's
   // own answer for an app with no web address is to send its app id as one.
@@ -1979,8 +2138,8 @@ app.whenReady().then(() => {
   )
 
   prefs = new Prefs()
-  nobilis = new NobilisProcess(devMode)
-  client = new NobilisClient(SOCKET_PATH, devMode)
+  nobilis = new NobilisProcess(devMode, (problem) => void daemonCannotStart(problem))
+  client = new NobilisClient(findDaemon, devMode)
 
   // Going idle when the person steps away. What it says, and to whom, is
   // decided in the daemon - which accounts are online, which are in a call -
@@ -2017,24 +2176,33 @@ app.whenReady().then(() => {
   })
 
   client.on('link', (up) => {
-    send(IPC.link, up)
-    // The tray says when the daemon is not answering.
-    updateTray(lastTray)
-    if (!up) return
+    if (!up) {
+      send(IPC.link, false)
+      // The tray says when the daemon is not answering.
+      updateTray(lastTray)
+      return
+    }
     if (devMode && !firstLinkTimed) {
       firstLinkTimed = true
       startupTimer.mark('rpc-link-up')
     }
     // A daemon that has just started knows nothing of this.
     if (idleWatcher.isIdle()) void client.request('setUserIdle', { idle: true }).catch(() => {})
-    // Before anything is fetched for the window: whether its own traffic goes
-    // through Tor or the proxy is the daemon's setting, asked of it here.
-    void applyTunnel((method, params) => client.request(method, params))
+    // Ask the daemon whether tunnel-all is on before waking the renderer: direct
+    // users get `{ mode: 'direct' }` immediately so nothing breaks, while
+    // tunnel-all users stay held closed until Tor or the proxy is ready (C9).
     resetRoute()
+    refreshStrictAccounts()
+    void applyTunnel((method, params) => client.request(method, params)).finally(() => {
+      send(IPC.link, true)
+      updateTray(lastTray)
+    })
     // How the daemon starts its web helper - this same binary - for sites that
     // admit only a browser's network stack (see web-helper.ts). Told on every
     // connection, because the daemon may have been started by something else.
     void client.request('setWebHelper', { command: webHelperCommand() }).catch(() => {})
+    // What it had to tell before anybody was there to hear it.
+    void client.request('storageNotices').then(showNotices).catch(() => {})
     // The daemon usually outlives this process, so its buffers were announced
     // long before this connection existed and no bufferListChange is coming
     // for them. Without asking outright, main knows of no conversations at
@@ -2058,8 +2226,17 @@ app.whenReady().then(() => {
       notifier.trackBuffer(frame.data as ChatBuffer, !!frame.data?.removed)
     } else if (frame.event === 'notification') {
       void notifier.handle(frame.data)
+    } else if (frame.event === 'storageNotice') {
+      showNotices(frame.data)
+      return
+    } else if (frame.event === 'accountsChanged') {
+      refreshStrictAccounts()
     } else if (frame.event === 'netSettings') {
-      void applyTunnel((method, params) => client.request(method, params))
+      if ((frame.data as { tunnelAll?: unknown } | undefined)?.tunnelAll === true) {
+        void holdTunnelClosed().then(() => applyTunnel((method, params) => client.request(method, params)))
+      } else {
+        void applyTunnel((method, params) => client.request(method, params))
+      }
       resetRoute()
     } else if (frame.event === 'signalCallMessage') {
       // RingRTC's, here; the windows hear what becomes of the call as signalCall events.
@@ -2078,9 +2255,12 @@ app.whenReady().then(() => {
 
   wireIpc()
   startupTimer.mark('prefs-and-handlers')
+  // Hold the default session closed before any window loads so nothing leaves
+  // directly while waiting for the daemon's tunnel setting (C9).
+  await holdTunnelClosed()
   // Adopt a daemon that is already listening rather than launching a second
   // one that would immediately lose the flock race and exit.
-  void nobilis.ensureRunning(SOCKET_PATH).then(() => {
+  void nobilis.ensureRunning(findDaemon).then(() => {
     startupTimer.mark('daemon-ensured')
     client.start()
   })

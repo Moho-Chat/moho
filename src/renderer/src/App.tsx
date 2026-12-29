@@ -33,6 +33,7 @@ import { StreamStage, StreamWindowHost } from './components/StreamStage'
 import { SEARCH_PANE_HOST } from './components/SearchPane'
 import { useAppearance } from './lib/useAppearance'
 import { OPEN_SWITCHER } from './components/QuickSwitcher'
+import { DeepLinkAccountModal } from './components/DeepLinkAccountModal'
 import { EventCreatePanel, EventsPane } from './components/DiscordEvents'
 import { DiscordModal } from './components/DiscordModal'
 import { FileDrop } from './components/FileDrop'
@@ -41,6 +42,7 @@ import { Icon, IconButton } from './components/Icon'
 import { ConversationMenu } from './components/ConversationMenu'
 import { watchDelta, watchedKickBuffers } from './lib/kickwatch'
 import { useActiveBuffer, useChat, usePref, usePrefsReady, useStore } from './state/hooks'
+import { RouteAccount } from './lib/route'
 import { useDmCategories } from './state/useDmCategories'
 import { bufferDisplayName, setHourFormat } from './lib/util'
 import type { BufferEntry } from './state/store'
@@ -176,11 +178,21 @@ export default function App(): JSX.Element {
   const peek = useChat((s) => s.peek)
   const peeking = !!peek && activePanel === ''
 
+  const activeAccountId = activePanel === '' && !onPage && !peeking && buffer ? buffer.accountId : null
+  const lastReportedAccount = useRef<string | null | undefined>(undefined)
+  // Tell main synchronously which account this window is showing before React
+  // commits DOM for a strict conversation, so the C11 main guard never lags a frame.
+  if (lastReportedAccount.current !== activeAccountId) {
+    lastReportedAccount.current = activeAccountId
+    window.moho?.setActiveAccount?.(activeAccountId)
+  }
+
   // Which Kick channels are actually being watched, told to the daemon as it
   // changes. Kick counts watch time from an authenticated subscription and
   // only this side knows what is on screen - see lib/kickwatch.ts for why it
   // is exactly the open conversation plus anything playing video, and nothing
   // more.
+  const linkUp = useChat((s) => s.linkUp)
   const watchedRef = useRef<string[]>([])
   useEffect(() => {
     if (!booted) return
@@ -207,6 +219,56 @@ export default function App(): JSX.Element {
       void window.moho.rpc('setKickWatching', { bufferId, watching: true }).catch(() => {})
     }
   }, [booted, allBuffers, accounts, activeBufferId, activePanel, onPage, peeking, watching])
+
+  // Tell the daemon which on-demand Kick/Twitch channel this window is
+  // currently showing (and separately which one its stream player is playing)
+  // so channels connect on demand and go idle an hour after nobody holds them.
+  const shownChannelRef = useRef('')
+  useEffect(() => {
+    if (!booted || !linkUp) return
+    const shownId = activePanel === '' && !onPage && !peeking ? activeBufferId : ''
+    const shownBuf = allBuffers.find((b) => b.id === shownId)
+    const next =
+      shownBuf &&
+      shownBuf.kind === 'channel' &&
+      (shownBuf.accountId.startsWith('kick:') || shownBuf.accountId.startsWith('twitch:'))
+        ? shownBuf.id
+        : ''
+    if (next === shownChannelRef.current) return
+    shownChannelRef.current = next
+    void window.moho.rpc('setChannelViewing', { viewerId: 'main', bufferIds: next ? [next] : [] }).catch(() => {})
+  }, [booted, linkUp, allBuffers, activeBufferId, activePanel, onPage, peeking])
+
+  const streamChannelRef = useRef('')
+  useEffect(() => {
+    if (!booted || !linkUp) return
+    const watchId = watching?.bufferId ?? ''
+    const watchBuf = allBuffers.find((b) => b.id === watchId)
+    const next =
+      watchBuf &&
+      watchBuf.kind === 'channel' &&
+      (watchBuf.accountId.startsWith('kick:') || watchBuf.accountId.startsWith('twitch:'))
+        ? watchBuf.id
+        : ''
+    if (next === streamChannelRef.current) return
+    streamChannelRef.current = next
+    void window.moho
+      .rpc('setChannelViewing', { viewerId: 'stream:main', bufferIds: next ? [next] : [] })
+      .catch(() => {})
+  }, [booted, linkUp, allBuffers, watching])
+
+  // Re-assert on daemon reconnect so the daemon never loses track of what is open.
+  useEffect(() => {
+    if (!booted || !linkUp) return
+    if (shownChannelRef.current) {
+      void window.moho.rpc('setChannelViewing', { viewerId: 'main', bufferIds: [shownChannelRef.current] }).catch(() => {})
+    }
+    if (streamChannelRef.current) {
+      void window.moho
+        .rpc('setChannelViewing', { viewerId: 'stream:main', bufferIds: [streamChannelRef.current] })
+        .catch(() => {})
+    }
+  }, [booted, linkUp])
 
   const openThread = useChat((s) => s.openThread)
 
@@ -267,6 +329,7 @@ export default function App(): JSX.Element {
           </>
         )}
 
+        <RouteAccount.Provider value={buffer ? buffer.accountId : undefined}>
         <div className="main-column">
           <div className="main-header">
             {/* Not while a pane has folded the list for itself: there is nothing for it to fold. */}
@@ -383,6 +446,7 @@ export default function App(): JSX.Element {
             </div>
           </>
         )}
+        </RouteAccount.Provider>
       </div>
 
       {/* Over everything: an answer to something just asked. */}
@@ -432,6 +496,7 @@ export default function App(): JSX.Element {
       <SignalGroupCallPanel />
       <Toasts />
       <QuickSwitcher />
+      <DeepLinkAccountModal />
       <EditMenu />
       <PictureMenu />
     </div>

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from './Icon'
-import { useMediaUrl } from '../lib/route'
+import { RouteAccount, useMediaUrl } from '../lib/route'
 import { useStore } from '../state/hooks'
 import type { Attachment } from '../../../shared/wire'
 import { reduceLevels } from '../lib/waveform'
@@ -70,6 +70,7 @@ export function VoiceMessage({ attachment }: { attachment: Attachment }): JSX.El
   const asked = useRef(false)
 
   const media = useMediaUrl()
+  const account = useContext(RouteAccount)
   const src = media(attachment.path || attachment.url || '')
   // The sender's figure where there is one. An audio element only knows the
   // length once it has enough of the file to say, which is after the fetch
@@ -135,7 +136,7 @@ export function VoiceMessage({ attachment }: { attachment: Attachment }): JSX.El
     if (saving) return
     setSaving(true)
     void window.moho
-      .downloadMedia(attachment.url || attachment.path || '', attachment.filename || 'voice-message.ogg')
+      .downloadMedia(attachment.url || attachment.path || '', attachment.filename || 'voice-message.ogg', account)
       .then((res) =>
         store.toast(res.error ? 'error' : 'info', res.error ? `Couldn't save: ${res.error}` : `Saved to ${res.path}`)
       )

@@ -1,20 +1,42 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Modal } from './Modal'
 import { Icon } from './Icon'
 import { Switch, SwitchRow } from './Switch'
 import { ConfirmButton } from './ConfirmButton'
 import { useStore } from '../state/hooks'
-import { resolveMediaUrl } from '../lib/util'
+import { RouteAccount, accountOfBuffer, useMediaUrl } from '../lib/route'
+import {
+  canTogglePermission,
+  isChallengeBlock,
+  reorderBucketPositions,
+  reorderCategoryPositions,
+  reorderEditableRoles,
+  visibleDiscordTabs,
+  type ChallengeBlock
+} from '../lib/discordsettings'
+
+/** Whose server this is, for the words that name the service: the same window serves Stoat, Fluxer and Discord. */
+function serviceKind(groupId: string): 'discord' | 'fluxer' | 'stoat' {
+  return groupId.startsWith('discord:') ? 'discord' : groupId.startsWith('fluxer:') ? 'fluxer' : 'stoat'
+}
+
+function serviceName(groupId: string): string {
+  const k = serviceKind(groupId)
+  return k === 'discord' ? 'Discord' : k === 'fluxer' ? 'Fluxer' : 'Stoat'
+}
+
+/**
+ * Any conversation in the server as it is called now, for the two calls that act through one. Looked up when it is
+ * needed and never kept: renaming a channel or the server gives its conversations other ids.
+ */
+function conversationIn(store: ReturnType<typeof useStore>, groupId: string): string | undefined {
+  return store.getSnapshot().buffers.find((b) => b.groupId === groupId)?.id
+}
 
 /**
  * Asks the daemon; or, in a window the screenshot harness started, takes the answer it left in `__rpcFixture`, since
- * the harness has no Stoat to ask.
+ * the harness has no service account to ask.
  */
-/** Whose server this is, for the words that name the service: the same window serves Stoat's servers and Fluxer's communities. */
-function serviceName(bufferId: string): string {
-  return bufferId.startsWith('fluxer:') ? 'Fluxer' : 'Stoat'
-}
-
 function ask<T>(method: string, params: Record<string, unknown>): Promise<T> {
   const w = window as unknown as { __mohoShots?: unknown; __rpcFixture?: Record<string, (p: Record<string, unknown>) => unknown> }
   const stub = w.__mohoShots ? w.__rpcFixture?.[method] : undefined
@@ -42,8 +64,10 @@ interface Channel {
   name: string
   description: string
   voice: boolean
+  channelType?: number
   nsfw: boolean
   slowmode: number
+  position?: number
   category: string | null
   roles: ({ roleId: string } & Override)[]
   default: Override
@@ -54,6 +78,10 @@ interface Role extends Override {
   colour?: string | null
   hoist: boolean
   rank: number
+  position?: number
+  managed?: boolean
+  editable?: boolean
+  deletable?: boolean
 }
 interface Overview {
   serverId: string
@@ -61,7 +89,24 @@ interface Overview {
   description: string
   iconUrl?: string | null
   ownNick?: string
-  can: { owner: boolean; server: boolean; channels: boolean; roles: boolean; permissions: boolean; webhooks: boolean; audit: boolean; nickname?: boolean; emojis?: boolean; manageEmojis?: boolean }
+  can: {
+    owner: boolean
+    server: boolean
+    channels: boolean
+    roles: boolean
+    permissions: boolean
+    webhooks: boolean
+    audit: boolean
+    bans?: boolean
+    invites?: boolean
+    revokeInvites?: boolean
+    allPermissions?: boolean
+    nickname?: boolean
+    emojis?: boolean
+    manageEmojis?: boolean
+  }
+  ownPermissions?: string[]
+  canEditEveryone?: boolean
   categories: Category[]
   channels: Channel[]
   roles: Role[]
@@ -121,15 +166,25 @@ const SLOWMODES: [number, string][] = [
  * Read from the daemon each time it is opened and after every change, so what is shown is what Stoat holds. What the
  * account may not change is not offered; Stoat checks again and refuses in words if it was wrong about that.
  */
-export function StoatServerSettings({ bufferId, onClose }: { bufferId: string; onClose: () => void }): JSX.Element {
+export function StoatServerSettings({ groupId, onClose }: { groupId: string; onClose: () => void }): JSX.Element {
   const store = useStore()
+  const kind = serviceKind(groupId)
+  const discord = kind === 'discord'
+  const fluxer = kind === 'fluxer'
+  const rpcMethod = discord ? 'discordManage' : 'stoatManage'
   const [server, setServer] = useState<Overview | null>(null)
+  const [blocked, setBlocked] = useState<ChallengeBlock | null>(null)
   const [tab, setTab] = useState<Tab>('overview')
   const [busy, setBusy] = useState(false)
 
   const reload = useCallback(async () => {
-    setServer(await ask<Overview>('stoatManage', { bufferId, action: 'overview' }))
-  }, [bufferId])
+    const res = await ask<Overview | ChallengeBlock>(rpcMethod, { groupId, action: 'overview' })
+    if (isChallengeBlock(res)) {
+      setBlocked(res)
+      return
+    }
+    setServer(res)
+  }, [groupId, rpcMethod])
   useEffect(() => {
     void reload().catch((e: Error) => {
       store.toast('error', e.message)
@@ -138,12 +193,16 @@ export function StoatServerSettings({ bufferId, onClose }: { bufferId: string; o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reload])
 
-  /** One change, then the server read again; the error is Stoat's own. */
+  /** One change, then the server read again; on a refusal or captcha/two-factor challenge, stop without retrying. */
   const act: Act = useCallback(
     async <T,>(action: string, extra: Record<string, unknown> = {}): Promise<T | undefined> => {
       setBusy(true)
       try {
-        const done = await ask<T>('stoatManage', { bufferId, action, ...extra })
+        const done = await ask<T | ChallengeBlock>(rpcMethod, { groupId, action, ...extra })
+        if (isChallengeBlock(done)) {
+          setBlocked(done)
+          return undefined
+        }
         if (action !== 'webhooks' && action !== 'auditLog' && action !== 'invites' && action !== 'bans' && action !== 'emojis') await reload()
         return done
       } catch (e) {
@@ -153,56 +212,88 @@ export function StoatServerSettings({ bufferId, onClose }: { bufferId: string; o
         setBusy(false)
       }
     },
-    [bufferId, reload, store]
+    [groupId, reload, rpcMethod, store]
+  )
+
+  const challengeBanner = blocked && (
+    <div className="notice-banner" role="alert">
+      <Icon name="warning" size={18} />
+      <span className="notice-banner-text">{blocked.message}</span>
+      <button type="button" className="button small" onClick={() => void window.moho.openExternal(blocked.url)}>
+        Open discord.com
+      </button>
+      {server && (
+        <button type="button" className="button subtle small" onClick={() => setBlocked(null)}>
+          Dismiss
+        </button>
+      )}
+    </div>
   )
 
   if (!server) {
     return (
       <Modal title="Server" icon="dns" onClose={onClose} className="steam-group stoat-server">
-        <p className="small muted">
-          <span className="spinner" /> Asking {serviceName(bufferId)}…
-        </p>
+        {challengeBanner ?? (
+          <p className="small muted">
+            <span className="spinner" /> Asking {serviceName(groupId)}…
+          </p>
+        )}
       </Modal>
     )
   }
-  const tabs: [Tab, string][] = [
-    ['overview', 'Overview'],
-    ['channels', 'Channels'],
-    ['roles', 'Roles'],
-    ...(bufferId.startsWith('fluxer:') ? ([['emojis', 'Emoji'], ['invites', 'Invites'], ['bans', 'Bans']] as [Tab, string][]) : []),
-    ['webhooks', 'Webhooks'],
-    ['audit', 'Audit log']
-  ]
+  const tabs: [Tab, string][] = discord
+    ? visibleDiscordTabs(server.can)
+    : ([
+        ['overview', 'Overview'],
+        ['channels', 'Channels'],
+        ['roles', 'Roles'],
+        ...(fluxer ? ([['emojis', 'Emoji'], ['invites', 'Invites'], ['bans', 'Bans']] as [Tab, string][]) : []),
+        ['webhooks', 'Webhooks'],
+        ...(server.can.audit ? ([['audit', 'Audit log']] as [Tab, string][]) : [])
+      ] as [Tab, string][])
+  const activeTab: Tab | undefined = tabs.some(([id]) => id === tab) ? tab : tabs[0]?.[0]
   return (
     <Modal title={server.name || 'Server'} icon="dns" onClose={onClose} className="steam-group stoat-server">
-      <div className="room-settings-tabs" role="tablist">
-        {tabs
-          .filter(([id]) => id !== 'audit' || server.can.audit)
-          .map(([id, label]) => (
-            <button key={id} type="button" role="tab" aria-selected={tab === id} className={`room-settings-tab${tab === id ? ' active' : ''}`} onClick={() => setTab(id)}>
-              {label}
-            </button>
-          ))}
-      </div>
-      <div className="room-settings-body steam-group-body">
-        {tab === 'overview' && <Overview server={server} busy={busy} act={act} fluxer={bufferId.startsWith('fluxer:')} />}
-        {tab === 'overview' && bufferId.startsWith('fluxer:') && server.can.owner && <DeleteCommunity bufferId={bufferId} server={server} onDone={onClose} />}
-        {tab === 'emojis' && <Emojis server={server} busy={busy} act={act} />}
-        {tab === 'invites' && <Invites bufferId={bufferId} server={server} busy={busy} act={act} />}
-        {tab === 'bans' && <Bans bufferId={bufferId} act={act} />}
-        {tab === 'channels' && <Channels server={server} busy={busy} act={act} />}
-        {tab === 'roles' && <Roles server={server} busy={busy} act={act} fluxer={bufferId.startsWith('fluxer:')} />}
-        {tab === 'webhooks' && <Webhooks server={server} busy={busy} act={act} />}
-        {tab === 'audit' && <Audit act={act} />}
-      </div>
+      <RouteAccount.Provider value={accountOfBuffer(groupId)}>
+        {challengeBanner}
+        {tabs.length === 0 ? (
+          <div className="room-settings-body steam-group-body">
+            <p className="small muted">Your roles in this server do not allow changing server settings.</p>
+          </div>
+        ) : (
+          <>
+            <div className="room-settings-tabs" role="tablist">
+              {tabs.map(([id, label]) => (
+                <button key={id} type="button" role="tab" aria-selected={activeTab === id} className={`room-settings-tab${activeTab === id ? ' active' : ''}`} onClick={() => setTab(id)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="room-settings-body steam-group-body">
+              {activeTab === 'overview' && <Overview server={server} busy={busy} act={act} fluxer={fluxer} discord={discord} />}
+              {activeTab === 'overview' && fluxer && server.can.owner && <DeleteCommunity groupId={groupId} server={server} onDone={onClose} />}
+              {activeTab === 'emojis' && <Emojis server={server} busy={busy} act={act} />}
+              {activeTab === 'invites' && <Invites groupId={groupId} server={server} busy={busy} act={act} discord={discord} />}
+              {activeTab === 'bans' && <Bans groupId={groupId} act={act} discord={discord} />}
+              {activeTab === 'channels' && <Channels server={server} busy={busy} act={act} discord={discord} />}
+              {activeTab === 'roles' && <Roles server={server} busy={busy} act={act} fluxer={fluxer} discord={discord} />}
+              {activeTab === 'webhooks' && <Webhooks server={server} busy={busy} act={act} />}
+              {activeTab === 'audit' && <Audit act={act} />}
+            </div>
+          </>
+        )}
+      </RouteAccount.Provider>
     </Modal>
   )
 }
 
-function Overview({ server, busy, act, fluxer }: { server: Overview; busy: boolean; act: Act; fluxer: boolean }): JSX.Element {
+function Overview({ server, busy, act, fluxer, discord }: { server: Overview; busy: boolean; act: Act; fluxer: boolean; discord: boolean }): JSX.Element {
+  const media = useMediaUrl()
   const [name, setName] = useState(server.name)
   const [description, setDescription] = useState(server.description)
   const [nick, setNick] = useState(server.ownNick ?? '')
+  useEffect(() => setName(server.name), [server.name])
+  useEffect(() => setDescription(server.description), [server.description])
   useEffect(() => setNick(server.ownNick ?? ''), [server.ownNick])
   const may = server.can.server
   const mayNick = !!(server.can.nickname || server.can.owner)
@@ -211,7 +302,7 @@ function Overview({ server, busy, act, fluxer }: { server: Overview; busy: boole
       <div className="field">
         <span className="small muted">Picture</span>
         <div className="field-row steam-group-row">
-          {server.iconUrl ? <img className="account-avatar" src={resolveMediaUrl(server.iconUrl)} alt="" /> : <Icon name="dns" size={18} />}
+          {server.iconUrl ? <img className="account-avatar" src={media(server.iconUrl)} alt="" /> : <Icon name="dns" size={18} />}
           <span className="grow small muted">{may ? 'Shown on the rail.' : `Only those who may manage the ${fluxer ? 'community' : 'server'} can change it.`}</span>
           <button type="button" className="button subtle small" disabled={!may || busy} onClick={() => void window.moho.pickFile(['jpg', 'jpeg', 'png', 'gif', 'webp']).then((path) => path && void act('editServer', { icon: path }))}>
             Change picture
@@ -226,8 +317,8 @@ function Overview({ server, busy, act, fluxer }: { server: Overview; busy: boole
       <div className="field">
         <span className="small muted">Name</span>
         <div className="field-row">
-          <input className="text-field" value={name} disabled={!may || busy} onChange={(e) => setName(e.target.value)} />
-          <button type="button" className="button" disabled={!may || busy || !name.trim() || name === server.name} onClick={() => void act('editServer', { name })}>
+          <input className="text-field" value={name} maxLength={discord ? 100 : undefined} disabled={!may || busy} onChange={(e) => setName(e.target.value)} />
+          <button type="button" className="button" disabled={!may || busy || !name.trim() || (discord && name.trim().length < 2) || name === server.name} onClick={() => void act('editServer', { name })}>
             Save
           </button>
         </div>
@@ -251,7 +342,7 @@ function Overview({ server, busy, act, fluxer }: { server: Overview; busy: boole
       )}
       {!fluxer && <div className="field">
         <span className="small muted">Description</span>
-        <textarea className="text-field" rows={3} value={description} disabled={!may || busy} onChange={(e) => setDescription(e.target.value)} />
+        <textarea className="text-field" rows={3} maxLength={discord ? 300 : undefined} value={description} disabled={!may || busy} onChange={(e) => setDescription(e.target.value)} />
         <div className="field-row">
           <button type="button" className="button" disabled={!may || busy || description === server.description} onClick={() => void act('editServer', { description })}>
             Save
@@ -280,7 +371,9 @@ function PermissionEditor({
   onChange,
   channel,
   onlyAllow,
-  disabled
+  disabled,
+  canAll,
+  ownPermissions
 }: {
   permissions: Permission[]
   value: Override
@@ -288,6 +381,8 @@ function PermissionEditor({
   channel: boolean
   onlyAllow?: boolean
   disabled?: boolean
+  canAll?: boolean
+  ownPermissions?: string[]
 }): JSX.Element {
   const shown = permissions.filter((p) => !channel || p.channel)
   const groups = [...new Set(shown.map((p) => p.group))]
@@ -305,23 +400,26 @@ function PermissionEditor({
           <span className="small muted">{g}</span>
           {shown
             .filter((p) => p.group === g)
-            .map((p) => (
-              <div key={p.key} className="field-row steam-group-row">
-                <span className="grow ellipsis">{p.label}</span>
-                <select className="text-field small" aria-label={p.label} disabled={disabled} value={stanceOf(value, p.key)} onChange={(e) => set(p.key, e.target.value as Stance)}>
-                  <option value="inherit">{onlyAllow ? 'No' : 'Inherit'}</option>
-                  <option value="allow">Allow</option>
-                  {!onlyAllow && <option value="deny">Deny</option>}
-                </select>
-              </div>
-            ))}
+            .map((p) => {
+              const rowDisabled = disabled || !canTogglePermission(canAll, ownPermissions, p.key)
+              return (
+                <div key={p.key} className="field-row steam-group-row">
+                  <span className="grow ellipsis">{p.label}</span>
+                  <select className="text-field small" aria-label={p.label} disabled={rowDisabled} value={stanceOf(value, p.key)} onChange={(e) => set(p.key, e.target.value as Stance)}>
+                    <option value="inherit">{onlyAllow ? 'No' : 'Inherit'}</option>
+                    <option value="allow">Allow</option>
+                    {!onlyAllow && <option value="deny">Deny</option>}
+                  </select>
+                </div>
+              )
+            })}
         </div>
       ))}
     </div>
   )
 }
 
-function Channels({ server, busy, act }: { server: Overview; busy: boolean; act: Act }): JSX.Element {
+function Channels({ server, busy, act, discord }: { server: Overview; busy: boolean; act: Act; discord: boolean }): JSX.Element {
   const [open, setOpen] = useState<{ id: string; what: 'edit' | 'permissions' } | null>(null)
   const [fresh, setFresh] = useState('')
   const [voice, setVoice] = useState(false)
@@ -353,41 +451,59 @@ function Channels({ server, busy, act }: { server: Overview; busy: boolean; act:
         <div key={s.id ?? 'none'} className="field">
           <div className="field-row steam-group-row">
             <span className="grow small muted">{s.title}</span>
-            {may && s.id && <HeadingTools category={server.categories.find((c) => c.id === s.id)!} categories={server.categories} write={write} busy={busy} />}
+            {may && s.id && <HeadingTools category={server.categories.find((c) => c.id === s.id)!} categories={server.categories} write={write} act={act} discord={discord} busy={busy} who={server.can.permissions} />}
           </div>
           {s.channels.map((c) => {
             const category = server.categories.find((x) => x.id === c.category)
+            const upPos = discord ? reorderBucketPositions(s.channels, c.id, -1, s.id) : null
+            const downPos = discord ? reorderBucketPositions(s.channels, c.id, 1, s.id) : null
             return (
               <div key={c.id} className="steam-group-person">
                 <div className="field-row steam-group-row">
                   <Icon name={c.voice ? 'volume_up' : 'tag'} size={16} />
                   <span className="grow ellipsis">{c.name}</span>
                   {c.nsfw && <span className="small muted">18+</span>}
-                  {c.slowmode > 0 && <span className="small muted">slow {SLOWMODES.find(([s]) => s === c.slowmode)?.[1] ?? `${c.slowmode}s`}</span>}
-                  {may && category && (
-                    <>
-                      <button type="button" className="button subtle small" aria-label={`Move ${c.name} up`} disabled={busy} onClick={() => write(shifted(category, c.id, -1))}>
-                        ↑
-                      </button>
-                      <button type="button" className="button subtle small" aria-label={`Move ${c.name} down`} disabled={busy} onClick={() => write(shifted(category, c.id, 1))}>
-                        ↓
-                      </button>
-                    </>
+                  {c.slowmode > 0 && <span className="small muted">slow {SLOWMODES.find(([sec]) => sec === c.slowmode)?.[1] ?? `${c.slowmode}s`}</span>}
+                  {(may || server.can.permissions) && (
+                    <Tools who={server.can.permissions}>
+                      {may && (discord || category) && (
+                        <>
+                          <button
+                            type="button"
+                            className="button subtle small tool-up"
+                            aria-label={`Move ${c.name} up`}
+                            disabled={busy || (discord && !upPos)}
+                            onClick={() => (discord ? upPos && void act('reorderChannels', { positions: upPos }) : category && write(shifted(category, c.id, -1)))}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            className="button subtle small tool-down"
+                            aria-label={`Move ${c.name} down`}
+                            disabled={busy || (discord && !downPos)}
+                            onClick={() => (discord ? downPos && void act('reorderChannels', { positions: downPos }) : category && write(shifted(category, c.id, 1)))}
+                          >
+                            ↓
+                          </button>
+                        </>
+                      )}
+                      {may && (
+                        <button type="button" className="button subtle small tool-edit" onClick={() => setOpen(open?.id === c.id && open.what === 'edit' ? null : { id: c.id, what: 'edit' })}>
+                          Edit
+                        </button>
+                      )}
+                      {server.can.permissions && (
+                        <button type="button" className="button subtle small tool-who" onClick={() => setOpen(open?.id === c.id && open.what === 'permissions' ? null : { id: c.id, what: 'permissions' })}>
+                          Who may
+                        </button>
+                      )}
+                      {may && <span className="tool-delete"><ConfirmButton label="Delete" question={`Delete ${c.name} and what was said in it?`} confirmLabel="Delete" danger onConfirm={() => void act('deleteChannel', { channelId: c.id })} /></span>}
+                    </Tools>
                   )}
-                  {may && (
-                    <button type="button" className="button subtle small" onClick={() => setOpen(open?.id === c.id && open.what === 'edit' ? null : { id: c.id, what: 'edit' })}>
-                      Edit
-                    </button>
-                  )}
-                  {server.can.permissions && (
-                    <button type="button" className="button subtle small" onClick={() => setOpen(open?.id === c.id && open.what === 'permissions' ? null : { id: c.id, what: 'permissions' })}>
-                      Who may
-                    </button>
-                  )}
-                  {may && <ConfirmButton label="Delete" question={`Delete ${c.name} and what was said in it?`} confirmLabel="Delete" danger onConfirm={() => void act('deleteChannel', { channelId: c.id })} />}
                 </div>
-                {open?.id === c.id && open.what === 'edit' && <ChannelEdit channel={c} categories={server.categories} busy={busy} act={act} onMove={(to) => write(moved(c.id, to))} />}
-                {open?.id === c.id && open.what === 'permissions' && <ChannelPermissions channel={c} server={server} busy={busy} act={act} />}
+                {open?.id === c.id && open.what === 'edit' && <ChannelEdit channel={c} categories={server.categories} busy={busy} act={act} discord={discord} onMove={(to) => write(moved(c.id, to))} />}
+                {open?.id === c.id && open.what === 'permissions' && <ChannelPermissions channel={c} server={server} busy={busy} act={act} discord={discord} />}
               </div>
             )
           })}
@@ -396,21 +512,25 @@ function Channels({ server, busy, act }: { server: Overview; busy: boolean; act:
       {may && (
         <>
           <div className="field-row">
-            <input className="text-field" placeholder="A new channel" value={fresh} onChange={(e) => setFresh(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && fresh.trim() && void act('createChannel', { name: fresh, voice }).then(() => setFresh(''))} />
-            <button type="button" className="button" disabled={busy || !fresh.trim()} onClick={() => void act('createChannel', { name: fresh, voice }).then(() => setFresh(''))}>
+            <input className="text-field" placeholder="A new channel" maxLength={discord ? 100 : undefined} value={fresh} onChange={(e) => setFresh(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && fresh.trim() && void act('createChannel', { name: fresh, voice }).then((ok) => ok && setFresh(''))} />
+            <button type="button" className="button" disabled={busy || !fresh.trim()} onClick={() => void act('createChannel', { name: fresh, voice }).then((ok) => ok && setFresh(''))}>
               Add channel
             </button>
           </div>
           <SwitchRow title="A voice channel" description="People in it can talk, as well as write" checked={voice} onChange={setVoice} />
           <div className="field-row">
-            <input className="text-field" placeholder="A new heading" maxLength={32} value={heading} onChange={(e) => setHeading(e.target.value)} />
+            <input className="text-field" placeholder="A new heading" maxLength={discord ? 100 : 32} value={heading} onChange={(e) => setHeading(e.target.value)} />
             <button
               type="button"
               className="button"
               disabled={busy || !heading.trim()}
               onClick={() => {
-                write([...server.categories, { id: Math.random().toString(36).slice(2, 10).toUpperCase(), title: heading.trim(), channels: [] }])
-                setHeading('')
+                if (discord) {
+                  void act('createCategory', { title: heading.trim() }).then((ok) => ok && setHeading(''))
+                } else {
+                  write([...server.categories, { id: Math.random().toString(36).slice(2, 10).toUpperCase(), title: heading.trim(), channels: [] }])
+                  setHeading('')
+                }
               }}
             >
               Add heading
@@ -422,8 +542,17 @@ function Channels({ server, busy, act }: { server: Overview; busy: boolean; act:
   )
 }
 
+/**
+ * A row's buttons, each kind in a column of its own: up, down, Edit or Rename, Who may, Delete or Remove. The columns
+ * are the same width in every row, so they stand under each other whatever the row is called and whichever of them it
+ * has. `who` is whether the page has the Who may column at all.
+ */
+function Tools({ who, children }: { who?: boolean; children: ReactNode }): JSX.Element {
+  return <span className={who ? 'server-tools with-who' : 'server-tools'}>{children}</span>
+}
+
 /** Renaming a heading, moving it, and taking it away (its channels stay, under no heading). */
-function HeadingTools({ category, categories, write, busy }: { category: Category; categories: Category[]; write: (next: Category[]) => void; busy: boolean }): JSX.Element {
+function HeadingTools({ category, categories, write, act, discord, busy, who }: { category: Category; categories: Category[]; write: (next: Category[]) => void; act: Act; discord: boolean; busy: boolean; who: boolean }): JSX.Element {
   const [name, setName] = useState<string | null>(null)
   const at = categories.findIndex((c) => c.id === category.id)
   const swap = (by: number): Category[] => {
@@ -434,13 +563,17 @@ function HeadingTools({ category, categories, write, busy }: { category: Categor
   if (name !== null) {
     return (
       <>
-        <input className="text-field small" autoFocus maxLength={32} value={name} onChange={(e) => setName(e.target.value)} />
+        <input className="text-field small" autoFocus maxLength={discord ? 100 : 32} value={name} onChange={(e) => setName(e.target.value)} />
         <button
           type="button"
           className="button small"
           disabled={busy || !name.trim()}
           onClick={() => {
-            write(categories.map((c) => (c.id === category.id ? { ...c, title: name.trim() } : c)))
+            if (discord) {
+              void act('renameCategory', { categoryId: category.id, title: name.trim() })
+            } else {
+              write(categories.map((c) => (c.id === category.id ? { ...c, title: name.trim() } : c)))
+            }
             setName(null)
           }}
         >
@@ -453,45 +586,99 @@ function HeadingTools({ category, categories, write, busy }: { category: Categor
     )
   }
   return (
-    <>
-      <button type="button" className="button subtle small" aria-label={`Move ${category.title} up`} disabled={busy || at === 0} onClick={() => write(swap(-1))}>
+    <Tools who={who}>
+      <button
+        type="button"
+        className="button subtle small tool-up"
+        aria-label={`Move ${category.title} up`}
+        disabled={busy || at === 0}
+        onClick={() => {
+          if (discord) {
+            const positions = reorderCategoryPositions(categories, category.id, -1)
+            if (positions) void act('reorderChannels', { positions })
+          } else {
+            write(swap(-1))
+          }
+        }}
+      >
         ↑
       </button>
-      <button type="button" className="button subtle small" aria-label={`Move ${category.title} down`} disabled={busy || at === categories.length - 1} onClick={() => write(swap(1))}>
+      <button
+        type="button"
+        className="button subtle small tool-down"
+        aria-label={`Move ${category.title} down`}
+        disabled={busy || at === categories.length - 1}
+        onClick={() => {
+          if (discord) {
+            const positions = reorderCategoryPositions(categories, category.id, 1)
+            if (positions) void act('reorderChannels', { positions })
+          } else {
+            write(swap(1))
+          }
+        }}
+      >
         ↓
       </button>
-      <button type="button" className="button subtle small" onClick={() => setName(category.title)}>
+      <button type="button" className="button subtle small tool-edit" onClick={() => setName(category.title)}>
         Rename
       </button>
-      <ConfirmButton label="Remove" question={`Remove the heading ${category.title}? Its channels stay.`} confirmLabel="Remove" danger onConfirm={() => write(categories.filter((c) => c.id !== category.id))} />
-    </>
+      <span className="tool-delete">
+        <ConfirmButton
+          label="Remove"
+          question={`Remove the heading ${category.title}? Its channels stay.`}
+          confirmLabel="Remove"
+          danger
+          onConfirm={() => {
+            if (discord) {
+              void act('deleteCategory', { categoryId: category.id })
+            } else {
+              write(categories.filter((c) => c.id !== category.id))
+            }
+          }}
+        />
+      </span>
+    </Tools>
   )
 }
 
-function ChannelEdit({ channel, categories, busy, act, onMove }: { channel: Channel; categories: Category[]; busy: boolean; act: Act; onMove: (to: string | null) => void }): JSX.Element {
+function ChannelEdit({ channel, categories, busy, act, discord, onMove }: { channel: Channel; categories: Category[]; busy: boolean; act: Act; discord: boolean; onMove: (to: string | null) => void }): JSX.Element {
   const [name, setName] = useState(channel.name)
   const [description, setDescription] = useState(channel.description)
   const [nsfw, setNsfw] = useState(channel.nsfw)
   const [slowmode, setSlowmode] = useState(channel.slowmode)
   // Where it goes is saved with the rest: moving it at once redrew it under its new heading and lost what was typed.
   const [under, setUnder] = useState(channel.category ?? '')
-  const edited = name !== channel.name || description !== channel.description || nsfw !== channel.nsfw || slowmode !== channel.slowmode
+  const showTopic = !discord || channel.channelType !== 2
+  const showSlowmode = discord || !channel.voice
+  const edited = name !== channel.name || (showTopic && description !== channel.description) || nsfw !== channel.nsfw || (showSlowmode && slowmode !== channel.slowmode)
   const moved = under !== (channel.category ?? '')
   const changed = edited || moved
   const save = async (): Promise<void> => {
+    if (discord) {
+      // One single PATCH /channels/{id} carries name, topic, nsfw, slowmode and parent_id together.
+      const extra: Record<string, unknown> = { channelId: channel.id }
+      if (name !== channel.name) extra.name = name
+      if (showTopic && description !== channel.description) extra.description = description
+      if (nsfw !== channel.nsfw) extra.nsfw = nsfw
+      if (slowmode !== channel.slowmode) extra.slowmode = slowmode
+      if (moved) extra.categoryId = under || null
+      await act('editChannel', extra)
+      return
+    }
     if (edited) await act('editChannel', { channelId: channel.id, name, description, nsfw, slowmode: channel.voice ? undefined : slowmode })
     if (moved) onMove(under || null)
   }
+  const slowOptions: [number, string][] = SLOWMODES.some(([s]) => s === slowmode) ? SLOWMODES : [...SLOWMODES, [slowmode, `${slowmode} seconds`]]
   return (
     <div className="steam-group-perms">
-      <input className="text-field" aria-label="Name" value={name} disabled={busy} onChange={(e) => setName(e.target.value)} />
-      <input className="text-field" aria-label="Topic" placeholder="Topic" value={description} disabled={busy} onChange={(e) => setDescription(e.target.value)} />
+      <input className="text-field" aria-label="Name" maxLength={discord ? 100 : undefined} value={name} disabled={busy} onChange={(e) => setName(e.target.value)} />
+      {showTopic && <input className="text-field" aria-label="Topic" placeholder="Topic" value={description} disabled={busy} onChange={(e) => setDescription(e.target.value)} />}
       <SwitchRow title="Age-restricted" description="Asks people to confirm they are of age before they look" checked={nsfw} onChange={setNsfw} />
-      {!channel.voice && (
+      {showSlowmode && (
         <div className="field-row steam-group-row">
           <span className="grow">Slowmode</span>
           <select className="text-field small" aria-label="Slowmode" value={slowmode} onChange={(e) => setSlowmode(Number(e.target.value))}>
-            {SLOWMODES.map(([s, label]) => (
+            {slowOptions.map(([s, label]) => (
               <option key={s} value={s}>
                 {label}
               </option>
@@ -527,7 +714,7 @@ function ChannelEdit({ channel, categories, busy, act, onMove }: { channel: Chan
 }
 
 /** Who may do what in one channel: everybody's default, and each role's. */
-function ChannelPermissions({ channel, server, busy, act }: { channel: Channel; server: Overview; busy: boolean; act: Act }): JSX.Element {
+function ChannelPermissions({ channel, server, busy, act, discord }: { channel: Channel; server: Overview; busy: boolean; act: Act; discord: boolean }): JSX.Element {
   const [who, setWho] = useState('')
   const held = who === '' ? channel.default : (channel.roles.find((r) => r.roleId === who) ?? { allow: [], deny: [] })
   const [value, setValue] = useState<Override>({ allow: held.allow, deny: held.deny })
@@ -545,7 +732,15 @@ function ChannelPermissions({ channel, server, busy, act }: { channel: Channel; 
           ))}
         </select>
       </div>
-      <PermissionEditor permissions={server.permissions} value={value} onChange={setValue} channel disabled={busy} />
+      <PermissionEditor
+        permissions={server.permissions}
+        value={value}
+        onChange={setValue}
+        channel
+        disabled={busy}
+        canAll={discord ? server.can.allPermissions : true}
+        ownPermissions={discord ? server.ownPermissions : undefined}
+      />
       <div className="field-row">
         <button type="button" className="button" disabled={busy} onClick={() => void act('setChannelPermissions', { channelId: channel.id, roleId: who, allow: value.allow, deny: value.deny })}>
           Save
@@ -555,7 +750,7 @@ function ChannelPermissions({ channel, server, busy, act }: { channel: Channel; 
   )
 }
 
-function Roles({ server, busy, act, fluxer }: { server: Overview; busy: boolean; act: Act; fluxer: boolean }): JSX.Element {
+function Roles({ server, busy, act, fluxer, discord }: { server: Overview; busy: boolean; act: Act; fluxer: boolean; discord: boolean }): JSX.Element {
   const [open, setOpen] = useState<string | null>(null)
   const [fresh, setFresh] = useState('')
   const may = server.can.roles
@@ -568,6 +763,7 @@ function Roles({ server, busy, act, fluxer }: { server: Overview; busy: boolean;
     ;[list[at], list[to]] = [list[to], list[at]]
     return list
   }
+  const canEditEveryone = server.can.permissions && (!discord || server.canEditEveryone !== false)
   return (
     <>
       <p className="small muted">The most powerful role is first. A role can only be given, changed or moved by someone with a role above it.</p>
@@ -575,44 +771,68 @@ function Roles({ server, busy, act, fluxer }: { server: Overview; busy: boolean;
         <div className="field-row steam-group-row">
           <Icon name="groups" size={16} />
           <span className="grow ellipsis">Everybody</span>
-          {server.can.permissions && (
+          {canEditEveryone && (
             <button type="button" className="button subtle small" onClick={() => setOpen(open === '' ? null : '')}>
               What everybody may do
             </button>
           )}
         </div>
-        {open === '' && <RoleEditor server={server} role={null} busy={busy} act={act} fluxer={fluxer} />}
+        {open === '' && <RoleEditor server={server} role={null} busy={busy} act={act} fluxer={fluxer} discord={discord} />}
       </div>
-      {server.roles.map((r) => (
-        <div key={r.id} className="steam-group-person">
-          <div className="field-row steam-group-row">
-            <span style={{ width: 12, height: 12, borderRadius: 6, background: r.colour || 'var(--outline-medium)', display: 'inline-block' }} />
-            <span className="grow ellipsis">{r.name}</span>
-            {r.hoist && <span className="small muted">listed apart</span>}
-            {may && (
-              <>
-                <button type="button" className="button subtle small" aria-label={`Move ${r.name} up`} disabled={busy} onClick={() => void act('reorderRoles', { order: shifted(r.id, -1) })}>
-                  ↑
-                </button>
-                <button type="button" className="button subtle small" aria-label={`Move ${r.name} down`} disabled={busy} onClick={() => void act('reorderRoles', { order: shifted(r.id, 1) })}>
-                  ↓
-                </button>
-              </>
-            )}
-            {(may || server.can.permissions) && (
-              <button type="button" className="button subtle small" onClick={() => setOpen(open === r.id ? null : r.id)}>
-                Edit
-              </button>
-            )}
-            {may && <ConfirmButton label="Delete" question={`Delete the role ${r.name}?`} confirmLabel="Delete" danger onConfirm={() => void act('deleteRole', { roleId: r.id })} />}
+      {server.roles.map((r) => {
+        const canEdit = !discord || (r.editable ?? may)
+        const canDelete = !discord || (r.deletable ?? may)
+        const upOrder = discord ? reorderEditableRoles(server.roles, r.id, -1) : null
+        const downOrder = discord ? reorderEditableRoles(server.roles, r.id, 1) : null
+        return (
+          <div key={r.id} className="steam-group-person">
+            <div className="field-row steam-group-row">
+              <span className="role-colour" style={{ width: 12, height: 12, borderRadius: 6, background: r.colour || 'var(--outline-medium)', display: 'inline-block' }} />
+              <span className="grow ellipsis">{r.name}</span>
+              {r.hoist && <span className="small muted">listed apart</span>}
+              {discord && r.managed && <span className="small muted">managed</span>}
+              {discord && !canEdit && <span className="small muted">your role or higher</span>}
+              {(may || server.can.permissions) && (
+                <Tools>
+                  {may && canEdit && (
+                    <>
+                      <button
+                        type="button"
+                        className="button subtle small tool-up"
+                        aria-label={`Move ${r.name} up`}
+                        disabled={busy || (discord && !upOrder)}
+                        onClick={() => (discord ? upOrder && void act('reorderRoles', { order: upOrder }) : void act('reorderRoles', { order: shifted(r.id, -1) }))}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="button subtle small tool-down"
+                        aria-label={`Move ${r.name} down`}
+                        disabled={busy || (discord && !downOrder)}
+                        onClick={() => (discord ? downOrder && void act('reorderRoles', { order: downOrder }) : void act('reorderRoles', { order: shifted(r.id, 1) }))}
+                      >
+                        ↓
+                      </button>
+                    </>
+                  )}
+                  {(may || server.can.permissions) && canEdit && (
+                    <button type="button" className="button subtle small tool-edit" onClick={() => setOpen(open === r.id ? null : r.id)}>
+                      Edit
+                    </button>
+                  )}
+                  {may && canDelete && <span className="tool-delete"><ConfirmButton label="Delete" question={`Delete the role ${r.name}?`} confirmLabel="Delete" danger onConfirm={() => void act('deleteRole', { roleId: r.id })} /></span>}
+                </Tools>
+              )}
+            </div>
+            {open === r.id && <RoleEditor server={server} role={r} busy={busy} act={act} fluxer={fluxer} discord={discord} />}
           </div>
-          {open === r.id && <RoleEditor server={server} role={r} busy={busy} act={act} fluxer={fluxer} />}
-        </div>
-      ))}
+        )
+      })}
       {may && (
         <div className="field-row">
-          <input className="text-field" placeholder="A new role" value={fresh} onChange={(e) => setFresh(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && fresh.trim() && void act('createRole', { name: fresh }).then(() => setFresh(''))} />
-          <button type="button" className="button" disabled={busy || !fresh.trim()} onClick={() => void act('createRole', { name: fresh }).then(() => setFresh(''))}>
+          <input className="text-field" placeholder="A new role" maxLength={discord ? 100 : undefined} value={fresh} onChange={(e) => setFresh(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && fresh.trim() && void act('createRole', { name: fresh }).then((ok) => ok && setFresh(''))} />
+          <button type="button" className="button" disabled={busy || !fresh.trim()} onClick={() => void act('createRole', { name: fresh }).then((ok) => ok && setFresh(''))}>
             Add role
           </button>
         </div>
@@ -621,18 +841,18 @@ function Roles({ server, busy, act, fluxer }: { server: Overview; busy: boolean;
   )
 }
 
-/** One role's name, colour and what it allows and denies; with no role, what everybody may do. A Fluxer role only allows. */
-function RoleEditor({ server, role, busy, act, fluxer }: { server: Overview; role: Role | null; busy: boolean; act: Act; fluxer: boolean }): JSX.Element {
+/** One role's name, colour and what it allows and denies; with no role, what everybody may do. Fluxer and Discord roles only allow. */
+function RoleEditor({ server, role, busy, act, fluxer, discord }: { server: Overview; role: Role | null; busy: boolean; act: Act; fluxer: boolean; discord: boolean }): JSX.Element {
   const [name, setName] = useState(role?.name ?? '')
   const [colour, setColour] = useState(role?.colour ?? '')
   const [hoist, setHoist] = useState(role?.hoist ?? false)
   const [value, setValue] = useState<Override>(role ? { allow: role.allow, deny: role.deny } : { allow: server.defaultPermissions, deny: [] })
-  const mayLook = role ? server.can.roles : false
+  const mayLook = role ? server.can.roles && (!discord || role.editable !== false) : false
   return (
     <div className="steam-group-perms">
       {role && (
         <>
-          <input className="text-field" aria-label="Name" value={name} disabled={busy || !mayLook} onChange={(e) => setName(e.target.value)} />
+          <input className="text-field" aria-label="Name" maxLength={discord ? 100 : undefined} value={name} disabled={busy || !mayLook} onChange={(e) => setName(e.target.value)} />
           <div className="field-row steam-group-row">
             <span className="grow">Colour</span>
             <input type="color" aria-label="Colour" value={/^#[0-9a-f]{6}$/i.test(colour) ? colour : '#808080'} disabled={busy || !mayLook} onChange={(e) => setColour(e.target.value)} />
@@ -656,7 +876,16 @@ function RoleEditor({ server, role, busy, act, fluxer }: { server: Overview; rol
           </div>
         </>
       )}
-      <PermissionEditor permissions={server.permissions} value={value} onChange={setValue} channel={false} onlyAllow={!role || fluxer} disabled={busy || !server.can.permissions} />
+      <PermissionEditor
+        permissions={server.permissions}
+        value={value}
+        onChange={setValue}
+        channel={false}
+        onlyAllow={!role || fluxer || discord}
+        disabled={busy || !server.can.permissions}
+        canAll={discord ? server.can.allPermissions : true}
+        ownPermissions={discord ? server.ownPermissions : undefined}
+      />
       {server.can.permissions && (
         <div className="field-row">
           <button type="button" className="button" disabled={busy} onClick={() => void act('setRolePermissions', { roleId: role?.id ?? '', allow: value.allow, deny: value.deny })}>
@@ -745,8 +974,8 @@ function used(i: Invite): string {
   return i.maxUses ? `${times} of ${i.maxUses}` : times
 }
 
-/** A Fluxer community's invites: who made each and where it leads, how often it was used, and deleting one. */
-function Invites({ bufferId, server, busy, act }: { bufferId: string; server: Overview; busy: boolean; act: Act }): JSX.Element {
+/** A community's or server's invites: who made each and where it leads, how often it was used, and revoking one. */
+function Invites({ groupId, server, busy, act, discord }: { groupId: string; server: Overview; busy: boolean; act: Act; discord: boolean }): JSX.Element {
   const store = useStore()
   const [list, setList] = useState<Invite[] | null>(null)
   const load = useCallback(() => {
@@ -754,16 +983,17 @@ function Invites({ bufferId, server, busy, act }: { bufferId: string; server: Ov
   }, [act])
   useEffect(load, [load])
   const make = (): void => {
-    void ask<{ link: string }>('createStoatInvite', { bufferId })
+    void ask<{ link: string }>('createStoatInvite', { bufferId: conversationIn(store, groupId) })
       .then((r) => window.moho.copyText(r.link).then(() => store.toast('info', `Invite made and copied: ${r.link}`)))
       .then(load)
       .catch((e: Error) => store.toast('error', e.message))
   }
+  const canRevoke = !discord || !!server.can.revokeInvites
   return (
     <>
-      <p className="small muted">An invite is a link that lets somebody join. Deleting one stops it working; whoever already joined stays.</p>
+      <p className="small muted">An invite is a link that lets somebody join. Revoking one stops it working; whoever already joined stays.</p>
       {list === null && <p className="small muted">Asking…</p>}
-      {list?.length === 0 && <p className="small muted">{server.can.server ? 'There are no invites.' : 'None you can see: only those who may manage the community see every invite.'}</p>}
+      {list?.length === 0 && <p className="small muted">{server.can.server ? 'There are no invites.' : `None you can see: only those who may manage the ${discord ? 'server' : 'community'} see every invite.`}</p>}
       {list?.map((i) => (
         <div key={i.code} className="field-row steam-group-row">
           <Icon name="link" size={16} />
@@ -778,28 +1008,55 @@ function Invites({ bufferId, server, busy, act }: { bufferId: string; server: Ov
           <button type="button" className="button subtle small" onClick={() => void window.moho.copyText(i.link).then(() => store.toast('info', 'Invite link copied'))}>
             Copy
           </button>
-          <ConfirmButton label="Delete" question={`Delete the invite ${i.code}? The link stops working.`} confirmLabel="Delete" danger onConfirm={() => void act('deleteInvite', { code: i.code }).then(load)} />
+          {canRevoke && (
+            <ConfirmButton
+              label={discord ? 'Revoke' : 'Delete'}
+              question={`${discord ? 'Revoke' : 'Delete'} the invite ${i.code}? The link stops working.`}
+              confirmLabel={discord ? 'Revoke' : 'Delete'}
+              danger
+              onConfirm={() => void act('deleteInvite', { code: i.code }).then((ok) => ok && load())}
+            />
+          )}
         </div>
       ))}
-      <div className="field-row">
-        <button type="button" className="button" disabled={busy} onClick={make}>
-          Make an invite
-        </button>
-      </div>
+      {!discord && (
+        <div className="field-row">
+          <button type="button" className="button" disabled={busy} onClick={make}>
+            Make an invite
+          </button>
+        </div>
+      )}
     </>
   )
 }
 
-/** Who is banned from a Fluxer community, and letting them back in. */
-function Bans({ bufferId, act }: { bufferId: string; act: Act }): JSX.Element {
+/** Who is banned, and letting them back in. */
+function Bans({ groupId, act, discord }: { groupId: string; act: Act; discord: boolean }): JSX.Element {
   const store = useStore()
   const [list, setList] = useState<{ userId: string; name: string; reason?: string | null }[] | null>(null)
-  const load = useCallback(() => {
-    void act<{ bans: { userId: string; name: string; reason?: string | null }[] }>('bans').then((r) => setList(r?.bans ?? []))
-  }, [act])
-  useEffect(load, [load])
+  const [hasMore, setHasMore] = useState(false)
+  const load = useCallback(
+    (after?: string) => {
+      void act<{ bans: { userId: string; name: string; reason?: string | null }[]; hasMore?: boolean }>('bans', after ? { after } : {}).then((r) => {
+        if (!r) return
+        const got = r.bans ?? []
+        setList((held) => (after ? [...(held ?? []), ...got] : got))
+        setHasMore(!!r.hasMore)
+      })
+    },
+    [act]
+  )
+  useEffect(() => load(), [load])
   const unban = (userId: string, name: string): void => {
-    void ask('moderateStoatMember', { bufferId, userId, action: 'unban' })
+    if (discord) {
+      void act('unban', { userId }).then((ok) => {
+        if (!ok) return
+        store.toast('info', `${name} may join again`)
+        load()
+      })
+      return
+    }
+    void ask('moderateStoatMember', { bufferId: conversationIn(store, groupId), userId, action: 'unban' })
       .then(() => {
         store.toast('info', `${name} may join again`)
         load()
@@ -821,6 +1078,13 @@ function Bans({ bufferId, act }: { bufferId: string; act: Act }): JSX.Element {
           <ConfirmButton label="Lift the ban" question={`Let ${b.name} join again?`} confirmLabel="Lift it" onConfirm={() => unban(b.userId, b.name)} />
         </div>
       ))}
+      {discord && hasMore && list && list.length > 0 && (
+        <div className="field-row">
+          <button type="button" className="button subtle" onClick={() => load(list[list.length - 1].userId)}>
+            More
+          </button>
+        </div>
+      )}
     </>
   )
 }
@@ -830,18 +1094,17 @@ function Bans({ bufferId, act }: { bufferId: string; act: Act }): JSX.Element {
  * at the keyboard - the account's password, or its authenticator's code when it has one - so both are asked here,
  * with the community's name typed out first.
  */
-function DeleteCommunity({ bufferId, server, onDone }: { bufferId: string; server: Overview; onDone: () => void }): JSX.Element {
+function DeleteCommunity({ groupId, server, onDone }: { groupId: string; server: Overview; onDone: () => void }): JSX.Element {
   const store = useStore()
   const [open, setOpen] = useState(false)
   const [typed, setTyped] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
-  const accountId = bufferId.split('|')[0]
   const go = (): void => {
     setBusy(true)
     void window.moho
-      .rpc('deleteFluxerGuild', { groupId: `${accountId}|guild:${server.serverId}`, password, code })
+      .rpc('deleteFluxerGuild', { groupId, password, code })
       .then(async () => {
         store.toast('info', `Deleted ${server.name}`)
         await store.refreshBuffers()
@@ -881,6 +1144,7 @@ function DeleteCommunity({ bufferId, server, onDone }: { bufferId: string; serve
 
 function Emojis({ server, busy, act }: { server: Overview; busy: boolean; act: Act }): JSX.Element {
   const store = useStore()
+  const media = useMediaUrl()
   const [list, setList] = useState<GuildEmoji[] | null>(null)
   const [name, setName] = useState('')
   const load = useCallback(() => {
@@ -924,7 +1188,7 @@ function Emojis({ server, busy, act }: { server: Overview; busy: boolean; act: A
       ) : (
         list.map((e) => (
           <div key={e.id} className="field-row steam-group-row">
-            {e.url && <img src={resolveMediaUrl(e.url)} alt={`:${e.name}:`} style={{ width: 24, height: 24, objectFit: 'contain' }} />}
+            {e.url && <img src={media(e.url)} alt={`:${e.name}:`} style={{ width: 24, height: 24, objectFit: 'contain' }} />}
             <span className="grow">:{e.name}:</span>
             {mayDelete && (
               <ConfirmButton

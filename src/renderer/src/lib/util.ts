@@ -363,7 +363,11 @@ export function resolveMediaUrl(url: string): string {
   const version = url.startsWith('file://') ? url.match(/#(\d+)$/)?.[1] : undefined
   if (version) url = url.slice(0, -(version.length + 1))
   if (url.startsWith('file://')) {
-    path = decodeURI(url.slice('file://'.length))
+    try {
+      path = decodeURI(url.slice('file://'.length))
+    } catch {
+      return ''
+    }
     // Some producers write file:///C:/x and some write file://C:\x. Both mean
     // the same file; the leading slash is part of the URL form, not the path,
     // and left on it Windows reads it as a path relative to the current drive.

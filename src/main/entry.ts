@@ -8,7 +8,10 @@
  * loaded, because loading it is what claims the instance lock and builds the
  * app.
  */
-export {}
+import { holdSpelling } from './spelling'
+
+// For both, and before either makes a session.
+holdSpelling()
 
 if (process.argv.includes('--moho-web-helper')) {
   void import('./web-helper')

@@ -10,7 +10,7 @@ const emoticon = (name: string): BoxNode => el('IMG', [], { token: `[steam:emote
 
 describe('what Steam sends is drawn', () => {
   it('draws an emoticon by its name, as a picture, and a sticker larger', () => {
-    const html = formatMessage('hi [steam:emote:steamhappy] and [steam:sticker:CatSurprise]')
+    const html = formatMessage('hi [steam:emote:steamhappy] and [steam:sticker:CatSurprise]', { service: 'steam' })
     expect(html).toContain('economy/emoticon/steamhappy')
     expect(html).toContain('class="custom-emoji"')
     expect(html).toContain('economy/sticker/CatSurprise')
@@ -19,7 +19,7 @@ describe('what Steam sends is drawn', () => {
   })
 
   it('does not take other square brackets for pictures', () => {
-    const html = formatMessage('[steam:emote:bad name] [steam:other:x] [steam:emote:]')
+    const html = formatMessage('[steam:emote:bad name] [steam:other:x] [steam:emote:]', { service: 'steam' })
     expect(html).not.toContain('<img')
   })
 
@@ -108,8 +108,8 @@ describe('a picture sent through Steam', () => {
     const items = extractMedia(`\n[steam:video:${video}]\n`)
     expect(items.map((m) => [m.url, m.kind])).toEqual([[video, 'video']])
     expect(stripEmbeddedUrls(`hi\n[steam:video:${video}]\n`, items)).toBe('hi')
-    expect(formatMessage(`[steam:video:${video}]`)).toContain('cdn.steamusercontent.com')
-    expect(formatMessage(`[steam:video:${video}]`)).not.toContain('steam:video')
+    expect(formatMessage(`[steam:video:${video}]`, { service: 'steam' })).toContain('cdn.steamusercontent.com')
+    expect(formatMessage(`[steam:video:${video}]`, { service: 'steam' })).not.toContain('steam:video')
   })
   it('is read from how the daemon first stored a video, too', () => {
     const video = 'https://cdn.steamusercontent.com/ugc/9279387166147417773/0642C6E9889E1C2419DD7F85743538C67DD8CA36/'
@@ -143,7 +143,7 @@ describe('a picture sent through Steam', () => {
 
 describe('a Steam sticker is named by words', () => {
   it('draws one whose name has spaces in it, larger, from an address that takes them', () => {
-    const html = formatMessage('[steam:sticker:Nyan GLaDOS]')
+    const html = formatMessage('[steam:sticker:Nyan GLaDOS]', { service: 'steam' })
     expect(html).toContain('economy/sticker/Nyan%20GLaDOS')
     expect(html).toContain('steam-sticker')
     expect(html).not.toContain('[steam:')
@@ -151,7 +151,7 @@ describe('a Steam sticker is named by words', () => {
   })
   it('keeps an emoticon one word', () => {
     expect(emojiPreview('[steam:emote:a b]')).toBeNull()
-    expect(formatMessage('[steam:emote:a b]')).not.toContain('<img')
+    expect(formatMessage('[steam:emote:a b]', { service: 'steam' })).not.toContain('<img')
   })
   it('is held as a reaction under that name', () => {
     expect(reactionLabel('[steam:sticker:Nyan GLaDOS]')).toBe(':Nyan GLaDOS:')

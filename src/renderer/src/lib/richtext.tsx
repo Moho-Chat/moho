@@ -2,6 +2,7 @@ import { useMediaUrl } from './route'
 import { useState, type ReactNode } from 'react'
 import { MEDIA_SCHEME } from './util'
 import { isDeepLink } from '../../../shared/deeplink'
+import { rectAnchor, type DeepLinkAnchor } from './deeplink-account'
 
 /**
  * Turns the restricted HTML that format.ts produces into React nodes, through
@@ -133,8 +134,8 @@ export interface RichTextProps {
   onRevealSpoiler?: (index: number) => void
   /** Called with a buffer id when a channel link is clicked. */
   onOpenChannel?: (bufferId: string) => void
-  /** An irc:// link, which moho acts on itself rather than the desktop. */
-  onOpenLink?: (url: string) => void
+  /** An irc:// or other deep link, which moho acts on itself rather than the desktop. */
+  onOpenLink?: (url: string, anchor?: DeepLinkAnchor) => void
 }
 
 /** The callbacks walk() carries down, bundled so adding one is a single change. */
@@ -227,7 +228,10 @@ function walk(node: Node, handlers: Handlers, depth: number): ReactNode[] {
 
       case 'A': {
         const href = el.getAttribute('href') || ''
-        const spoiler = href.match(/^spoiler:(\d+)$/)
+        // Internal pseudo-schemes (`spoiler:` and `channel:`) are only emitted
+        // by format.ts, never by remote HTML bodies. Ignore them when rendering
+        // untrusted markup, and always guard percent-decoding (C2).
+        const spoiler = ownMarkup ? href.match(/^spoiler:(\d+)$/) : null
         if (spoiler) {
           const idx = Number(spoiler[1])
           out.push(
@@ -250,9 +254,15 @@ function walk(node: Node, handlers: Handlers, depth: number): ReactNode[] {
         // that buffer, which is the whole reason a raw <#id> was rewritten
         // into one. Rendered as a span rather than an anchor so no browser
         // ever sees a "channel:" href to make sense of.
-        const channel = href.match(/^channel:(.+)$/)
+        const channel = ownMarkup ? href.match(/^channel:(.+)$/) : null
         if (channel) {
-          const target = decodeURIComponent(channel[1])
+          let target: string
+          try {
+            target = decodeURIComponent(channel[1])
+          } catch {
+            out.push(<span key={key}>{kids()}</span>)
+            break
+          }
           out.push(
             <span
               key={key}
@@ -281,7 +291,7 @@ function walk(node: Node, handlers: Handlers, depth: number): ReactNode[] {
               href={href}
               onClick={(e) => {
                 e.preventDefault()
-                onOpenLink?.(href)
+                onOpenLink?.(href, rectAnchor(e.currentTarget))
               }}
             >
               {kids()}

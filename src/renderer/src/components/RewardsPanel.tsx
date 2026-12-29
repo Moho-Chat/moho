@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from './Icon'
 import { useStore } from '../state/hooks'
+import { accountOfBuffer, RouteAccount, useMediaUrl } from '../lib/route'
 import { classes } from '../lib/util'
 import { useEscapeLayer } from '../lib/layers'
 
@@ -74,6 +75,7 @@ export function whyNot(r: Reward, points: number | null, canType: boolean): stri
  * to do to it.
  */
 function EmoteChooser({ choices, picked, onPick }: { choices: Choice[]; picked: string; onPick: (id: string) => void }): JSX.Element {
+  const media = useMediaUrl()
   const [filter, setFilter] = useState('')
   const [base, setBase] = useState<string | null>(null)
   const grouped = choices.some((c) => c.group)
@@ -85,7 +87,7 @@ function EmoteChooser({ choices, picked, onPick }: { choices: Choice[]; picked: 
   }, [choices])
   const cell = (key: string, label: string, image: string | null | undefined, selected: boolean, onClick: () => void, caption?: string): JSX.Element => (
     <button key={key} type="button" className={classes('reward-emote', selected && 'selected')} title={label} onClick={onClick}>
-      {image ? <img src={image} alt={label} loading="lazy" /> : <span>{label}</span>}
+      {image ? <img src={media(image)} alt={label} loading="lazy" /> : <span>{label}</span>}
       {caption && <span className="reward-emote-caption small muted">{caption}</span>}
     </button>
   )
@@ -128,6 +130,8 @@ export function RewardsPanel({
   onBalance: (points: number) => void
 }): JSX.Element {
   const store = useStore()
+  const accountId = accountOfBuffer(bufferId)
+  const media = useMediaUrl(accountId)
   const api = SERVICES[service]
   const [answer, setAnswer] = useState<Answer | null>(null)
   const [error, setError] = useState('')
@@ -205,6 +209,7 @@ export function RewardsPanel({
   }
 
   return createPortal(
+    <RouteAccount.Provider value={accountId}>
     <div className="modal-scrim switcher-scrim" onMouseDown={onClose}>
       <div className="switcher rewards" role="dialog" aria-modal="true" aria-label="Channel points rewards" onMouseDown={(e) => e.stopPropagation()}>
         <div className="switcher-field">
@@ -264,7 +269,7 @@ export function RewardsPanel({
                   }}
                 >
                   <span className="switcher-lead">
-                    {r.image ? <img className="reward-image" src={r.image} alt="" /> : <Icon name="redeem" size={16} color={r.color ?? undefined} />}
+                    {r.image ? <img className="reward-image" src={media(r.image)} alt="" /> : <Icon name="redeem" size={16} color={r.color ?? undefined} />}
                   </span>
                   <span className="switcher-title ellipsis">{r.title}</span>
                   <span className="switcher-where muted small ellipsis">{why || r.description || ''}</span>
@@ -304,7 +309,8 @@ export function RewardsPanel({
           <span>Esc to close</span>
         </div>
       </div>
-    </div>,
+    </div>
+    </RouteAccount.Provider>,
     document.body
   )
 }

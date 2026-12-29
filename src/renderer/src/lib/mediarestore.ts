@@ -33,8 +33,12 @@ type Media = HTMLImageElement | HTMLVideoElement | HTMLAudioElement
 function cachedPath(el: Media): string | null {
   const src = el.currentSrc || el.src
   if (!src.startsWith('moho-media:')) return null
-  const path = new URL(src).searchParams.get('p')
-  return path && RESTORABLE.test(path) ? path : null
+  try {
+    const path = new URL(src).searchParams.get('p')
+    return path && RESTORABLE.test(path) ? path : null
+  } catch {
+    return null
+  }
 }
 
 function restore(path: string, bufferId?: string, messageId?: string): Promise<string | null> {

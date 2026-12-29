@@ -1,9 +1,10 @@
-import { isDeepLink } from '../../../shared/deeplink'
+import { isDeepLink, isMeetCard, meetCardJoinLink } from '../../../shared/deeplink'
+import { rectAnchor } from '../lib/deeplink-account'
 import { SneedchatInvite } from './SneedchatInvite'
 import { steamRoomIds } from '../lib/steamchat'
 import { signalDeletesHereOnly } from '../lib/signaldelete'
 import { isRoomEvent } from '../lib/searchmarks'
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Component, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from './Icon'
 import { Modal } from './Modal'
@@ -639,6 +640,7 @@ function MessageRowBody({
       html:
         message.html ??
         formatMessage(body, {
+          service,
           revealedSpoilers: revealed,
           isSneedchat,
           smilies: smilieIndex,
@@ -1101,7 +1103,7 @@ function MessageRowBody({
           // exactly the case where landing on a list that isn't
           // showing it would be baffling.
           onOpenChannel={(id) => void store.selectBuffer(id, true)}
-          onOpenLink={(url) => store.followDeepLink(url)}
+          onOpenLink={(url, anchor) => store.followDeepLink(url, undefined, anchor)}
         />
         {message.edited && <EditedTag bufferId={message.bufferId} messageId={message.id} body={message.body} editedTs={message.editedTs} />}
         {message.isOwn && message.delivery && <DeliveryTick delivery={message.delivery} />}
@@ -1534,70 +1536,77 @@ function MessageRowBody({
             </pre>
           ))}
 
-          {(message.embeds || []).map((embed, i) =>
-            embed.kind === 'gif' || embed.kind === 'call' || isKickEvent(embed) ? null : embed.kind === 'invite' ? (
-              <InviteCard key={`e${i}`} embed={embed} accountId={store.accountFor(bufferId)?.id ?? ''} />
-            ) : embed.kind === 'meet' || embed.provider === 'Google Meet' ? (
-              <div key={`e${i}`} className="invite-card meet-card selectable">
-                <div className="meet-card-badge" aria-hidden="true">
-                  <Icon name="videocam" size={22} />
-                </div>
-                <div className="invite-card-text">
-                  <div className="invite-card-name ellipsis">{embed.title || 'Google Meet'}</div>
-                  <div className="small muted ellipsis">
-                    {embed.url ? embed.url.replace(/^https?:\/\//, '') : embed.description}
+          {(message.embeds || []).map((embed, i) => {
+            if (embed.kind === 'gif' || embed.kind === 'call' || isKickEvent(embed)) return null
+            if (embed.kind === 'invite') {
+              return <InviteCard key={`e${i}`} embed={embed} accountId={store.accountFor(bufferId)?.id ?? ''} />
+            }
+            // C15: chosen strictly by `kind === 'meet'` or a validated `meet.google.com` join URL,
+            // never by the remote-controlled `provider` string; always displays the parsed join address.
+            if (isMeetCard(embed)) {
+              const meetJoin = meetCardJoinLink(embed)
+              const shownAddress = meetJoin ? `meet.google.com/${meetJoin.code}` : embed.description
+              return (
+                <div key={`e${i}`} className="invite-card meet-card selectable">
+                  <div className="meet-card-badge" aria-hidden="true">
+                    <Icon name="videocam" size={22} />
                   </div>
-                </div>
-                <div className="meet-card-actions">
-                  {(embed.cta?.url ?? embed.url) && (
-                    <button
-                      type="button"
-                      className="icon-button"
-                      title="Copy meeting link"
-                      onClick={() => {
-                        const link = embed.cta?.url ?? embed.url
-                        if (link) {
-                          void window.moho.copyText(link)
-                          store.toast('info', 'Meeting link copied')
-                        }
-                      }}
-                    >
-                      <Icon name="content_copy" size={16} />
-                    </button>
-                  )}
-                  {/* A call that is over has nowhere to go. */}
-                  {(embed.cta?.url ?? embed.url) && (
-                    <>
+                  <div className="invite-card-text">
+                    <div className="invite-card-name ellipsis">{embed.title || 'Google Meet'}</div>
+                    <div className="small muted ellipsis">{shownAddress}</div>
+                  </div>
+                  <div className="meet-card-actions">
+                    {meetJoin && (
                       <button
                         type="button"
                         className="icon-button"
-                        title="Join with video"
+                        title="Copy meeting link"
                         onClick={() => {
-                          const link = embed.cta?.url ?? embed.url
-                          const acctId = store.getSnapshot().buffers.find((b) => b.id === bufferId)?.accountId
-                          if (link) void store.joinGoogleMeetCall(bufferId, link, acctId, true)
+                          void window.moho.copyText(meetJoin.url)
+                          store.toast('info', 'Meeting link copied')
                         }}
                       >
-                        <Icon name="videocam" size={16} />
+                        <Icon name="content_copy" size={16} />
                       </button>
-                      <button
-                        type="button"
-                        className="button primary invite-card-join"
-                        onClick={() => {
-                          const link = embed.cta?.url ?? embed.url
-                          const acctId = store.getSnapshot().buffers.find((b) => b.id === bufferId)?.accountId
-                          if (link) void store.joinGoogleMeetCall(bufferId, link, acctId, false)
-                        }}
-                      >
-                        {embed.cta?.label || 'Join'}
-                      </button>
-                    </>
-                  )}
+                    )}
+                    {/* A call that is over (or has no valid Meet join address) has nowhere to go. */}
+                    {meetJoin && (
+                      <>
+                        <button
+                          type="button"
+                          className="icon-button"
+                          title="Join with video"
+                          onClick={(ev) => {
+                            void store.requestGoogleMeetCall(bufferId, meetJoin.url, {
+                              video: true,
+                              anchor: rectAnchor(ev.currentTarget)
+                            })
+                          }}
+                        >
+                          <Icon name="videocam" size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          className="button primary invite-card-join"
+                          onClick={(ev) => {
+                            void store.requestGoogleMeetCall(bufferId, meetJoin.url, {
+                              video: false,
+                              anchor: rectAnchor(ev.currentTarget)
+                            })
+                          }}
+                        >
+                          {embed.cta?.label || 'Join'}
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ) : service === 'telegram' ? (
-              <LinkCard key={`e${i}`} embed={embed} bufferId={bufferId} messageId={message.id} />
-            ) : (
+              )
+            }
+            if (service === 'telegram') {
+              return <LinkCard key={`e${i}`} embed={embed} bufferId={bufferId} messageId={message.id} />
+            }
+            return (
             <div
               key={`e${i}`}
               className={classes('rich-embed selectable', embed.kind === 'notice' && 'notice')}
@@ -1611,7 +1620,7 @@ function MessageRowBody({
                   {embed.title}
                 </div>
               )}
-              {embed.kind === 'notice' && embed.timestamp && (
+              {embed.kind === 'notice' && embed.timestamp && Number.isFinite(Date.parse(embed.timestamp)) && (
                 <div className="small muted" title={formatFullTime(Math.floor(Date.parse(embed.timestamp) / 1000))}>
                   {formatRelativeTime(Math.floor(Date.parse(embed.timestamp) / 1000))}
                 </div>
@@ -1623,7 +1632,7 @@ function MessageRowBody({
                     href={embed.url}
                     onClick={(ev) => {
                       ev.preventDefault()
-                      if (isDeepLink(embed.url!)) store.followDeepLink(embed.url!)
+                      if (isDeepLink(embed.url!)) store.followDeepLink(embed.url!, undefined, rectAnchor(ev.currentTarget))
                       else void window.moho.openExternal(embed.url!)
                     }}
                   >
@@ -1635,10 +1644,10 @@ function MessageRowBody({
               {embed.description && (
                 <div className="rich-embed-desc small">
                   <RichText
-                    html={formatMessage(embed.description, { channels, markdownEscapes: service === 'discord' || service === 'fluxer' })}
+                    html={formatMessage(embed.description, { service, channels, markdownEscapes: service === 'discord' || service === 'fluxer' })}
                     ownMarkup
                     onOpenChannel={(id) => void store.selectBuffer(id, true)}
-                  onOpenLink={(url) => store.followDeepLink(url)}
+                    onOpenLink={(url, anchor) => store.followDeepLink(url, undefined, anchor)}
                   />
                 </div>
               )}
@@ -1650,10 +1659,10 @@ function MessageRowBody({
                       {/* Markdown on Discord, like the description above; plain text elsewhere. */}
                       {service === 'discord' || service === 'fluxer' ? (
                         <RichText
-                          html={formatMessage(f.value, { channels, markdownEscapes: true })}
+                          html={formatMessage(f.value, { service, channels, markdownEscapes: true })}
                           ownMarkup
                           onOpenChannel={(id) => void store.selectBuffer(id, true)}
-                          onOpenLink={(url) => store.followDeepLink(url)}
+                          onOpenLink={(url, anchor) => store.followDeepLink(url, undefined, anchor)}
                         />
                       ) : (
                         <div>{f.value}</div>
@@ -1668,11 +1677,11 @@ function MessageRowBody({
                   type="button"
                   className={classes('rich-embed-cta', embed.color === 0xda373c && 'danger')}
                   disabled={!embed.cta.url}
-                  onClick={() => {
+                  onClick={(ev) => {
                     const target = embed.cta?.url
                     if (!target) return
                     if (target.startsWith('moho:jump')) jumpTo(target)
-                    else if (isDeepLink(target)) store.followDeepLink(target)
+                    else if (isDeepLink(target)) store.followDeepLink(target, undefined, rectAnchor(ev.currentTarget))
                     else void window.moho.openExternal(target)
                   }}
                 >
@@ -1690,9 +1699,9 @@ function MessageRowBody({
                   src={media(embed.imageUrl)}
                   alt=""
                   loading="lazy"
-                  onClick={() => {
+                  onClick={(ev) => {
                     if (!embed.url) return
-                    if (isDeepLink(embed.url)) store.followDeepLink(embed.url)
+                    if (isDeepLink(embed.url)) store.followDeepLink(embed.url, undefined, rectAnchor(ev.currentTarget))
                     else void window.moho.openExternal(embed.url)
                   }}
                 />
@@ -1712,7 +1721,7 @@ function MessageRowBody({
               )}
             </div>
             )
-          )}
+          })}
 
           {/* Pictures and videos that came together are laid out together:
               two side by side, three with the first tall, four in a square,
@@ -2155,7 +2164,7 @@ function ReactionPill({
       }}
       aria-label={sentence}
     >
-      <ReactionEmoji emoji={r.emoji} />
+      <ReactionEmoji emoji={r.emoji} service={store.accountFor(bufferId)?.service} />
       <span className="small">{r.count}</span>
       {tip && (
         <span className="reaction-tip small" role="tooltip">
@@ -2175,20 +2184,28 @@ function ReactionPill({
  * Without this branch every custom reaction was drawn as its literal token
  * beside the count.
  */
-function ReactionEmoji({ emoji }: { emoji: string }): JSX.Element {
+function ReactionEmoji({ emoji, service }: { emoji: string; service?: string }): JSX.Element {
   const media = useMediaUrl()
   // Steam's, held as a token naming the emoticon or sticker.
-  const steam = steamTokenOf(emoji)
-  if (steam) return <img className="reaction-emoji" src={steamPictureUrl(steam.kind, steam.name)} alt={steam.name} />
-  // Stoat's, which the daemon holds as the picture's own token (see format.ts) so the pill is drawn with it.
+  if (service === 'steam') {
+    const steam = steamTokenOf(emoji)
+    if (steam) return <img className="reaction-emoji" src={media(steamPictureUrl(steam.kind, steam.name))} alt={steam.name} />
+  }
   // Kiwi Farms', held with the site's name for it and the picture the daemon cached.
-  const sneed = sneedchatReactionOf(emoji)
-  if (sneed) return sneed.path ? <img className="reaction-emoji" src={media(sneed.path)} alt={sneed.title || sneed.code} /> : <span>{sneed.title || sneed.code}</span>
-  const own = serviceEmojiOf(emoji)
-  if (own) return <img className="reaction-emoji" src={media(own.path)} alt={own.name} />
-  const custom = emoji.match(/^<?a?:?([A-Za-z0-9_~]{2,32}):(\d+)>?$/)
-  if (!custom) return <span>{emoji}</span>
-  return <img className="reaction-emoji" src={media(discordEmojiUrl(custom[2]))} alt={custom[1]} />
+  if (service === 'sneedchat') {
+    const sneed = sneedchatReactionOf(emoji)
+    if (sneed) return sneed.path ? <img className="reaction-emoji" src={media(sneed.path)} alt={sneed.title || sneed.code} /> : <span>{sneed.title || sneed.code}</span>
+  }
+  // Stoat, Fluxer, Mattermost and Slack: only accepted on their own service (C2).
+  if (service === 'stoat' || service === 'fluxer' || service === 'mattermost' || service === 'slack') {
+    const own = serviceEmojiOf(emoji, service)
+    if (own) return <img className="reaction-emoji" src={media(own.path)} alt={own.name} />
+  }
+  if (service === 'discord') {
+    const custom = emoji.match(/^<?a?:?([A-Za-z0-9_~]{2,32}):(\d+)>?$/)
+    if (custom) return <img className="reaction-emoji" src={media(discordEmojiUrl(custom[2]))} alt={custom[1]} />
+  }
+  return <span>{emoji}</span>
 }
 
 function twitchAct(
@@ -2333,8 +2350,14 @@ function MessageControls({
                   href={c.url}
                   target="_blank"
                   rel="noreferrer"
+                  onClick={(ev) => {
+                    if (c.url && isDeepLink(c.url)) {
+                      ev.preventDefault()
+                      store.followDeepLink(c.url, undefined, rectAnchor(ev.currentTarget))
+                    }
+                  }}
                 >
-                  {c.emoji && <ReactionEmoji emoji={c.emoji} />}
+                  {c.emoji && <ReactionEmoji emoji={c.emoji} service={store.accountFor(bufferId)?.service} />}
                   <span className="ellipsis">{c.label || c.url}</span>
                   <Icon name="open_in_new" size={13} />
                 </a>
@@ -2346,7 +2369,7 @@ function MessageControls({
                   disabled={c.disabled || !c.customId}
                   onClick={() => c.customId && store.useComponent(bufferId, messageId, c.customId, false, [])}
                 >
-                  {c.emoji && <ReactionEmoji emoji={c.emoji} />}
+                  {c.emoji && <ReactionEmoji emoji={c.emoji} service={store.accountFor(bufferId)?.service} />}
                   <span className="ellipsis">{c.label || 'Press'}</span>
                 </button>
               )
@@ -2354,6 +2377,63 @@ function MessageControls({
           </div>
         ))}
     </div>
+  )
+}
+
+/**
+ * Keeps one malformed or throwing message row from crashing the whole window (C2).
+ * Falls back to rendering the sender and body as plain text so the rest of the
+ * conversation stays readable and usable.
+ */
+export class MessageRowErrorBoundary extends Component<
+  { message: Pick<ChatMessage, 'id' | 'from' | 'body' | 'html'>; children?: ReactNode },
+  { failed: boolean; resetKey: string }
+> {
+  state = { failed: false, resetKey: '' }
+
+  static keyFor(message: Pick<ChatMessage, 'id' | 'from' | 'body' | 'html'>): string {
+    return `${message.id}\0${message.body ?? ''}\0${message.html ?? ''}`
+  }
+
+  static getDerivedStateFromProps(
+    props: { message: Pick<ChatMessage, 'id' | 'from' | 'body' | 'html'> },
+    state: { failed: boolean; resetKey: string }
+  ): { failed: boolean; resetKey: string } | null {
+    const key = MessageRowErrorBoundary.keyFor(props.message)
+    if (key !== state.resetKey) {
+      return { failed: false, resetKey: key }
+    }
+    return null
+  }
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true }
+  }
+
+  componentDidCatch(error: Error, _info: ErrorInfo): void {
+    // Log only the error type/message, never the message text (D9, C13).
+    console.error(`[moho] message row render failed: ${error.name}: ${error.message}`)
+  }
+
+  render(): ReactNode {
+    if (!this.state.failed) return this.props.children
+    const { message } = this.props
+    return (
+      <div className="message-row selectable" data-msg-id={message.id}>
+        <div className="message-content">
+          {message.from ? <span className="message-sender">{message.from} </span> : null}
+          <span className="message-body selectable">{message.body || ''}</span>
+        </div>
+      </div>
+    )
+  }
+}
+
+function GuardedMessageRow(props: Props): JSX.Element {
+  return (
+    <MessageRowErrorBoundary message={props.message}>
+      <MessageRowBody {...props} />
+    </MessageRowErrorBoundary>
   )
 }
 
@@ -2366,7 +2446,7 @@ function MessageControls({
  * props above are the whole of what a row draws from, and all of them are
  * either values or references held steady by whoever draws the list.
  */
-export const MessageRow = memo(MessageRowBody)
+export const MessageRow = memo(GuardedMessageRow)
 
 /** How far one of your own messages got: one tick sent, two delivered, two filled in read. */
 function DeliveryTick({ delivery }: { delivery: 'sent' | 'delivered' | 'read' }): JSX.Element {

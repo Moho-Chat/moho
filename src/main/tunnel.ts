@@ -1,5 +1,6 @@
 import { session, webContents, type Session } from 'electron'
 import { log } from './log'
+import { releaseSpelling } from './spelling'
 
 /**
  * The window's own traffic, through Tor or the SOCKS5 proxy, when the daemon
@@ -20,30 +21,102 @@ import { log } from './log'
  * neither Tor nor SOCKS5 carries UDP.
  */
 
-let tunnelled = false
-let rules: string | null = null
-const extraSessions = new Set<Session>()
+/**
+ * Fails closed at startup and whenever tunnel-all is turned on (C9): every
+ * session starts pointed at the refusing proxy until the daemon answers with
+ * the current setting, and stays refusing while Tor or the proxy starts.
+ */
+export const REFUSING = 'socks5://127.0.0.1:9'
 
-const REFUSING = 'socks5://127.0.0.1:9'
+let tunnelled = true
+let rules: string | null = REFUSING
+let generation = 0
+const extraSessions = new Set<Session>()
 
 type Request = (method: string, params?: Record<string, unknown>) => Promise<unknown>
 
-/** Asks the daemon, and applies the answer to every session and page. */
+/** Whether the default session is currently tunnelled (or held closed awaiting tunnel-all). */
+export function isTunnelled(): boolean {
+  return tunnelled
+}
+
+/** Test helper to restore initial fail-closed module state between tests. */
+export function _resetTunnelForTest(): void {
+  tunnelled = true
+  rules = REFUSING
+  generation = 0
+  extraSessions.clear()
+}
+
+async function applyAll(): Promise<void> {
+  await Promise.all([session.defaultSession, ...extraSessions].map(routeOne))
+  // A dictionary is only fetched once there is a way for it to go.
+  if (rules !== REFUSING) releaseSpelling()
+  for (const contents of webContents.getAllWebContents()) applyPolicy(contents)
+}
+
+/**
+ * Holds every session closed (refusing proxy + no non-proxied UDP).
+ * Called before the main window loads and the moment tunnel-all is turned on.
+ */
+export async function holdTunnelClosed(): Promise<void> {
+  generation += 1
+  tunnelled = true
+  rules = REFUSING
+  await applyAll()
+}
+
+/**
+ * Asks the daemon for the tunnel setting and applies it to every session.
+ *
+ * Resolves as soon as the immediate mode is applied: direct right away when
+ * tunnel-all is off (no extra wait at startup), or refusing when tunnel-all is
+ * on while `netTunnel` waits for Tor or the proxy to become ready in the
+ * background.
+ */
 export async function applyTunnel(request: Request): Promise<void> {
-  let answer: { tunnelAll?: boolean; socks?: string | null; error?: string }
+  const myGen = ++generation
+  let settings: { tunnelAll?: unknown } | null
   try {
-    answer = (await request('netTunnel')) as typeof answer
+    settings = (await request('getNetSettings', {})) as { tunnelAll?: unknown } | null
   } catch (e) {
-    // An older daemon, or none: keep whatever was in force.
+    // Fail closed: keep whatever closed/routed rule is already in force.
     log.warn(`tunnel: could not ask the daemon: ${(e as Error).message}`)
     return
   }
+  if (myGen !== generation) return
+  if (!settings || typeof settings !== 'object' || typeof settings.tunnelAll !== 'boolean') {
+    log.warn('tunnel: daemon gave no tunnelAll setting, holding closed')
+    return
+  }
+  if (!settings.tunnelAll) {
+    tunnelled = false
+    rules = null
+    log.info('tunnel: direct')
+    await applyAll()
+    return
+  }
+  // Tunnel-all is on: hold every session closed before awaiting Tor/proxy bootstrap.
+  tunnelled = true
+  rules = REFUSING
+  await applyAll()
+  void finishTunnelRoute(myGen, request)
+}
+
+async function finishTunnelRoute(myGen: number, request: Request): Promise<void> {
+  let answer: { tunnelAll?: boolean; socks?: string | null; error?: string }
+  try {
+    answer = (await request('netTunnel', {})) as typeof answer
+  } catch (e) {
+    log.warn(`tunnel: could not get tunnel route: ${(e as Error).message}`)
+    return
+  }
+  if (myGen !== generation) return
   tunnelled = !!answer.tunnelAll
   rules = tunnelled ? (answer.socks ? `socks5://${answer.socks}` : REFUSING) : null
   if (tunnelled && !answer.socks) log.warn(`tunnel: no route yet, holding the window offline: ${answer.error ?? ''}`)
   else log.info(`tunnel: ${tunnelled ? `everything through ${answer.socks}` : 'direct'}`)
-  await Promise.all([session.defaultSession, ...extraSessions].map(routeOne))
-  for (const contents of webContents.getAllWebContents()) applyPolicy(contents)
+  await applyAll()
 }
 
 /** Routes a session made later - a sign-in window's partition. */

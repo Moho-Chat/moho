@@ -44,7 +44,7 @@ export function knownFullImage(pageUrl: string): string | null {
   return known[pageUrl] ?? null
 }
 
-export async function fullImageFor(pageUrl: string): Promise<string | null> {
+export async function fullImageFor(pageUrl: string, accountId?: string): Promise<string | null> {
   if (known[pageUrl] !== undefined) return known[pageUrl]
   const already = inFlight.get(pageUrl)
   if (already) return already
@@ -52,7 +52,7 @@ export async function fullImageFor(pageUrl: string): Promise<string | null> {
   // Asked of the main process: this document is a `file://` one, and a reply
   // from somebody else's host is not a reply it is allowed to read.
   const run = window.moho
-    .resolveImagePage(pageUrl)
+    .resolveImagePage(pageUrl, accountId)
     .catch(() => null)
     .then((found) => {
       inFlight.delete(pageUrl)

@@ -1,5 +1,7 @@
 import { useMediaUrl } from '../lib/route'
 import { useStore } from '../state/hooks'
+import { isDeepLink } from '../../../shared/deeplink'
+import { rectAnchor } from '../lib/deeplink-account'
 import { Icon } from './Icon'
 import type { Embed } from '../../../shared/wire'
 
@@ -12,8 +14,10 @@ export function LinkCard({ embed, bufferId, messageId }: { embed: Embed; bufferI
   const store = useStore()
   const media = useMediaUrl()
   const instant = embed.kind === 'instant'
-  const openPage = (): void => {
-    if (embed.url) void window.moho.openExternal(embed.url)
+  const openPage = (el?: Element | null): void => {
+    if (!embed.url) return
+    if (isDeepLink(embed.url)) store.followDeepLink(embed.url, undefined, rectAnchor(el))
+    else void window.moho.openExternal(embed.url)
   }
   const openArticle = (): void => {
     window.moho
@@ -30,7 +34,7 @@ export function LinkCard({ embed, bufferId, messageId }: { embed: Embed; bufferI
           href={embed.url}
           onClick={(e) => {
             e.preventDefault()
-            openPage()
+            openPage(e.currentTarget)
           }}
         >
           {embed.title}
@@ -38,7 +42,7 @@ export function LinkCard({ embed, bufferId, messageId }: { embed: Embed; bufferI
       )}
       {embed.description && <div className="link-card-desc">{embed.description}</div>}
       {embed.imageUrl && (
-        <img className="link-card-image" src={media(embed.imageUrl)} alt="" loading="lazy" onClick={instant ? openArticle : openPage} />
+        <img className="link-card-image" src={media(embed.imageUrl)} alt="" loading="lazy" onClick={(e) => (instant ? openArticle() : openPage(e.currentTarget))} />
       )}
       {instant && (
         <button type="button" className="link-card-instant" onClick={openArticle}>

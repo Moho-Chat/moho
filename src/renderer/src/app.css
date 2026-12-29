@@ -2532,6 +2532,68 @@ button.video-tile {
   color: var(--on-accent);
 }
 
+/* Ephemeral marker showing where earlier stored chat ended before an on-demand
+   Kick/Twitch channel reconnected, plus the ephemeral connecting/failed line. */
+.prior-chat-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-s);
+  margin: var(--spacing-m) var(--spacing-m) var(--spacing-s);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-medium);
+}
+
+.prior-chat-divider::before,
+.prior-chat-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--outline-strong);
+}
+
+.prior-chat-divider > span {
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-container-high);
+  border: 1px solid var(--outline-medium);
+  white-space: nowrap;
+}
+
+.channel-state-line {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-s);
+  margin: var(--spacing-s) var(--spacing-m) var(--spacing-m);
+  padding: 6px 10px;
+  border-radius: var(--corner-radius-small);
+  background: var(--surface-container);
+  border: 1px solid var(--outline-medium);
+  color: var(--text-muted);
+  font-size: var(--font-size-small);
+}
+
+.channel-state-line.failed {
+  color: var(--danger-text);
+  border-color: color-mix(in srgb, var(--danger-text) 40%, var(--outline-medium));
+}
+
+.channel-state-retry {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.channel-state-retry:hover {
+  background: var(--surface-hover);
+}
+
 /* Across the top of the log while there is more unread above than is showing:
    how much, since when, and a way to be done with it - Discord's blue strip. */
 .unread-bar {
@@ -6674,7 +6736,7 @@ video.lightbox-media {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: var(--spacing-s);
+  gap: var(--spacing-xs);
   background: none;
   border: none;
   padding: 0;
@@ -6834,6 +6896,16 @@ video.lightbox-media {
 .voice-you {
   margin-left: auto;
   font-size: var(--font-size-xs);
+}
+
+/* Who is in a voice channel whose heading is folded: their faces, where the
+   list of them would start. */
+.voice-faces {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 0 var(--spacing-s) var(--spacing-xs) calc(var(--spacing-l) + var(--spacing-s));
 }
 
 .voice-member-more {
@@ -8413,6 +8485,116 @@ video.lightbox-media {
   gap: var(--spacing-xs);
   padding: 3px var(--spacing-xxs);
   min-width: 0;
+}
+
+/* Deep-link and Meet/invite card confirmation popover, anchored next to the click (C3, C15). */
+.deeplink-confirm {
+  position: fixed;
+  z-index: var(--z-sheet);
+  width: min(350px, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--outline-medium);
+  border-radius: var(--corner-radius);
+  background: var(--surface-container-high);
+  box-shadow: var(--shadow-2);
+  overflow: hidden;
+  animation: overlay-in var(--motion) var(--ease);
+}
+
+.deeplink-confirm-head {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-s) var(--spacing-s) var(--spacing-xs) var(--spacing-m);
+  border-bottom: 1px solid var(--outline-light);
+}
+
+.deeplink-confirm-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: var(--weight-semibold);
+}
+
+.deeplink-confirm-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-s);
+}
+
+.deeplink-confirm .dialog-body {
+  padding: var(--spacing-s) var(--spacing-m);
+}
+
+/* Its two buttons, laid out as in the other dialogs, beside the click and centred alike. */
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-s);
+  padding-top: var(--spacing-s);
+}
+
+.deeplink-confirm .dialog-actions {
+  padding: var(--spacing-xs) var(--spacing-m) var(--spacing-m);
+}
+
+.deeplink-target {
+  padding: var(--spacing-xs) var(--spacing-s);
+  border-radius: var(--corner-radius-small);
+  background: var(--surface-container);
+  border: 1px solid var(--outline-light);
+  font-family: var(--font-mono, monospace);
+  word-break: break-all;
+}
+
+.deeplink-note {
+  margin: 0;
+}
+
+.deeplink-account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-s);
+}
+
+.deeplink-account-name {
+  font-weight: var(--weight-medium);
+  text-align: right;
+}
+
+.deeplink-account-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.deeplink-account-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.deeplink-account-option {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  width: 100%;
+  padding: 6px var(--spacing-s);
+  border-radius: var(--corner-radius-small);
+  border: 1px solid var(--outline-light);
+  background: var(--surface-container);
+  color: var(--surface-text);
+  text-align: left;
+}
+
+.deeplink-account-option:hover {
+  background: var(--surface-hover);
+}
+
+.deeplink-account-option.active {
+  border-color: var(--primary);
+  background: var(--surface-selected);
 }
 
 /* --- threads ------------------------------------------------------------
@@ -11507,6 +11689,7 @@ html[data-reduce-motion] *::after {
 }
 
 .hotkey-recorder.recording {
+  background: var(--primary-pressed);
   border-color: var(--primary);
   color: var(--primary);
 }
@@ -11995,6 +12178,33 @@ html[data-reduce-motion] *::after {
   text-align: center;
 }
 
+.gif-choice {
+  padding: var(--spacing-m);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-s);
+}
+
+.gif-choice p {
+  margin: 0;
+}
+
+.gif-choice-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-xs);
+  margin-top: var(--spacing-xs);
+}
+
+.gif-account-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-s);
+  padding: var(--spacing-xs) var(--spacing-xs) 0;
+  border-top: 1px solid var(--outline-light);
+}
+
 .gif-grid {
   display: flex;
   gap: var(--spacing-xs);
@@ -12079,6 +12289,63 @@ html[data-reduce-motion] *::after {
 .stoat-server .steam-group-row .confirm-button .button {
   padding: 2px 10px;
   font-size: var(--font-size-small);
+}
+
+/* A row's buttons, in columns of one width down the whole page (see Tools in StoatServerSettings). */
+.server-tools {
+  --tool-arrow: calc(1em + 18px);
+  --tool-word: calc(4em + 20px);
+  flex: none;
+  display: grid;
+  grid-template-columns: [up] var(--tool-arrow) [down] var(--tool-arrow) [edit] var(--tool-word) [delete] var(--tool-word);
+  gap: var(--spacing-s);
+  align-items: center;
+  font-size: var(--font-size-small);
+}
+
+.server-tools.with-who {
+  grid-template-columns: [up] var(--tool-arrow) [down] var(--tool-arrow) [edit] var(--tool-word) [who] calc(4.5em + 20px) [delete] var(--tool-word);
+}
+
+.stoat-server .server-tools .button {
+  width: 100%;
+  padding-inline: 0;
+  text-align: center;
+  justify-content: center;
+}
+
+.server-tools > .tool-up {
+  grid-column: up;
+}
+
+.server-tools > .tool-down {
+  grid-column: down;
+}
+
+.server-tools > .tool-edit {
+  grid-column: edit;
+}
+
+.server-tools > .tool-who {
+  grid-column: who;
+}
+
+.server-tools > .tool-delete {
+  grid-column: delete;
+}
+
+/* Being asked whether to delete takes the place of all of them until it is answered. */
+.server-tools:has(.confirm-button) {
+  display: flex;
+}
+
+.server-tools:has(.confirm-button) > :not(.tool-delete) {
+  display: none;
+}
+
+.stoat-server .server-tools .confirm-button .button {
+  width: auto;
+  padding-inline: 10px;
 }
 
 .steam-group-body {
@@ -16259,6 +16526,42 @@ select.text-field {
 
   .settings-rail-item.active::before {
     display: none;
+  }
+
+  /* A button was a fill, and without it is a word like any other. */
+  .button {
+    border: 1px solid ButtonText;
+  }
+
+  .button:disabled {
+    border-color: GrayText;
+  }
+
+  /* What the pointer or the keyboard is on, where a fill said so. */
+  .button:hover:not(:disabled),
+  .context-menu-item:is(:hover, :focus-visible):not([disabled]) {
+    forced-color-adjust: none;
+    background: CanvasText;
+    border-color: CanvasText;
+    color: Canvas;
+  }
+
+  .context-menu-item:is(:hover, :focus-visible):not([disabled]) * {
+    color: Canvas !important;
+  }
+
+  .context-menu-item:is(:hover, :focus-visible):not([disabled]) .icon-mask {
+    background: Canvas !important;
+  }
+
+  /* The line under the page shown: a transparent one is drawn as well, under all of them. */
+  .room-settings-tab:not(.active) {
+    border-bottom-color: Canvas;
+  }
+
+  .role-colour {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
   }
 
   /* A shadow was these fields' focus mark. */

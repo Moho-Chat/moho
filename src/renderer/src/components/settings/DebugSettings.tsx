@@ -148,6 +148,7 @@ export function DebugSettings(): JSX.Element {
       if (res.error) {
         store.toast('error', `Upload failed: ${res.error}`)
       } else if (res.uploads) {
+        // Nothing is said when the question was answered with no: nothing happened.
         setUploads(res.uploads)
         store.toast('info', 'Uploaded anonymized logs to paste.gg')
       }

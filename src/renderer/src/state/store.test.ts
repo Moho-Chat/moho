@@ -25,9 +25,41 @@ describe('an update to a conversation the window already has', () => {
   })
 
   it('clears the other flags the same way, and keeps the unread count it holds', () => {
-    const b = after({}, { favourite: true, lowPriority: true, readOnly: 'No permission', forum: true, unread: 4, mentions: 2, highlight: true })
-    expect([b.favourite, b.lowPriority, b.readOnly, b.forum]).toEqual([false, false, undefined, false])
+    const b = after({}, { favourite: true, lowPriority: true, readOnly: 'No permission', forum: true, autojoin: true, notifyLive: true, priorChatEnd: { messageId: 'm1', ts: 10 }, unread: 4, mentions: 2, highlight: true })
+    expect([b.favourite, b.lowPriority, b.readOnly, b.forum, b.autojoin, b.notifyLive, b.priorChatEnd]).toEqual([false, false, undefined, false, false, false, undefined])
     expect([b.unread, b.mentions, b.highlight]).toEqual([4, 2, true])
+  })
+
+  it('updates channelState, priorChatEnd and channelPrefs from daemon events', () => {
+    vi.stubGlobal('window', { moho: { rpc: vi.fn().mockResolvedValue(undefined), prefs: { getAll: vi.fn().mockResolvedValue({}) } } })
+    const store = new ChatStore() as unknown as {
+      state: { buffers: Record<string, unknown>[]; channelPrefs: { kickAutojoinAll: boolean; twitchAutojoinAll: boolean } }
+      handleEvent: (f: { event: string; data: unknown }) => void
+    }
+    store.state = {
+      ...store.state,
+      buffers: [{ id: 'kick:a|room', accountId: 'kick:a', kind: 'channel', name: 'room', lastActivityTs: 0, unread: 0, highlight: false, mentions: 0, channelState: 'idle' }]
+    }
+    store.handleEvent({
+      event: 'channelStateChange',
+      data: { bufferId: 'kick:a|room', state: 'connecting', priorChatEnd: { messageId: 'm9', ts: 1234 } }
+    })
+    expect(store.state.buffers[0].channelState).toBe('connecting')
+    expect(store.state.buffers[0].priorChatEnd).toEqual({ messageId: 'm9', ts: 1234 })
+
+    store.handleEvent({
+      event: 'channelStateChange',
+      data: { bufferId: 'kick:a|room', state: 'idle' }
+    })
+    expect(store.state.buffers[0].channelState).toBe('idle')
+    expect(store.state.buffers[0].priorChatEnd).toBeUndefined()
+
+    store.handleEvent({
+      event: 'channelPrefsChanged',
+      data: { kickAutojoinAll: true, twitchAutojoinAll: false }
+    })
+    expect(store.state.channelPrefs).toEqual({ kickAutojoinAll: true, twitchAutojoinAll: false })
+    vi.unstubAllGlobals()
   })
 })
 
@@ -227,5 +259,239 @@ describe('what another program says to this one', () => {
     const { store, openExternal } = ready()
     store.handleEvent({ event: 'openUrl', data: { accountId: 'x', url: 'https://example.org/p' } })
     expect(openExternal).toHaveBeenCalledWith('https://example.org/p')
+  })
+})
+
+describe('asking to see an account or a server while a pane has the window (#374)', () => {
+  function inSettings(activeGroupId: string): { store: ChatStore; state: () => Record<string, unknown> } {
+    vi.stubGlobal('window', { moho: { prefs: { set: vi.fn().mockResolvedValue(undefined) } } })
+    const store = new ChatStore()
+    const held = store as unknown as { state: Record<string, unknown> }
+    held.state = { ...held.state, activePanel: 'settings', activeGroupId }
+    return { store, state: () => held.state }
+  }
+
+  it('closes Settings and selects it', () => {
+    const { store, state } = inSettings('account:a')
+    store.openGroup('account:b')
+    expect([state().activePanel, state().activeGroupId]).toEqual(['', 'account:b'])
+    vi.unstubAllGlobals()
+  })
+
+  it('closes Settings for the one already chosen behind it', () => {
+    const { store, state } = inSettings('account:a')
+    store.openGroup('account:a')
+    expect(state().activePanel).toBe('')
+    vi.unstubAllGlobals()
+  })
+
+  it('leaves Settings open when the rail moves by itself', () => {
+    const { store, state } = inSettings('account:a')
+    store.selectGroup('account:b')
+    expect(state().activePanel).toBe('settings')
+    vi.unstubAllGlobals()
+  })
+})
+
+describe('deep-link account selection in store (D19)', () => {
+  function setup(accounts: Record<string, unknown>[]): {
+    store: ChatStore
+    rpc: ReturnType<typeof vi.fn>
+    openExternal: ReturnType<typeof vi.fn>
+  } {
+    const rpc = vi.fn().mockResolvedValue({ accountId: 'telegram:2', bufferId: 'telegram:2|c', messageId: null })
+    const openExternal = vi.fn()
+    vi.stubGlobal('window', {
+      moho: {
+        rpc,
+        openExternal,
+        markBufferRead: vi.fn().mockResolvedValue(undefined),
+        prefs: { set: vi.fn().mockResolvedValue(undefined) }
+      }
+    })
+    const store = new ChatStore()
+    const held = store as unknown as { state: Record<string, unknown> }
+    held.state = { ...held.state, accounts }
+    return { store, rpc, openExternal }
+  }
+
+  it('asks which connected Telegram account to use before sending openTelegramLink', async () => {
+    const { store, rpc } = setup([
+      { id: 'telegram:1', service: 'telegram', displayName: 'Personal', state: 'connected' },
+      { id: 'telegram:2', service: 'telegram', displayName: 'Anon', state: 'connected', useTor: true }
+    ])
+    store.followDeepLink('https://t.me/examplegroup')
+    await Promise.resolve()
+    // Must not have guessed or called the daemon before the user picks.
+    expect(rpc).not.toHaveBeenCalled()
+    expect(store.getSnapshot().deepLinkChoice?.accounts.map((a) => a.id)).toEqual(['telegram:2', 'telegram:1'])
+
+    store.resolveDeepLinkChoice('telegram:2')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(rpc).toHaveBeenCalledWith('openTelegramLink', {
+      url: 'https://t.me/examplegroup',
+      accountId: 'telegram:2'
+    })
+    vi.unstubAllGlobals()
+  })
+
+  it('never uses a disconnected account for a deep link', async () => {
+    const { store, rpc, openExternal } = setup([
+      { id: 'telegram:1', service: 'telegram', displayName: 'Offline', state: 'disconnected' }
+    ])
+    store.followDeepLink('https://t.me/examplegroup')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(rpc).not.toHaveBeenCalled()
+    expect(openExternal).not.toHaveBeenCalled()
+    expect(store.getSnapshot().deepLinkChoice).toBeNull()
+    vi.unstubAllGlobals()
+  })
+
+  it('cancelling the account chooser sends no RPC', async () => {
+    const { store, rpc } = setup([
+      { id: 'xmpp:a@example.org', service: 'xmpp', displayName: 'Alice', state: 'connected' },
+      { id: 'xmpp:b@example.org', service: 'xmpp', displayName: 'Bob', state: 'connected' }
+    ])
+    store.followDeepLink('xmpp:room@conference.example.org?join')
+    await Promise.resolve()
+    expect(store.getSnapshot().deepLinkChoice).not.toBeNull()
+    store.resolveDeepLinkChoice(null)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(rpc).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+
+  it('asks before joining even when only one account fits, naming the parsed target and account (C3)', async () => {
+    const { store, rpc } = setup([
+      { id: 'stoat:1', service: 'stoat', displayName: 'Alice', state: 'connected' }
+    ])
+    store.followDeepLink('https://stoat.chat/invite/gJhyqXTt', undefined, { x: 100, y: 200, w: 80, h: 20 })
+    await Promise.resolve()
+    expect(rpc).not.toHaveBeenCalled()
+    const prompt = store.getSnapshot().deepLinkChoice
+    expect(prompt?.title).toBe('Join Stoat server?')
+    expect(prompt?.target).toBe('stoat.chat/invite/gJhyqXTt')
+    expect(prompt?.accounts.map((a) => a.id)).toEqual(['stoat:1'])
+    expect(prompt?.anchor).toEqual({ x: 100, y: 200, w: 80, h: 20 })
+
+    // Cancel sends no RPC.
+    store.resolveDeepLinkChoice(null)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(rpc).not.toHaveBeenCalled()
+
+    // Confirming sends joinBuffer.
+    store.followDeepLink('https://stoat.chat/invite/gJhyqXTt')
+    await Promise.resolve()
+    // OS-delivered / unanchored link has no anchor.
+    expect(store.getSnapshot().deepLinkChoice?.anchor).toBeUndefined()
+    store.resolveDeepLinkChoice('stoat:1')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(rpc).toHaveBeenCalledWith('joinBuffer', { accountId: 'stoat:1', name: 'https://stoat.chat/invite/gJhyqXTt' })
+    vi.unstubAllGlobals()
+  })
+
+  it('does not ask when opening an already-joined channel or Telegram private post link (C3)', async () => {
+    const { store, rpc } = setup([
+      { id: 'alice@irc.libera.chat', service: 'irc', displayName: 'alice', state: 'connected' },
+      { id: 'telegram:1', service: 'telegram', displayName: 'Personal', state: 'connected' }
+    ])
+    const held = store as unknown as { state: Record<string, unknown> }
+    held.state = {
+      ...held.state,
+      buffers: [
+        { id: 'alice@irc.libera.chat|#moho', accountId: 'alice@irc.libera.chat', kind: 'channel', name: '#moho', lastActivityTs: 0 }
+      ]
+    }
+    store.followDeepLink('ircs://irc.libera.chat/#moho')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(store.getSnapshot().deepLinkChoice).toBeNull()
+    expect(rpc).not.toHaveBeenCalledWith('joinBuffer', expect.anything())
+
+    store.followDeepLink('https://t.me/c/1234567/89')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(store.getSnapshot().deepLinkChoice).toBeNull()
+    expect(rpc).toHaveBeenCalledWith('openTelegramLink', {
+      url: 'https://t.me/c/1234567/89',
+      accountId: 'telegram:1'
+    })
+    vi.unstubAllGlobals()
+  })
+
+  it('confirms Google Meet cards with parsed meeting code, account or guest, and refuses non-Meet URLs (C15)', async () => {
+    const { store } = setup([
+      { id: 'googlechat:1', service: 'googlechat', displayName: 'Alice', state: 'connected' }
+    ])
+    const joinSpy = vi.spyOn(store, 'joinGoogleMeetCall').mockResolvedValue(undefined)
+
+    // Non-Meet URL is refused without opening a prompt or joining.
+    await store.requestGoogleMeetCall('b1', 'https://evil.example/meet', { video: true })
+    expect(store.getSnapshot().deepLinkChoice).toBeNull()
+    expect(joinSpy).not.toHaveBeenCalled()
+
+    // Valid Meet card asks before joining, naming parsed meeting code and camera/mic.
+    const pending = store.requestGoogleMeetCall('b1', 'https://meet.google.com/abc-defg-hij', {
+      video: true,
+      anchor: { x: 40, y: 50, w: 60, h: 24 }
+    })
+    await Promise.resolve()
+    const prompt = store.getSnapshot().deepLinkChoice
+    expect(prompt?.title).toBe('Join Google Meet call with video?')
+    expect(prompt?.target).toBe('meet.google.com/abc-defg-hij')
+    expect(prompt?.accounts.map((a) => a.id)).toEqual(['googlechat:1'])
+    expect(joinSpy).not.toHaveBeenCalled()
+
+    store.resolveDeepLinkChoice(null)
+    await pending
+    expect(joinSpy).not.toHaveBeenCalled()
+
+    // Confirming proceeds with the validated Meet URL and chosen account.
+    const second = store.requestGoogleMeetCall('b1', 'https://meet.google.com/abc-defg-hij', { video: false })
+    await Promise.resolve()
+    store.resolveDeepLinkChoice('googlechat:1')
+    await second
+    expect(joinSpy).toHaveBeenCalledWith('b1', 'https://meet.google.com/abc-defg-hij', 'googlechat:1', false)
+    vi.unstubAllGlobals()
+  })
+
+  it('confirms InviteCard joins before calling joinAndOpen (C3)', async () => {
+    const { store, rpc } = setup([
+      { id: 'stoat:1', service: 'stoat', displayName: 'Alice', state: 'connected' }
+    ])
+    const pending = store.requestInviteJoin('stoat:1', 'https://stoat.chat/invite/gJhyqXTt', 'Design Club')
+    await Promise.resolve()
+    expect(rpc).not.toHaveBeenCalled()
+    expect(store.getSnapshot().deepLinkChoice?.target).toBe('stoat.chat/invite/gJhyqXTt')
+    store.resolveDeepLinkChoice(null)
+    expect(await pending).toBe(false)
+    expect(rpc).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+})
+
+describe('deleting what others wrote in a Discord server', () => {
+  const asked = async (answer: Record<string, unknown>): Promise<{ methods: string[]; kept: unknown }> => {
+    const rpc = vi.fn().mockResolvedValue(answer)
+    vi.stubGlobal('window', { moho: { rpc, prefs: { getAll: vi.fn().mockResolvedValue({}) } } })
+    const store = new ChatStore() as unknown as {
+      state: { accounts: unknown[]; buffers: unknown[]; matrixPermissions: Record<string, unknown> }
+      refreshMatrixPermissions: (bufferId: string) => Promise<void>
+    }
+    store.state = {
+      ...store.state,
+      accounts: [{ id: 'discord:1', service: 'discord' }],
+      buffers: [{ id: 'discord:1|9', accountId: 'discord:1', kind: 'channel', name: 'general' }]
+    }
+    await store.refreshMatrixPermissions('discord:1|9')
+    return { methods: rpc.mock.calls.map((c) => c[0] as string), kept: store.state.matrixPermissions['discord:1|9'] }
+  }
+
+  it('is offered to somebody whose roles allow it, and only that', async () => {
+    const { methods, kept } = await asked({ canRedactOthers: true, canKick: true })
+    expect(methods).toContain('getDiscordPowers')
+    expect(kept).toEqual({ canRedactOthers: true })
+  })
+
+  it('is asked about again when the roles do not allow it, or are not known yet', async () => {
+    expect((await asked({ canRedactOthers: false })).kept).toBeUndefined()
   })
 })

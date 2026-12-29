@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Icon } from './Icon'
+import { VoiceFaces } from './VoiceFaces'
 import { VoiceMemberRow, type VoiceModPowers } from './VoiceMemberRow'
 import { useChat, useStore } from '../state/hooks'
 
@@ -12,11 +13,14 @@ import { useChat, useStore } from '../state/hooks'
 export function StoatVoiceWho({
   bufferId,
   accountId,
-  channelName
+  channelName,
+  folded = false
 }: {
   bufferId: string
   accountId: string
   channelName: string
+  /** Its heading is folded: their faces do, unless this window is in there too. */
+  folded?: boolean
 }): JSX.Element | null {
   const store = useStore()
   const members = useChat((s) => s.stoatVoice[bufferId]) ?? []
@@ -43,6 +47,7 @@ export function StoatVoiceWho({
   }, [bufferId, members.length > 0])
 
   if (members.length === 0) return null
+  if (folded && !inChannel) return <VoiceFaces accountId={accountId} people={members} />
 
   const tiles = inChannel ? store.callTiles() : []
 

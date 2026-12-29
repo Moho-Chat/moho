@@ -4,7 +4,8 @@ import { HeaderPopover } from './HeaderPopover'
 import { Modal } from './Modal'
 import { RichText } from '../lib/richtext'
 import { useChat, useStore } from '../state/hooks'
-import { classes, formatFullTime, resolveMediaUrl } from '../lib/util'
+import { RouteAccount, useMediaUrl } from '../lib/route'
+import { classes, formatFullTime } from '../lib/util'
 import type { BufferEntry } from '../state/store'
 import type { Message } from '../../../shared/wire'
 
@@ -59,6 +60,7 @@ function firstLine(body: string | undefined): string {
 export function SlackTools({ buffer }: { buffer: BufferEntry }): JSX.Element | null {
   const store = useStore()
   const buffers = useChat((s) => s.buffers)
+  const media = useMediaUrl(buffer.accountId)
   const [open, setOpen] = useState(false)
   // Slack keeps the rest for its own apps: an account connected through a Slack app has these.
   const ownApps = useChat((s) => s.slackWorkspaces[buffer.accountId]?.can?.ownApps !== false)
@@ -133,12 +135,14 @@ export function SlackTools({ buffer }: { buffer: BufferEntry }): JSX.Element | n
       )}
       {canvas && (
         <Modal title={canvas.title} icon="article" className="room-settings" onClose={() => setCanvas(null)}>
+          <RouteAccount.Provider value={buffer.accountId}>
           <div className="room-settings-body selectable">
             {canvas.updated ? <div className="small muted">Changed {formatFullTime(canvas.updated)} · read only</div> : null}
             {canvas.parts.map((p, i) =>
-              p.image ? <img key={i} src={resolveMediaUrl(p.image)} alt={p.name ?? ''} style={{ maxWidth: '100%', display: 'block' }} /> : <RichText key={i} html={p.html ?? ''} />
+              p.image ? <img key={i} src={media(p.image)} alt={p.name ?? ''} style={{ maxWidth: '100%', display: 'block' }} /> : <RichText key={i} html={p.html ?? ''} />
             )}
           </div>
+          </RouteAccount.Provider>
         </Modal>
       )}
       {open && (

@@ -1,3 +1,4 @@
+import { PLAYER_SANDBOX } from '../lib/player'
 import { useEffect } from 'react'
 import { Icon, IconButton } from './Icon'
 import { useChat, useStore } from '../state/hooks'
@@ -83,6 +84,7 @@ function StreamPlayer({ stream }: { stream: Stream }): JSX.Element {
       <iframe
         src={stream.player ?? ''}
         title={`${stream.providerName} stream`}
+        sandbox={PLAYER_SANDBOX}
         allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
         allowFullScreen
         referrerPolicy="strict-origin-when-cross-origin"

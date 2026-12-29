@@ -1,6 +1,7 @@
 import { Icon, IconButton } from './Icon'
 import { useChat, useStore } from '../state/hooks'
 import type { DccTransfer } from '../../../shared/wire'
+import { looksExecutable, visibleName } from '../../../shared/filenames'
 import { humanSize } from '../lib/util'
 
 /**
@@ -175,36 +176,20 @@ export function TransferBar({ transfer }: { transfer: DccTransfer }): JSX.Elemen
 function FileLine({ transfer }: { transfer: DccTransfer }): JSX.Element {
   return (
     <div className="transfer-file">
-      <span className="ellipsis" title={transfer.fileName}>
-        {transfer.fileName}
+      <span className="ellipsis" title={visibleName(transfer.fileName)}>
+        {visibleName(transfer.fileName)}
       </span>
       <span className="small muted">{humanSize(transfer.size)}</span>
       {/* Shown only where the name had to be changed, so a file arriving
           under a different name than was offered is never a silent
           substitution - that difference is usually the interesting part. */}
       {transfer.rawName !== transfer.fileName && (
-        <span className="small muted ellipsis" title={transfer.rawName}>
-          they called it “{transfer.rawName}”
+        <span className="small muted ellipsis" title={visibleName(transfer.rawName)}>
+          they called it “{visibleName(transfer.rawName)}”
         </span>
       )}
     </div>
   )
-}
-
-/**
- * Whether opening this would run it rather than show it.
- *
- * Extension-based, which is exactly as reliable as the extension - the point
- * is to catch the ordinary case where somebody is handed a .exe they were not
- * expecting, not to be a verdict on the file.
- */
-export function looksExecutable(name: string): boolean {
-  const ext = name.toLowerCase().split('.').pop() ?? ''
-  return [
-    'exe', 'scr', 'com', 'pif', 'bat', 'cmd', 'msi', 'msp', 'jar', 'app',
-    'ps1', 'psm1', 'vbs', 'vbe', 'js', 'jse', 'wsf', 'wsh', 'hta', 'lnk',
-    'dll', 'sys', 'sh', 'run', 'deb', 'rpm', 'apk', 'dmg', 'pkg'
-  ].includes(ext)
 }
 
 /**

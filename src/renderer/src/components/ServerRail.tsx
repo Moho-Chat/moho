@@ -8,7 +8,7 @@ import { Modal } from './Modal'
 import { Avatar } from './Avatar'
 import { LeaveConfirm } from './LeaveConfirm'
 import { ircNetworkFor } from '../lib/networks'
-import { useChat, useInvitations, usePref, usePrefsReady, useStore } from '../state/hooks'
+import { useChat, useInvitations, usePref, usePrefsReady, useServerSettings, useStore } from '../state/hooks'
 import { RAIL_TIP, hideRailTip, showRailTip, type RailTipDetail } from '../lib/railtip'
 import { bufferDisplayName, classes, resolveMediaUrl, serviceIcon, spreadColor } from '../lib/util'
 import { SpaceRooms } from './SpaceRooms'
@@ -44,6 +44,7 @@ import {
   type RailDropTarget,
   type RailSlot,
   type RailFolder,
+  type RailDrop,
   type RailEntry,
   type RailFolderEntry,
   type RailLayout,
@@ -57,6 +58,17 @@ import {
   isDirectMessage,
   type RailGroup
 } from '../lib/groups'
+import {
+  arrangeByHand,
+  followed,
+  followService,
+  keeperOf,
+  keepOwnOrder,
+  readyToMove,
+  withLooks,
+  type FolderLooks,
+  type KeptFolders
+} from '../lib/serviceorder'
 import type { BufferEntry } from '../state/store'
 
 /**
@@ -98,8 +110,6 @@ interface TileProps {
   onInvite?: () => void
   /** Only a Matrix space has rooms to look through. */
   onBrowse?: () => void
-  /** Only a Steam chat group keeps settings of its own: rooms, roles, invite links. */
-  onSettings?: () => void
   onSelect: () => void
   onDragStart: () => void
   onDragOver: (zone: DropZone) => void
@@ -253,7 +263,9 @@ function RailTile(props: TileProps): JSX.Element {
   const { menu, open, close } = useContextMenu()
   const store = useStore()
   // What is waiting inside this server, for "Mark as read".
-  const waiting = useChat((s) => s.buffers).filter((b) => b.groupId === group.id && (b.unread > 0 || b.highlight))
+  const groupBuffers = useChat((s) => s.buffers).filter((b) => b.groupId === group.id)
+  const waiting = groupBuffers.filter((b) => b.unread > 0 || b.highlight)
+  const settings = useServerSettings(group, !!menu)
   const service = serviceIcon(group.service)
   // Only a guild or space needs telling apart by service: its face is a
   // picture or initials that say nothing about where it came from. An account
@@ -366,15 +378,7 @@ function RailTile(props: TileProps): JSX.Element {
                   } as const
                 ]
               : []),
-            ...(props.onSettings
-              ? [
-                  {
-                    label: props.group.service === 'stoat' ? 'Server settings' : props.group.service === 'fluxer' ? 'Community settings' : 'Group settings',
-                    icon: 'settings',
-                    onClick: props.onSettings
-                  } as const
-                ]
-              : []),
+            ...(settings ? [settings] : []),
             // Only where there is something to leave. An account's own entry
             // stands for the connection itself, which is disconnected from
             // the accounts pane rather than left.
@@ -464,6 +468,7 @@ export function ServerRail(): JSX.Element | null {
   const invitations = useInvitations()
   const activeGroupId = useChat((s) => s.activeGroupId)
   const activeBufferId = useChat((s) => s.activeBufferId)
+  const paneOpen = useChat((s) => s.activePanel !== '')
   const buffers = useChat((s) => s.buffers)
   const disconnected = useMemo(() => disconnectedAccountIds(accounts), [accounts])
   const activeGroups = useMemo(() => withSharedBadges(groups.filter((g) => !disconnected.has(g.accountId))), [groups, disconnected])
@@ -493,7 +498,14 @@ export function ServerRail(): JSX.Element | null {
     ],
     [fluxerFolders, slackWorkspaces, disconnected]
   )
-  const effectiveFolders = normalizedFolders(withSynced(folders, synced))
+  // Discord's order and folders are drawn inside its badge: see lib/serviceorder.ts for how they and what was arranged here combine.
+  const discordFolders = useChat((s) => s.discordFolders)
+  const [looks, setLooks] = usePref<FolderLooks>('ui.folderLooks', {})
+  const kept = useMemo<KeptFolders>(
+    () => Object.fromEntries(Object.entries(discordFolders).map(([id, list]) => [id, withLooks(list, looks)])),
+    [discordFolders, looks]
+  )
+  const effectiveFolders = normalizedFolders(withSynced(followed(folders, activeGroups, kept), withLooks(synced, looks)))
   // Which folders are showing their contents - as many as the user has opened,
   // each staying open until shut, whatever else is opened or selected.
   // Remembered: a column that forgets which folders were open and shuts them
@@ -555,9 +567,8 @@ export function ServerRail(): JSX.Element | null {
   const setLeaving = (g: { id: string; name: string; kind: string } | null): void => store.requestLeave(g)
   /** The space whose contents are being looked through, if any. */
   const [browsing, setBrowsing] = useState<RailGroup | null>(null)
-  /** The Steam chat group whose settings are open, if any. */
-  const [configuring, setConfiguring] = useState<RailGroup | null>(null)
-  const [stoatSettings, setStoatSettings] = useState<RailGroup | null>(null)
+  /** The server whose settings are open, if any: opened from its tile here, or from its name above the channel list. */
+  const configuring = useChat((s) => s.serverSettings)
 
   const beginDrag = (id: string): void => {
     draggingRef.current = id
@@ -624,6 +635,16 @@ export function ServerRail(): JSX.Element | null {
   // the one thing the user needs.
 
   const layout: RailLayout = { order: railOrder, folders }
+  /** The layout a move starts from. */
+  const layoutToMove = (ref: string, to: Parameters<typeof readyToMove>[4]): RailLayout => ({
+    order: railOrder,
+    folders: readyToMove(folders, activeGroups, kept, ref, to)
+  })
+  /** The badge around a folder of the service's, or the badge itself, arranged by hand from here on. */
+  const layoutByHand = (entry: RailFolderEntry): RailLayout => {
+    const badge = entry.head ? entry.id : folders.some((f) => f.id === entry.id) ? undefined : ancestorsOf(effectiveFolders, folderRef(entry.id))[0]
+    return badge ? { order: railOrder, folders: arrangeByHand(folders, activeGroups, kept, badge) } : layout
+  }
   const apply = (next: RailLayout): void => {
     if (next.order !== railOrder) setRailOrder(next.order)
     if (next.folders !== folders) setFolders(next.folders)
@@ -638,31 +659,25 @@ export function ServerRail(): JSX.Element | null {
     const target = activeDropRef.current ?? fallback ?? null
     if (from && target && canDropOn(effectiveFolders, from, target)) {
       if (target.kind === 'tail') {
-        apply(moveInRail(ordered, layout, from, { kind: 'end' }, synced))
+        apply(moveInRail(ordered, layoutToMove(from, { kind: 'end' }), from, { kind: 'end' }, synced))
       } else {
         const { ref, zone } = target
         const folderId = folderIdOf(ref)
         if (folderId !== null) {
-          apply(
-            moveInRail(
-              ordered,
-              layout,
-              from,
-              zone === 'merge' ? { kind: 'into', folder: folderId } : { kind: 'beside', target: ref, after: zone === 'after' },
-              synced
-            )
-          )
+          const to: RailDrop = zone === 'merge' ? { kind: 'into', folder: folderId } : { kind: 'beside', target: ref, after: zone === 'after' }
+          apply(moveInRail(ordered, layoutToMove(from, to), from, to, synced))
         } else {
           const group = ordered.find((g) => g.id === ref)
           if (group && !isFixedEntry(group)) {
             if (zone === 'merge' && group.kind === 'account') {
-              const withBadge = withBadgeFolder(folders, group)
+              const withBadge = withBadgeFolder(layoutToMove(from, { kind: 'onto', target: group.id }).folders, group)
               const badge = withBadge.find((f) => f.head === group.id)!
               apply(moveInRail(ordered, { order: railOrder, folders: withBadge }, from, { kind: 'into', folder: badge.id }, synced))
             } else if (zone === 'merge') {
-              apply(foldTogether(ordered, layout, group.id, from, synced))
+              apply(foldTogether(ordered, layoutToMove(from, { kind: 'onto', target: group.id }), group.id, from, synced))
             } else {
-              apply(moveInRail(ordered, layout, from, { kind: 'beside', target: group.id, after: zone === 'after' }, synced))
+              const to: RailDrop = { kind: 'beside', target: group.id, after: zone === 'after' }
+              apply(moveInRail(ordered, layoutToMove(from, to), from, to, synced))
             }
           }
         }
@@ -726,7 +741,6 @@ export function ServerRail(): JSX.Element | null {
               }
             : undefined
         }
-        onSettings={steamGroupOfRail(g.id) ? () => setConfiguring(g) : (g.service === 'stoat' || g.service === 'fluxer') && g.kind === 'guild' ? () => setStoatSettings(g) : undefined}
         unread={t?.unread ?? 0}
         highlight={t?.highlight ?? false}
         mentions={t?.mentions ?? 0}
@@ -735,7 +749,7 @@ export function ServerRail(): JSX.Element | null {
         draggable={!isFixedEntry(g)}
         dropAt={dropAt(g.id)}
         lifted={dragging === g.id}
-        onSelect={() => store.selectGroup(g.id)}
+        onSelect={() => store.openGroup(g.id)}
         onDragStart={() => beginDrag(g.id)}
         onDragOver={(zone) => {
           if (isFixedEntry(g)) return
@@ -787,8 +801,9 @@ export function ServerRail(): JSX.Element | null {
           onToggle={() => {
             // A badge is its account's page as well as a folder: the first
             // click goes to the page, and opens the folder on the way.
-            if (head && selectableIds.has(head.id) && activeGroupId !== head.id) {
-              store.selectGroup(head.id)
+            // Behind Settings or another pane its page is not being looked at, even when it is the chosen one.
+            if (head && selectableIds.has(head.id) && (activeGroupId !== head.id || paneOpen)) {
+              store.openGroup(head.id)
               if (!open && entry.children.length > 0) toggleFolder(entry.id)
             } else if (!head || open || entry.children.length > 0 || !selectableIds.has(head.id)) {
               // A badge with no page and nothing in it still opens, empty:
@@ -903,6 +918,22 @@ export function ServerRail(): JSX.Element | null {
               // Closes them; it does not remove them. Removing is below, and
               // marked as the destructive thing it is.
               { label: 'Close All Folders', icon: 'folder', onClick: () => setOpenFolders([]) },
+              // Whose order the badge's servers are in, where the service keeps one.
+              ...(head && keeperOf(entry.folder, activeGroups, kept)
+                ? [
+                    entry.folder.arranged
+                      ? ({
+                          label: "Use Discord's Order and Folders",
+                          icon: 'sync',
+                          onClick: () => setFolders(followService(folders, activeGroups, entry.id))
+                        } as const)
+                      : ({
+                          label: 'Use My Own Order',
+                          icon: 'swap_vert',
+                          onClick: () => setFolders(keepOwnOrder(folders, entry.id))
+                        } as const)
+                  ]
+                : []),
               { separator: true },
               // What it held stays in the rail, where the folder was; only the
               // folder goes. A badge stays too - it is the account's tile - so
@@ -912,13 +943,13 @@ export function ServerRail(): JSX.Element | null {
                     label: 'Take Everything Out',
                     icon: 'folder_off',
                     disabled: entry.folder.members.length === 0,
-                    onClick: () => apply(dissolveFolder(ordered, layout, entry.id, synced))
+                    onClick: () => apply(dissolveFolder(ordered, layoutByHand(entry), entry.id, synced))
                   }
                 : {
                     label: 'Remove folder',
                     icon: 'delete',
                     danger: true,
-                    onClick: () => apply(dissolveFolder(ordered, layout, entry.id, synced))
+                    onClick: () => apply(dissolveFolder(ordered, layoutByHand(entry), entry.id, synced))
                   }
             ]}
             onClose={() => setFolderMenu(null)}
@@ -932,15 +963,24 @@ export function ServerRail(): JSX.Element | null {
           // A badge goes by its account's name.
           named={!settings.head}
           onSave={(name, colour) => {
-            setFolders(folders.map((f) => (f.id === settings.id ? { ...f, name, colour } : f)))
+            if (folders.some((f) => f.id === settings.id)) {
+              setFolders(folders.map((f) => (f.id === settings.id ? { ...f, name, colour } : f)))
+            } else {
+              // The service's own folder: what it holds is still the service's to say.
+              setLooks({ ...looks, [settings.id]: { name, colour } })
+            }
             setSettings(null)
           }}
           onClose={() => setSettings(null)}
         />
       )}
 
-      {stoatSettings && buffers.find((b) => b.groupId === stoatSettings.id) && <StoatServerSettings bufferId={buffers.find((b) => b.groupId === stoatSettings.id)!.id} onClose={() => setStoatSettings(null)} />}
-      {configuring && <SteamGroupSettings accountId={configuring.accountId} railId={configuring.id} onClose={() => setConfiguring(null)} />}
+      {configuring &&
+        (steamGroupOfRail(configuring.id) ? (
+          <SteamGroupSettings accountId={configuring.accountId} railId={configuring.id} onClose={() => store.closeServerSettings()} />
+        ) : (
+          <StoatServerSettings groupId={configuring.id} onClose={() => store.closeServerSettings()} />
+        ))}
       {browsing && (
         <SpaceRooms
           accountId={browsing.accountId}

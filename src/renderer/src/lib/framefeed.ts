@@ -119,6 +119,7 @@ export function feedFrame(key: string, d: FeedFrame): void {
   }
   if (!d.frame) return
   const bytes = fromBase64(d.frame)
+  if (!bytes) return
   const wantedCodec = d.keyframe ? decoderCodecFor(d.codec, bytes) : undefined
   let feed = feeds.get(key)
   if (feed && wantedCodec && feed.codec !== wantedCodec) {
@@ -191,8 +192,13 @@ export const streamKey = (accountId: string, key: string): string => `stream:${a
  * Base64 back to bytes. The frames cross the RPC boundary as text because
  * that is what the event bus carries.
  */
-function fromBase64(text: string): Uint8Array {
-  const binary = atob(text)
+function fromBase64(text: string): Uint8Array | null {
+  let binary: string
+  try {
+    binary = atob(text)
+  } catch {
+    return null
+  }
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
   return bytes

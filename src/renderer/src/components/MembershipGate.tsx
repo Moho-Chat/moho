@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Icon } from './Icon'
 import { Modal } from './Modal'
 import { useChat, useStore } from '../state/hooks'
+import { useMediaUrl } from '../lib/route'
 import type { BufferEntry } from '../state/store'
 
 /**
@@ -106,6 +107,7 @@ export function MembershipGate({ buffer }: { buffer: BufferEntry }): JSX.Element
       .finally(() => setBusy(false))
   }
 
+  const media = useMediaUrl(group.accountId)
   const guild = rules?.guild
   const icon = guild?.id && guild.icon ? `https://cdn.discordapp.com/icons/${guild.id}/${guild.icon}.png?size=128` : group.iconUrl
   const name = guild?.name || group.name
@@ -124,7 +126,7 @@ export function MembershipGate({ buffer }: { buffer: BufferEntry }): JSX.Element
         <Modal title={name} icon="gavel" className="membership-rules" onClose={() => setRules(null)}>
           <div className="membership-body">
             <div className="membership-card">
-              {icon ? <img className="membership-card-icon" src={icon} alt="" /> : <Icon name="groups" size={40} />}
+              {icon ? <img className="membership-card-icon" src={media(icon)} alt="" /> : <Icon name="groups" size={40} />}
               <div className="membership-card-name">{name}</div>
               {(guild?.approximate_presence_count || guild?.approximate_member_count) && (
                 <div className="small muted">

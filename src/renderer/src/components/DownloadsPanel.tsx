@@ -3,7 +3,8 @@ import { Icon, IconButton } from './Icon'
 import { ContextMenu, type MenuEntry } from './ContextMenu'
 import { useChat, useStore } from '../state/hooks'
 import { formatRelativeTime } from '../lib/util'
-import { humanRate, humanSize, looksExecutable, TransferBar } from './TransferPanel'
+import { humanRate, humanSize, TransferBar } from './TransferPanel'
+import { looksExecutable, visibleName } from '../../../shared/filenames'
 import type { DccTransfer } from '../../../shared/wire'
 
 /**
@@ -196,10 +197,7 @@ function Row({ transfer }: { transfer: DccTransfer }): JSX.Element {
   const onDisk = transfer.state === 'done' && !!transfer.path
 
   const file = (action: 'open' | 'reveal'): void => {
-    // A program is not opened on a click: it is shown where it is, and running it is somebody's own decision.
-    if (action === 'open' && looksExecutable(transfer.fileName)) {
-      if (!window.confirm(`${transfer.fileName} looks like a program. Opening it runs it.\n\nRun it?`)) return
-    }
+    // Whether it may simply be opened is main's to say: it asks about anything that is not a picture, video, sound or text.
     void window.moho.transferFile(action, transfer.id).then((r) => r.error && store.toast('error', r.error))
   }
 
@@ -210,8 +208,8 @@ function Row({ transfer }: { transfer: DccTransfer }): JSX.Element {
       </span>
 
       <div className="download-text">
-        <div className="ellipsis download-name" title={transfer.fileName}>
-          {transfer.fileName}
+        <div className="ellipsis download-name" title={visibleName(transfer.fileName)}>
+          {visibleName(transfer.fileName)}
         </div>
         <div className="small muted download-detail">
           <span className="download-from">

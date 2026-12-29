@@ -1,4 +1,5 @@
 import { EditMenu } from './components/EditMenu'
+import { DeepLinkAccountModal } from './components/DeepLinkAccountModal'
 import { useEffect, useState } from 'react'
 import { TitleBar } from './components/TitleBar'
 import { MessageList } from './components/MessageList'
@@ -17,6 +18,7 @@ import { IncomingCallPanel } from './components/IncomingCallPanel'
 import { StreamStage } from './components/StreamStage'
 import { Icon, IconButton } from './components/Icon'
 import { useActiveBuffer, useChat, usePref, usePrefsReady, useStore } from './state/hooks'
+import { accountOfBuffer, RouteAccount } from './lib/route'
 import { bufferDisplayName } from './lib/util'
 
 /**
@@ -73,11 +75,39 @@ export function Popout({ bufferId }: { bufferId: string }): JSX.Element {
     if (name) document.title = name
   }, [name])
 
+  // Tell the daemon this popout window is holding its Kick/Twitch channel
+  // open (and any stream player open in it), released by main on close/crash.
+  const isOnDemand =
+    buffer?.kind === 'channel' && (buffer.accountId.startsWith('kick:') || buffer.accountId.startsWith('twitch:'))
+  useEffect(() => {
+    if (!booted || !linkUp || !isOnDemand) return
+    void window.moho.rpc('setChannelViewing', { viewerId: `popout:${bufferId}`, bufferIds: [bufferId] }).catch(() => {})
+    return () => {
+      void window.moho.rpc('setChannelViewing', { viewerId: `popout:${bufferId}`, bufferIds: [] }).catch(() => {})
+    }
+  }, [booted, linkUp, isOnDemand, bufferId])
+
+  useEffect(() => {
+    if (!booted || !linkUp) return
+    const streamId =
+      watching?.bufferId && (watching.accountId.startsWith('kick:') || watching.accountId.startsWith('twitch:'))
+        ? watching.bufferId
+        : ''
+    void window.moho
+      .rpc('setChannelViewing', { viewerId: `stream:popout:${bufferId}`, bufferIds: streamId ? [streamId] : [] })
+      .catch(() => {})
+  }, [booted, linkUp, bufferId, watching])
+
   const account = useChat((s) => s.accounts.find((a) => a.id === buffer?.accountId))
+  const routeAccountId = buffer?.accountId ?? accountOfBuffer(bufferId)
+  useEffect(() => {
+    window.moho?.setActiveAccount?.(routeAccountId)
+  }, [routeAccountId])
   const searching = useChat((s) => s.searchPane) && !!buffer
   const showMembers = !membersFolded && buffer?.kind === 'channel'
 
   return (
+    <RouteAccount.Provider value={routeAccountId}>
     <div className="app popout">
       <TitleBar title={name || 'moho'} />
 
@@ -172,7 +202,9 @@ export function Popout({ bufferId }: { bufferId: string }): JSX.Element {
       {activeCall && activeCall.bufferId !== bufferId && <CallStage mode="pip" />}
       {watching && watching.bufferId !== bufferId && <StreamStage mode="pip" />}
       <Toasts />
+      <DeepLinkAccountModal />
       <EditMenu />
     </div>
+    </RouteAccount.Provider>
   )
 }

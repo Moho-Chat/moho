@@ -35,11 +35,32 @@ export const PREF_DEFAULTS: Record<string, unknown> = {
   'filters.showJoinPart': true,
   'filters.showTopic': true,
   'filters.showMode': true,
-  'hotkey.toggle': 'Control+Shift+M'
+  'hotkey.toggle': 'Control+Shift+M',
+  'gif.discordAccounts': {}
+}
+
+/**
+ * Names every object already answers to. A preference called one of them would
+ * be read as, or change, the object holding the preferences instead (C4).
+ */
+const NOT_A_NAME: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
+
+/** Whether something names a preference. The window sends it, so it may be anything at all. */
+export function isPrefKey(key: unknown): key is string {
+  return typeof key === 'string' && key !== '' && !NOT_A_NAME.has(key)
+}
+
+/** What a preferences file holds: an object with no prototype and no key that is not a preference's name. */
+function parsePrefs(json: string): Record<string, unknown> {
+  const out: Record<string, unknown> = Object.create(null)
+  const parsed: unknown = JSON.parse(json)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return out
+  for (const [key, value] of Object.entries(parsed)) if (isPrefKey(key)) out[key] = value
+  return out
 }
 
 export class Prefs extends EventEmitter {
-  private data: Record<string, unknown> = {}
+  private data: Record<string, unknown> = Object.create(null)
   private file: string
   private writeTimer: NodeJS.Timeout | null = null
 
@@ -51,10 +72,10 @@ export class Prefs extends EventEmitter {
 
   private load(): void {
     try {
-      this.data = JSON.parse(fs.readFileSync(this.file, 'utf8'))
+      this.data = parsePrefs(fs.readFileSync(this.file, 'utf8'))
     } catch {
       // Missing or corrupt: start from defaults rather than refusing to run.
-      this.data = {}
+      this.data = Object.create(null)
     }
     this.renameSneedchat()
   }
@@ -78,7 +99,7 @@ export class Prefs extends EventEmitter {
     if (!before.includes('sockchat')) return
     // Both spellings it appears in: an account id ends in a colon, and the
     // per-service upload host is keyed "uploads.sockchat.media".
-    this.data = JSON.parse(
+    this.data = parsePrefs(
       before.replaceAll('sockchat:', 'sneedchat:').replaceAll('uploads.sockchat.', 'uploads.sneedchat.')
     )
     log.info('prefs: renamed sockchat: ids to sneedchat:')
@@ -100,12 +121,13 @@ export class Prefs extends EventEmitter {
   }
 
   get<T>(key: string, fallback?: T): T {
-    if (key in this.data) return this.data[key] as T
+    if (Object.hasOwn(this.data, key)) return this.data[key] as T
     if (fallback !== undefined) return fallback
-    return PREF_DEFAULTS[key] as T
+    return (Object.hasOwn(PREF_DEFAULTS, key) ? PREF_DEFAULTS[key] : undefined) as T
   }
 
   set(key: string, value: unknown): void {
+    if (!isPrefKey(key)) throw new Error('not a preference')
     this.data[key] = value
     this.scheduleFlush()
     this.emit('change', key, value)

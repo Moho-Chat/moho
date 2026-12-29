@@ -415,6 +415,8 @@ export function buildSmilieIndex(smilies: SmilieEntry[]): SmilieIndex {
 export type ChannelIndex = Record<string, { bufferId: string; name: string }>
 
 export interface FormatOptions {
+  /** Which service this message belongs to; gates service-specific emoji and emote tokens (C2). */
+  service?: string
   revealedSpoilers?: Record<number, boolean>
   isSneedchat?: boolean
   smilies?: SmilieIndex | null
@@ -603,9 +605,12 @@ export function xmppStyle(escaped: string): string {
 
 export function formatMessage(text: string, opts: FormatOptions = {}): string {
   if (!text) return text
+  const service = opts.service
   // A Steam picture or video named in a line that is not drawing its media - a
   // quoted reply, a preview - is the address it names.
-  text = text.replace(STEAM_MEDIA_MARK_RE, '$2')
+  if (service === 'steam') {
+    text = text.replace(STEAM_MEDIA_MARK_RE, '$2')
+  }
   const revealed = opts.revealedSpoilers || {}
   // First, because the codes are invisible characters sitting anywhere in the
   // line: a colour code inside a URL or between a pair of asterisks would
@@ -660,30 +665,43 @@ export function formatMessage(text: string, opts: FormatOptions = {}): string {
 
   // Discord custom emoji, which arrive in the body as `<:name:id>` (or
   // `<a:name:id>` when animated) and were previously shown exactly like that.
-  // No lookup is needed - the id is in the token, and the picture is public -
-  // so this works for any guild's emoji, including ones from a server this
-  // account is not in.
-  out = out.replace(/&lt;(a?):([A-Za-z0-9_~]{2,32}):(\d+)&gt;/g, (_m, _anim: string, name: string, id: string) =>
-    stow(`<img src="${discordEmojiUrl(id, 48)}" class="custom-emoji" alt=":${name}:">`)
-  )
+  // Accepted only on Discord so another service's plain text cannot trigger it (C2).
+  if (service === 'discord') {
+    out = out.replace(/&lt;(a?):([A-Za-z0-9_~]{2,32}):(\d+)&gt;/g, (_m, _anim: string, name: string, id: string) =>
+      stow(`<img src="${discordEmojiUrl(id, 48)}" class="custom-emoji" alt=":${name}:">`)
+    )
+  }
 
   // Stoat's custom emoji, which the daemon writes as `[stoat:emoji:name:file://...]`: the picture is a file it has named in
   // its own cache (and fetches when this draws it), and only that folder is accepted, so a message cannot name another.
   // The path must start at a local root - `file:///...` or `file://C:\...` - never `file://\\host\share\...`, which
   // Windows would fetch over SMB and hand the sender the person's NetNTLM hash (#345).
-  out = out.replace(/\[(?:stoat|fluxer):emoji:([A-Za-z0-9_]{1,32}):(file:\/\/(?:\/(?![\\/])|[A-Za-z]:[\\/])[^\]\s]*[\\/](?:stoat|fluxer)-media[\\/][A-Za-z0-9._-]+)\]/g, (_m, name: string, src: string) =>
-    stow(`<img src="${src}" class="custom-emoji" alt=":${name}:">`)
-  )
+  if (service === 'stoat') {
+    out = out.replace(/\[stoat:emoji:([A-Za-z0-9_]{1,32}):(file:\/\/(?:\/(?![\\/])|[A-Za-z]:[\\/])[^\]\s]*[\\/]stoat-media[\\/][A-Za-z0-9._-]+)\]/g, (_m, name: string, src: string) =>
+      stow(`<img src="${src}" class="custom-emoji" alt=":${name}:">`)
+    )
+  }
+
+  // Fluxer's custom emoji, written the same way by the daemon.
+  if (service === 'fluxer') {
+    out = out.replace(/\[fluxer:emoji:([A-Za-z0-9_]{1,32}):(file:\/\/(?:\/(?![\\/])|[A-Za-z]:[\\/])[^\]\s]*[\\/]fluxer-media[\\/][A-Za-z0-9._-]+)\]/g, (_m, name: string, src: string) =>
+      stow(`<img src="${src}" class="custom-emoji" alt=":${name}:">`)
+    )
+  }
 
   // Mattermost's custom emoji, written the same way by the daemon; its names may hold `+` and `-` as well.
-  out = out.replace(/\[mattermost:emoji:([A-Za-z0-9_+-]{1,64}):(file:\/\/(?:\/(?![\\/])|[A-Za-z]:[\\/])[^\]\s]*[\\/]mattermost-media[\\/][A-Za-z0-9._-]+)\]/g, (_m, name: string, src: string) =>
-    stow(`<img src="${src}" class="custom-emoji" alt=":${name}:">`)
-  )
+  if (service === 'mattermost') {
+    out = out.replace(/\[mattermost:emoji:([A-Za-z0-9_+-]{1,64}):(file:\/\/(?:\/(?![\\/])|[A-Za-z]:[\\/])[^\]\s]*[\\/]mattermost-media[\\/][A-Za-z0-9._-]+)\]/g, (_m, name: string, src: string) =>
+      stow(`<img src="${src}" class="custom-emoji" alt=":${name}:">`)
+    )
+  }
 
   // Slack's own emoji (a workspace's), written the same way by the daemon; its names may hold `+`, `-` and `'`.
-  out = out.replace(/\[slack:emoji:([A-Za-z0-9_+'-]{1,64}):(file:\/\/(?:\/(?![\\/])|[A-Za-z]:[\\/])[^\]\s]*[\\/]slack-media[\\/][A-Za-z0-9._-]+)\]/g, (_m, name: string, src: string) =>
-    stow(`<img src="${src}" class="custom-emoji" alt=":${name}:">`)
-  )
+  if (service === 'slack') {
+    out = out.replace(/\[slack:emoji:([A-Za-z0-9_+'-]{1,64}):(file:\/\/(?:\/(?![\\/])|[A-Za-z]:[\\/])[^\]\s]*[\\/]slack-media[\\/][A-Za-z0-9._-]+)\]/g, (_m, name: string, src: string) =>
+      stow(`<img src="${src}" class="custom-emoji" alt=":${name}:">`)
+    )
+  }
 
   // Kick emotes, which arrive as `[emote:1082364:xqcAM]`. Like Discord's
   // above, no lookup is needed: the id is in the token and the picture is
@@ -691,34 +709,40 @@ export function formatMessage(text: string, opts: FormatOptions = {}): string {
   // subscriber-only ones, which is the point. Gating what somebody can *see*
   // on what they have paid for would leave a newcomer reading a chat that is
   // half raw tokens, and the tier gates sending, not looking.
-  out = out.replace(/\[emote:(\d+):([^\]]{0,64})\]/g, (_m, id: string, name: string) =>
-    stow(`<img src="${kickEmoteUrl(id)}" class="custom-emoji" alt=":${name}:">`)
-  )
+  if (service === 'kick') {
+    out = out.replace(/\[emote:(\d+):([^\]]{0,64})\]/g, (_m, id: string, name: string) =>
+      stow(`<img src="${kickEmoteUrl(id)}" class="custom-emoji" alt=":${name}:">`)
+    )
+  }
 
   // Twitch's own emotes, which arrive as `[twitch:emote:25:Kappa]`: the id for
   // the picture and the name for the words, so a screen reader and a copied
   // line both read "Kappa". Public and named by the token, like the others.
-  out = out.replace(/\[twitch:(a?emote):([A-Za-z0-9_]+):([^\]]{0,64})\]/g, (_m, kind: string, id: string, name: string) =>
-    stow(`<img src="${twitchEmoteUrl(id, kind === 'aemote')}" class="custom-emoji" alt="${name}" title="${name}">`)
-  )
-  // BetterTTV, FrankerFaceZ and 7TV are not drawn (Twitch does not carry them). A line stored while they were
-  // is read as the words it stands for.
-  out = out.replace(/\[twitch:(?:bttv|ffz|7tv):[A-Za-z0-9_]+:([^\]]{0,64})\]/g, '$1')
-  // A cheer: its picture and the amount beside it, as Twitch's chat draws one.
-  out = out.replace(/\[twitch:cheer:([a-z0-9]+):(\d{1,9})\]/g, (_m, prefix: string, amount: string) =>
-    stow(`<img src="${cheerUrl(prefix, Number(amount))}" class="custom-emoji" alt="${prefix}" title="${prefix} ${amount}"><span class="cheer-amount">${amount}</span>`)
-  )
+  if (service === 'twitch') {
+    out = out.replace(/\[twitch:(a?emote):([A-Za-z0-9_]+):([^\]]{0,64})\]/g, (_m, kind: string, id: string, name: string) =>
+      stow(`<img src="${twitchEmoteUrl(id, kind === 'aemote')}" class="custom-emoji" alt="${name}" title="${name}">`)
+    )
+    // BetterTTV, FrankerFaceZ and 7TV are not drawn (Twitch does not carry them). A line stored while they were
+    // is read as the words it stands for.
+    out = out.replace(/\[twitch:(?:bttv|ffz|7tv):[A-Za-z0-9_]+:([^\]]{0,64})\]/g, '$1')
+    // A cheer: its picture and the amount beside it, as Twitch's chat draws one.
+    out = out.replace(/\[twitch:cheer:([a-z0-9]+):(\d{1,9})\]/g, (_m, prefix: string, amount: string) =>
+      stow(`<img src="${cheerUrl(prefix, Number(amount))}" class="custom-emoji" alt="${prefix}" title="${prefix} ${amount}"><span class="cheer-amount">${amount}</span>`)
+    )
+  }
 
   // Steam's emoticons and stickers, which arrive as `[steam:emote:name]`. Like
   // the two above the picture is public and named by the token, so one that
   // somebody else sent draws whether or not this account has it. A sticker is
   // drawn larger, as Steam draws it.
-  out = out.replace(/\[steam:(emote|sticker):([^\]\r\n]{1,80})\]/g, (m, kind: string, shown: string) => {
-    // Escaped by now, and a name that was written with an ampersand in it is whole again.
-    const name = shown.replace(/&amp;/g, '&')
-    if (!steamTokenOf(`[steam:${kind}:${name}]`)) return m
-    return stow(`<img src="${steamPictureUrl(kind as 'emote' | 'sticker', name)}" class="${kind === 'sticker' ? 'custom-emoji steam-sticker' : 'custom-emoji'}" alt=":${shown}:">`)
-  })
+  if (service === 'steam') {
+    out = out.replace(/\[steam:(emote|sticker):([^\]\r\n]{1,80})\]/g, (m, kind: string, shown: string) => {
+      // Escaped by now, and a name that was written with an ampersand in it is whole again.
+      const name = shown.replace(/&amp;/g, '&')
+      if (!steamTokenOf(`[steam:${kind}:${name}]`)) return m
+      return stow(`<img src="${steamPictureUrl(kind as 'emote' | 'sticker', name)}" class="${kind === 'sticker' ? 'custom-emoji steam-sticker' : 'custom-emoji'}" alt=":${shown}:">`)
+    })
+  }
 
   // Discord channel links. What arrives is `<#1393001234568164748>` and
   // nothing else - no name anywhere in the payload - so this is the only
@@ -727,16 +751,18 @@ export function formatMessage(text: string, opts: FormatOptions = {}): string {
   // `channel:` href into a click that switches buffers rather than something
   // the browser navigates. An id nothing here knows still beats showing the
   // raw token, which reads as a bug.
-  out = out.replace(/&lt;#(\d+)&gt;/g, (_m, id: string) => {
-    const known = opts.channels?.[id]
-    if (!known) return stow('<span class="channel-mention unknown">#unknown-channel</span>')
-    // The "#" is drawn here, so a name that already carries one (IRC's do,
-    // and so does the Discord half of "Guild/#general") must not double it.
-    const label = known.name.replace(/^#+/, '')
-    return stow(
-      `<a href="channel:${encodeURIComponent(known.bufferId)}" class="channel-mention">#${escapeHtml(label)}</a>`
-    )
-  })
+  if (service === 'discord' || service === 'fluxer' || opts.channels) {
+    out = out.replace(/&lt;#(\d+)&gt;/g, (_m, id: string) => {
+      const known = opts.channels?.[id]
+      if (!known) return stow('<span class="channel-mention unknown">#unknown-channel</span>')
+      // The "#" is drawn here, so a name that already carries one (IRC's do,
+      // and so does the Discord half of "Guild/#general") must not double it.
+      const label = known.name.replace(/^#+/, '')
+      return stow(
+        `<a href="channel:${encodeURIComponent(known.bufferId)}" class="channel-mention">#${escapeHtml(label)}</a>`
+      )
+    })
+  }
 
   // Sneedchat smiley shortcodes - only for a Sneedchat buffer, and only after
   // code/anchor/spoiler content is stowed, so this never reaches inside a code
@@ -840,10 +866,24 @@ export function formatMessage(text: string, opts: FormatOptions = {}): string {
  * as if it might be a media file - a request that can only ever fail.
  */
 export function youtubeId(url: string): string | null {
-  const m = url.match(
-    /(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^\s#]*&)?v=|(?:watch|shorts|embed|live|v|e)\/)|youtu\.be\/)([\w-]{11})/
-  )
-  return m ? m[1] : null
+  // The parsed host decides, never text somewhere in the address: a card, its thumbnail and "Open on YouTube" all
+  // take this answer, and `grabber.example/youtube.com/watch?v=...` must not get any of them. A browser reads a
+  // backslash as a slash, and nothing YouTube writes carries one, a user name or a port.
+  const text = url.trim()
+  if (text.includes('\\')) return null
+  let at: URL
+  try {
+    at = new URL(text)
+  } catch {
+    return null
+  }
+  if ((at.protocol !== 'https:' && at.protocol !== 'http:') || at.username || at.password || at.port) return null
+  const on = (domain: string): boolean => at.hostname === domain || at.hostname.endsWith(`.${domain}`)
+  const id = (value: string | null | undefined): string | null => value?.match(/^[\w-]{11}/)?.[0] ?? null
+  if (on('youtu.be')) return id(at.pathname.slice(1))
+  if (!on('youtube.com') && !on('youtube-nocookie.com')) return null
+  if (at.pathname === '/watch') return id(at.searchParams.get('v'))
+  return id(at.pathname.match(/^\/(?:watch|shorts|embed|live|v|e)\/(.*)$/)?.[1])
 }
 
 export function hostnameOf(url: string): string {

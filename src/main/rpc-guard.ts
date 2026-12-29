@@ -52,8 +52,9 @@ const FILE_KEYS: ReadonlySet<string> = new Set([
 
 /** Keys that name a local file in one method only: elsewhere the same word is an emoji or a link. */
 const FILE_KEYS_IN: Readonly<Record<string, ReadonlySet<string>>> = {
-  // A server's new icon (Stoat, and Fluxer through the same call).
-  stoatManage: new Set(['icon'])
+  // A server's new icon (Stoat, Fluxer, and Discord).
+  stoatManage: new Set(['icon']),
+  discordManage: new Set(['icon'])
 }
 
 /** A value that names a file after a prefix: the rest of its values are pixels. */

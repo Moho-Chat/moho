@@ -94,3 +94,28 @@ describe('what leaving is called', () => {
     expect(leaveLabel(room, 'discord')).toBe('Remove from list')
   })
 })
+
+describe('Kick and Twitch channel menu options', () => {
+  it('offers ticked Join automatically and Notify me when live entries and toggles them', () => {
+    const toggleAutojoin = vi.fn()
+    const toggleNotify = vi.fn()
+    const list = entries(
+      {
+        account: { id: 'twitch:alice', service: 'twitch' },
+        channelAutojoin: true,
+        notifyLive: false,
+        onToggleChannelAutojoin: toggleAutojoin,
+        onToggleNotifyLive: toggleNotify
+      },
+      { id: 'twitch:alice|bob', accountId: 'twitch:alice', name: 'bob', kind: 'channel' }
+    )
+    const aj = list.find((e) => e.label === 'Join automatically')
+    const nl = list.find((e) => e.label === 'Notify me when live')
+    expect(aj?.checked).toBe(true)
+    expect(nl?.checked).toBe(false)
+    aj?.onClick?.()
+    nl?.onClick?.()
+    expect(toggleAutojoin).toHaveBeenCalledTimes(1)
+    expect(toggleNotify).toHaveBeenCalledTimes(1)
+  })
+})

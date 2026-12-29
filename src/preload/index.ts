@@ -193,8 +193,8 @@ const api = {
    * comes back and the browser refuses to let the page read it. The main
    * process has no such rule, being the thing that would enforce it.
    */
-  resolveImagePage: (url: string): Promise<string | null> =>
-    ipcRenderer.invoke(IPC.resolveImagePage, url),
+  resolveImagePage: (url: string, accountId?: string): Promise<string | null> =>
+    ipcRenderer.invoke(IPC.resolveImagePage, url, accountId),
 
   /** Puts a line of text on the system clipboard. */
   /** How large everything is drawn: 1 is as designed. */
@@ -251,10 +251,10 @@ const api = {
    */
   /** How big a file is, for the tray it is staged in; null for what cannot be read. */
   fileSize: (path: string): Promise<number | null> => ipcRenderer.invoke(IPC.fileSize, path),
-  copyImage: (source: string, dataUrl?: string): Promise<{ error?: string }> =>
-    ipcRenderer.invoke(IPC.copyImage, source, dataUrl),
-  downloadMedia: (source: string, filename?: string): Promise<{ path?: string; error?: string }> =>
-    ipcRenderer.invoke(IPC.downloadMedia, source, filename),
+  copyImage: (source: string, dataUrl?: string, accountId?: string): Promise<{ error?: string }> =>
+    ipcRenderer.invoke(IPC.copyImage, source, dataUrl, accountId),
+  downloadMedia: (source: string, filename?: string, accountId?: string): Promise<{ path?: string; error?: string }> =>
+    ipcRenderer.invoke(IPC.downloadMedia, source, filename, accountId),
   readClipboardImage: (): Promise<string | null> => ipcRenderer.invoke(IPC.readClipboardImage),
   /** Keeps a video recorded in the box as a file, to be sent like one picked. */
   saveVideoClip: (webm: ArrayBuffer): Promise<string> => ipcRenderer.invoke(IPC.saveVideoClip, webm),
@@ -270,7 +270,7 @@ const api = {
       ipcRenderer.invoke(IPC.logsPreview),
     save: (): Promise<{ path?: string; sizeBytes?: number; error?: string }> =>
       ipcRenderer.invoke(IPC.logsSave),
-    upload: (): Promise<{ upload?: LogUploadInfo; uploads?: LogUploadInfo[]; error?: string }> =>
+    upload: (): Promise<{ upload?: LogUploadInfo; uploads?: LogUploadInfo[]; error?: string; cancelled?: true }> =>
       ipcRenderer.invoke(IPC.logsUpload),
     list: (): Promise<LogUploadInfo[]> => ipcRenderer.invoke(IPC.logsList),
     check: (): Promise<LogUploadInfo[]> => ipcRenderer.invoke(IPC.logsCheck),
@@ -297,6 +297,10 @@ const api = {
   /** Conversations in windows of their own. */
   /** Whether the screenshot harness started this window - see UI_SHOTS_FLAG. */
   uiShots: process.argv.includes(UI_SHOTS_FLAG),
+
+  setActiveAccount: (accountId: string | null): void => {
+    ipcRenderer.sendSync(IPC.activeAccount, accountId ?? null)
+  },
 
   popout: {
     /** Set only in a popped-out window, naming the conversation it shows. */

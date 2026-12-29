@@ -234,6 +234,41 @@ describe('Anonymizer', () => {
     ).toBe('xmpp[user#2@server#5]: signed in as user#2@server#5/moho.[resource]')
   })
 
+  it('takes names, file names, address paths and message text out of older lines (#372 D9)', () => {
+    const a = new Anonymizer({ users: ['Grace Hopper'] })
+    const out = [
+      'dcc: offering "holiday photo.jpg" (12 bytes) to ada on 192.0.2.7:5000',
+      'dcc: accepting "tax return.pdf" from ada automatically',
+      'dcc: ada did not answer the resume; starting over',
+      'dcc: asking ada to continue "tax return.pdf" from 3 of 9',
+      'dcc: saved /home/ada/Downloads/My Holiday.jpg',
+      'xmpp[xmpp:me@example.org]: ada@example.org/phone offers diary.odt (44 bytes)',
+      'xmpp[xmpp:me@example.org]: received diary two.odt (44 bytes) directly',
+      'steam[steam:1]: sent a file to Zelda Fitz: https://steam.example.org/ugc/123456/SecretFile/',
+      'telegram: message 5 carries markup with no buttons this client draws: meet me at noon',
+      'discord[discord:1]: MESSAGE_CREATE {"author":{"username":"zelda"},"filename":"a.bin"}',
+      'error sending request for url (https://files.example.org/u/zelda/secret-plans?who=zelda&n=4#zelda)',
+      'Grace Hopper: is typing',
+      'could not read report-final.docx and (résumé.PNG).'
+    ]
+      .map((l) => a.line(l))
+      .join('\n')
+    for (const gone of ['holiday', 'tax return', 'ada ', ' ada', 'Holiday', 'diary', 'Zelda', 'zelda', 'SecretFile', 'secret-plans', 'noon', 'Grace', 'report', 'sumé'])
+      expect(out, gone).not.toContain(gone)
+    expect(out).toContain('did not answer the resume')
+  })
+
+  it('leaves the lines the daemon writes now readable', () => {
+    const a = new Anonymizer()
+    for (const line of [
+      'dcc: the sender did not answer the resume; starting over',
+      'dcc: asking again for a file (1 MB of 2 MB so far)',
+      'sneedchat: nobilis/src/backend/sneedchat/chat.rs:12',
+      'vault: sealed accounts.toml at rest'
+    ])
+      expect(a.line(line)).toBe(line)
+  })
+
   it('scrubs pre-seeded known names anywhere in free-form lines without mangling stopwords', () => {
     const a = new Anonymizer({
       users: ['Salastil', 'info'],

@@ -14,17 +14,20 @@ import { steamTokenOf } from './format'
  * cached file (empty while it has not been fetched).
  */
 export function sneedchatReactionOf(emoji: string): { code: string; title: string; path: string } | null {
-  const m = emoji.match(/^\[sneedchat:reaction:([A-Za-z0-9_-]{1,64}):([A-Za-z0-9 ]*):((?:file:\/\/[^\]\s]*[\\/]sneedchat-avatars[\\/][A-Za-z0-9._-]+(?:#\d+)?)?)\]$/)
+  const m = emoji.match(/^\[sneedchat:reaction:([A-Za-z0-9_-]{1,64}):([A-Za-z0-9 ]*):((?:file:\/\/(?:\/(?![\\/])|[A-Za-z]:[\\/])[^\]\s]*[\\/]sneedchat-avatars[\\/][A-Za-z0-9._-]+(?:#\d+)?)?)\]$/)
   return m ? { code: m[1], title: m[2], path: m[3] } : null
 }
 
 /**
  * A server's own emoji as the daemon holds it for Stoat, Fluxer, Mattermost and Slack: `[service:emoji:name:file://...]`,
  * the picture a file in that service's own cache. Only a local path is taken, never a network share (#345).
+ * When `service` is supplied, only tokens belonging to that service are accepted (C2).
  */
-export function serviceEmojiOf(emoji: string): { name: string; path: string } | null {
+export function serviceEmojiOf(emoji: string, service?: string): { name: string; path: string } | null {
   const m = emoji.match(/^\[(stoat|fluxer|mattermost|slack):emoji:([A-Za-z0-9_+'-]{1,64}):(file:\/\/(?:\/(?![\\/])|[A-Za-z]:[\\/])[^\]\s]*[\\/](stoat|fluxer|mattermost|slack)-media[\\/][A-Za-z0-9._-]+)\]$/)
-  return m && m[1] === m[4] ? { name: m[2], path: m[3] } : null
+  if (!m || m[1] !== m[4]) return null
+  if (service && m[1] !== service) return null
+  return { name: m[2], path: m[3] }
 }
 
 export function reactionLabel(emoji: string, unicodeNames: ReadonlyMap<string, string> = new Map()): string {

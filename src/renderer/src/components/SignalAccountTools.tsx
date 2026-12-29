@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useChat, useStore } from '../state/hooks'
-import { resolveMediaUrl } from '../lib/util'
+import { useMediaUrl } from '../lib/route'
 import { ChoiceSetting } from './settings/controls'
 import { Icon } from './Icon'
 import { SwitchRow } from './Switch'
@@ -27,6 +27,7 @@ function when(seconds: number): string {
  */
 export function SignalAccountTools({ account }: { account: Account }): JSX.Element {
   const store = useStore()
+  const media = useMediaUrl(account.id)
   const [devices, setDevices] = useState<Device[] | null>(null)
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
@@ -209,7 +210,7 @@ export function SignalAccountTools({ account }: { account: Account }): JSX.Eleme
             <>
               <div className="card">
                 <div className="setting-row">
-                  {profile.avatar ? <img className="tool-avatar" src={resolveMediaUrl(profile.avatar)} alt="" /> : <span className="tool-avatar placeholder"><Icon name="person" size={24} /></span>}
+                  {profile.avatar ? <img className="tool-avatar" src={media(profile.avatar)} alt="" /> : <span className="tool-avatar placeholder"><Icon name="person" size={24} /></span>}
                   <div className="setting-text">
                     <div>{profile.avatar ? 'Your picture' : 'No picture yet'}</div>
                     <div className="small muted">A JPEG, PNG or WebP.</div>

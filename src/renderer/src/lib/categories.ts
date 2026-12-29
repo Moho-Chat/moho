@@ -1,3 +1,4 @@
+import type { VoiceChannel } from '../../../shared/wire'
 import type { BufferEntry } from '../state/store'
 
 /**
@@ -24,6 +25,13 @@ export interface CategorySection {
   /** Whether this heading is the user's rather than the service's. */
   custom: boolean
   buffers: BufferEntry[]
+  /**
+   * The voice channels under it that are not conversations - Discord's. Drawn
+   * after its text channels, as Discord does whatever their positions say.
+   * Elsewhere (Stoat, Fluxer) a voice channel is a conversation with a call in
+   * it, and is among `buffers` where the service put it.
+   */
+  voice: VoiceChannel[]
 }
 
 /**
@@ -55,9 +63,11 @@ export function sections(
    * heading the service added since is not in it, and lands after the ones
    * that are rather than somewhere arbitrary among them.
    */
-  order: string[] = []
+  order: string[] = [],
+  voice: VoiceChannel[] = []
 ): CategorySection[] {
   const loose: BufferEntry[] = []
+  const looseVoice: VoiceChannel[] = []
   const byCustom = new Map<string, BufferEntry[]>(custom.map((c) => [c.id, []]))
   const byService = new Map<string, BufferEntry[]>()
 
@@ -77,16 +87,33 @@ export function sections(
     loose.push(b)
   }
 
+  const voiceUnder = new Map<string, VoiceChannel[]>()
+  for (const v of voice) {
+    // A daemon from before it said where they go leaves them a heading of their own.
+    const heading = v.position === undefined ? 'Voice' : v.category
+    if (heading) voiceUnder.set(heading, [...(voiceUnder.get(heading) ?? []), v])
+    else looseVoice.push(v)
+  }
+  const services = [...byService].map(([name, list]) => ({ name, buffers: list, voice: voiceUnder.get(name) ?? [] }))
+  // A heading with nothing but voice channels goes where the service has it among the others.
+  const starts = (s: { buffers: BufferEntry[] }): number => Math.min(...s.buffers.map((b) => b.position || 0))
+  for (const [name, list] of voiceUnder) {
+    if (byService.has(name)) continue
+    const at = Math.min(...list.map((v) => v.position ?? Infinity))
+    const next = services.findIndex((s) => (s.buffers.length ? starts(s) : Math.min(...s.voice.map((v) => v.position ?? Infinity))) > at)
+    services.splice(next === -1 ? services.length : next, 0, { name, buffers: [], voice: list })
+  }
+
   const out: CategorySection[] = []
-  if (loose.length) out.push({ key: '~loose', custom: false, buffers: loose })
+  if (loose.length || looseVoice.length) out.push({ key: '~loose', custom: false, buffers: loose, voice: looseVoice })
   // A person's own headings sit above the service's: they were made
   // deliberately, and burying them under a server's twenty categories would
   // defeat the point of making them.
   for (const c of custom) {
-    out.push({ key: c.id, name: c.name, custom: true, buffers: byCustom.get(c.id) ?? [] })
+    out.push({ key: c.id, name: c.name, custom: true, buffers: byCustom.get(c.id) ?? [], voice: [] })
   }
-  for (const [name, list] of byService) {
-    out.push({ key: `svc:${name}`, name, custom: false, buffers: list })
+  for (const s of services) {
+    out.push({ key: `svc:${s.name}`, custom: false, ...s })
   }
   return applyOrder(out, order)
 }

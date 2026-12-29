@@ -4,7 +4,7 @@ import { MatrixAddresses } from './MatrixAddresses'
 import { MatrixDeactivate } from './MatrixDeactivate'
 import { SideTabs, ToolPane } from './AccountList'
 import { useChat, usePref, useStore } from '../state/hooks'
-import { resolveMediaUrl } from '../lib/util'
+import { useMediaUrl } from '../lib/route'
 import type { Account, MatrixDevice } from '../../../shared/wire'
 
 /** What the homeserver says this account is called and looks like. */
@@ -51,6 +51,7 @@ interface CrossSigningStatus {
  */
 export function MatrixAccountTools({ account }: { account: Account }): JSX.Element {
   const store = useStore()
+  const media = useMediaUrl(account.id)
   const verification = useChat((s) => s.matrixVerification)
   const [devices, setDevices] = useState<MatrixDevice[] | null>(null)
   const [loading, setLoading] = useState(false)
@@ -151,7 +152,7 @@ export function MatrixAccountTools({ account }: { account: Account }): JSX.Eleme
       </div>
       <div className="device-row">
         {profile?.avatarUrl ? (
-          <img className="account-avatar" src={resolveMediaUrl(profile.avatarUrl)} alt="" />
+          <img className="account-avatar" src={media(profile.avatarUrl)} alt="" />
         ) : (
           <Icon name="account_circle" size={18} />
         )}

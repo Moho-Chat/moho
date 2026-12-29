@@ -42,11 +42,36 @@ describe('emoji and emotes', () => {
     expect(emojiPreview('😂')).toBeNull()
   })
 
-  it('draws Discord custom emoji and Kick emotes inline', () => {
-    const html = formatMessage('hi <a:dance:42> and [emote:7:wave]')
-    expect(html).toContain(`<img src="${discordEmojiUrl('42', 48)}" class="custom-emoji" alt=":dance:">`)
-    expect(html).toContain('alt=":wave:"')
-    expect(html).toContain('files.kick.com/emotes/7/fullsize')
+  it('draws Discord custom emoji and Kick emotes inline on their own services', () => {
+    const discordHtml = formatMessage('hi <a:dance:42>', { service: 'discord' })
+    expect(discordHtml).toContain(`<img src="${discordEmojiUrl('42', 48)}" class="custom-emoji" alt=":dance:">`)
+    const kickHtml = formatMessage('and [emote:7:wave]', { service: 'kick' })
+    expect(kickHtml).toContain('alt=":wave:"')
+    expect(kickHtml).toContain('files.kick.com/emotes/7/fullsize')
+  })
+
+  it('ignores every service-specific emoji token on other services or when no service is given (C2)', () => {
+    const tokens = [
+      '<a:dance:42>',
+      '[stoat:emoji:x:file:///home/me/.cache/nobilis/stoat-media/a.png]',
+      '[stoat:emoji:x:file:///%/stoat-media/a]',
+      '[fluxer:emoji:x:file:///home/me/.cache/nobilis/fluxer-media/a.png]',
+      '[mattermost:emoji:x:file:///home/me/.cache/nobilis/mattermost-media/a.png]',
+      '[slack:emoji:x:file:///home/me/.cache/nobilis/slack-media/a.png]',
+      '[emote:7:wave]',
+      '[twitch:emote:25:Kappa]',
+      '[twitch:cheer:cheer:100]',
+      '[steam:emote:steamhappy]',
+      '[steam:sticker:CatSurprise]'
+    ]
+    for (const token of tokens) {
+      expect(formatMessage(token), `omitted service: ${token}`).not.toContain('<img')
+      expect(formatMessage(token, { service: 'irc' }), `irc: ${token}`).not.toContain('<img')
+      expect(formatMessage(token, { service: 'matrix' }), `matrix: ${token}`).not.toContain('<img')
+    }
+    // Cross-service check: Stoat token is ignored on Discord and Discord token is ignored on Stoat.
+    expect(formatMessage('[stoat:emoji:party:file:///home/me/.cache/nobilis/stoat-media/a.png]', { service: 'discord' })).not.toContain('<img')
+    expect(formatMessage('<:wave:42>', { service: 'stoat' })).not.toContain('<img')
   })
 
   it('replaces the longest Sneedchat shortcode first', () => {
@@ -137,10 +162,11 @@ describe('formatMessage', () => {
 
   it('links Discord channel mentions it knows, and says so when it does not', () => {
     const channels = { '55': { bufferId: 'discord:1|g/#general', name: '#general' } }
-    expect(formatMessage('see <#55>', { channels })).toContain(
+    expect(formatMessage('see <#55>', { service: 'discord', channels })).toContain(
       `<a href="channel:${encodeURIComponent('discord:1|g/#general')}" class="channel-mention">#general</a>`
     )
-    expect(formatMessage('see <#99>')).toContain('#unknown-channel')
+    expect(formatMessage('see <#99>', { service: 'discord' })).toContain('#unknown-channel')
+    expect(formatMessage('see <#99>', { service: 'irc' })).not.toContain('#unknown-channel')
   })
 
   it('turns markdown and bare links into markup', () => {
@@ -186,7 +212,7 @@ describe('third-party text is text (#247)', () => {
   })
 
   it('still draws what it built itself', () => {
-    expect(formatMessage('<:ok:1>')).toContain('<img src="https://cdn.discordapp.com/emojis/1.webp')
+    expect(formatMessage('<:ok:1>', { service: 'discord' })).toContain('<img src="https://cdn.discordapp.com/emojis/1.webp')
     expect(formatMessage('<#5>', { channels: { '5': { bufferId: 'b', name: 'c' } } })).toContain('class="channel-mention"')
     expect(formatMessage('a & b < c')).toBe('a &amp; b &lt; c')
   })
@@ -209,6 +235,27 @@ describe('media in a message', () => {
       expect(youtubeId(url), url).toBe('dQw4w9WgXcQ')
     }
     expect(youtubeId('https://example.com/watch?v=dQw4w9WgXcQ')).toBeNull()
+  })
+
+  it('takes only an address whose host is YouTube\'s (#372 C10)', () => {
+    for (const url of [
+      'https://grabber.example/youtube.com/watch?v=dQw4w9WgXcQ',
+      'https://evilyoutube.com/watch?v=dQw4w9WgXcQ',
+      'https://notyoutu.be/dQw4w9WgXcQ',
+      'https://youtube.com.grabber.example/youtu.be/dQw4w9WgXcQ',
+      'https://grabber.example/?u=https://youtu.be/dQw4w9WgXcQ',
+      'https://youtube.com@grabber.example/watch?v=dQw4w9WgXcQ',
+      'https://user@youtube.com/watch?v=dQw4w9WgXcQ',
+      'https://grabber.example\\@youtube.com/watch?v=dQw4w9WgXcQ',
+      'https://youtube.com:8443/watch?v=dQw4w9WgXcQ',
+      'https://youtube.com./watch?v=dQw4w9WgXcQ',
+      'https://youtu.be.grabber.example/dQw4w9WgXcQ',
+      'ftp://youtube.com/watch?v=dQw4w9WgXcQ'
+    ]) {
+      expect(youtubeId(url), url).toBeNull()
+    }
+    expect(youtubeId('https://m.youtube.com/watch?v=dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ')
+    expect(youtubeId('https://youtu.be/dQw4w9WgXcQ?si=abc')).toBe('dQw4w9WgXcQ')
   })
 
   it('classifies pictures, video and YouTube, once each', () => {
@@ -316,7 +363,7 @@ describe('the forum\'s own files', () => {
 
 describe("Twitch's emotes and cheers in a message", () => {
   it("draws Twitch's own, still and moving, and reads a stored third-party emote as its word", () => {
-    const html = formatMessage('[twitch:emote:25:Kappa] [twitch:aemote:emotesv2_abc:Dance] [twitch:bttv:a1:OMEGALUL] [twitch:7tv:01AB:GAMBA]')
+    const html = formatMessage('[twitch:emote:25:Kappa] [twitch:aemote:emotesv2_abc:Dance] [twitch:bttv:a1:OMEGALUL] [twitch:7tv:01AB:GAMBA]', { service: 'twitch' })
     expect(html).toContain('emoticons/v2/25/default/dark/2.0')
     expect(html).toContain('emoticons/v2/emotesv2_abc/animated/dark/2.0')
     expect(html).toContain('OMEGALUL GAMBA')
@@ -326,7 +373,7 @@ describe("Twitch's emotes and cheers in a message", () => {
   })
 
   it('draws a cheer as its picture and its amount, at the tier the amount reaches', () => {
-    const html = formatMessage('[twitch:cheer:cheer:250] [twitch:cheer:kappa:5]')
+    const html = formatMessage('[twitch:cheer:cheer:250] [twitch:cheer:kappa:5]', { service: 'twitch' })
     expect(html).toContain('actions/cheer/dark/animated/100/2.gif')
     expect(html).toContain('actions/kappa/dark/animated/1/2.gif')
     expect(html).toContain('<span class="cheer-amount">250</span>')
@@ -339,7 +386,7 @@ describe("Twitch's emotes and cheers in a message", () => {
     expect(emojiPreview('[twitch:7tv:01AB:GAMBA]')).toBeNull()
     expect(emojiPreview('[twitch:nonsense:1:x]')).toBeNull()
     // An id with a slash in it is not an id, and cannot build another address.
-    expect(formatMessage('[twitch:emote:../x:y]')).not.toContain('emoticons/v2/..')
+    expect(formatMessage('[twitch:emote:../x:y]', { service: 'twitch' })).not.toContain('emoticons/v2/..')
   })
 })
 
@@ -417,32 +464,32 @@ describe('Stoat text', () => {
   })
 
   it('draws a custom emoji from the daemon’s own cache folder and from nowhere else', () => {
-    const own = formatMessage('hi [stoat:emoji:party:file:///home/me/.cache/nobilis/stoat-media/abc.png]')
+    const own = formatMessage('hi [stoat:emoji:party:file:///home/me/.cache/nobilis/stoat-media/abc.png]', { service: 'stoat' })
     expect(own).toContain('<img src="file:///home/me/.cache/nobilis/stoat-media/abc.png" class="custom-emoji" alt=":party:">')
-    const forged = formatMessage('hi [stoat:emoji:x:file:///etc/passwd]')
+    const forged = formatMessage('hi [stoat:emoji:x:file:///etc/passwd]', { service: 'stoat' })
     expect(forged).not.toContain('<img')
   })
 
   it('draws a custom emoji from a Windows cache path too', () => {
-    const own = formatMessage('hi [stoat:emoji:party:file://C:\\Users\\me\\AppData\\Local\\nobilis\\stoat-media\\abc.png]')
+    const own = formatMessage('hi [stoat:emoji:party:file://C:\\Users\\me\\AppData\\Local\\nobilis\\stoat-media\\abc.png]', { service: 'stoat' })
     expect(own).toContain('class="custom-emoji"')
     expect(own).not.toContain('[stoat:emoji')
   })
 
   // #345: a network path in an emoji token would be fetched over SMB on Windows and leak the NetNTLM hash.
   it.each([
-    'hi [stoat:emoji:x:file://\\\\evil\\share\\stoat-media\\a.png]',
-    'hi [fluxer:emoji:x:file:////evil/share/fluxer-media/a.png]',
-    'hi [stoat:emoji:x:file:///\\evil\\share\\stoat-media\\a.png]',
-    'hi [mattermost:emoji:x:file://\\\\evil\\share\\mattermost-media\\a.png]',
-    'hi [mattermost:emoji:x:file:////evil/share/mattermost-media/a.png]'
-  ])('draws no emoji from a network share: %s', (text) => {
-    expect(formatMessage(text)).not.toContain('<img')
+    ['stoat', 'hi [stoat:emoji:x:file://\\\\evil\\share\\stoat-media\\a.png]'],
+    ['fluxer', 'hi [fluxer:emoji:x:file:////evil/share/fluxer-media/a.png]'],
+    ['stoat', 'hi [stoat:emoji:x:file:///\\evil\\share\\stoat-media\\a.png]'],
+    ['mattermost', 'hi [mattermost:emoji:x:file://\\\\evil\\share\\mattermost-media\\a.png]'],
+    ['mattermost', 'hi [mattermost:emoji:x:file:////evil/share/mattermost-media/a.png]']
+  ])('draws no emoji from a network share: %s', (service, text) => {
+    expect(formatMessage(text, { service })).not.toContain('<img')
   })
 
   it('still draws Mattermost and Fluxer emoji from a local cache', () => {
-    expect(formatMessage('hi [mattermost:emoji:smile:file:///home/me/.cache/nobilis/mattermost-media/a.png]')).toContain('class="custom-emoji"')
-    expect(formatMessage('hi [fluxer:emoji:smile:file://C:\\Users\\me\\AppData\\Local\\nobilis\\fluxer-media\\a.png]')).toContain('class="custom-emoji"')
+    expect(formatMessage('hi [mattermost:emoji:smile:file:///home/me/.cache/nobilis/mattermost-media/a.png]', { service: 'mattermost' })).toContain('class="custom-emoji"')
+    expect(formatMessage('hi [fluxer:emoji:smile:file://C:\\Users\\me\\AppData\\Local\\nobilis\\fluxer-media\\a.png]', { service: 'fluxer' })).toContain('class="custom-emoji"')
   })
 
   it('is picked by name between colons', () => {

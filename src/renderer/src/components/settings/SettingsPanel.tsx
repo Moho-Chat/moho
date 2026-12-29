@@ -23,6 +23,8 @@ import { DEFAULT_SEARCH_ENGINE, SEARCH_ENGINES, validTemplate } from '../../lib/
 import { TunnelAllSwitch, useNetSettings } from './Tunnel'
 import { DebugSettings } from './DebugSettings'
 import { FilterSettings } from './FilterSettings'
+import { hotkeyRefusal } from '../../../../shared/hotkey'
+import { ROUTE_KEPT } from '../../../../shared/routing'
 import type { Account, DccPrefs } from '../../../../shared/wire'
 
 /**
@@ -641,8 +643,10 @@ function Keys({ keys }: { keys: string[] }): JSX.Element {
 function HotkeyRecorder(): JSX.Element {
   const [value, setValue] = usePref<string>('hotkey.toggle', 'Control+Shift+M')
   const [recording, setRecording] = useState(false)
+  const [refused, setRefused] = useState<string | null>(null)
 
   useEffect(() => {
+    setRefused(null)
     if (!recording) return
     const onKey = (e: KeyboardEvent): void => {
       e.preventDefault()
@@ -653,6 +657,9 @@ function HotkeyRecorder(): JSX.Element {
       }
       const accelerator = acceleratorOf(e)
       if (!accelerator) return
+      const why = hotkeyRefusal(accelerator)
+      setRefused(why)
+      if (why) return
       setValue(accelerator)
       setRecording(false)
     }
@@ -669,6 +676,11 @@ function HotkeyRecorder(): JSX.Element {
           Works from any program. Wayland compositors do not let an ordinary app grab keys globally, so this only takes
           effect under X11; on Wayland, bind your compositor to focus moho instead.
         </div>
+        {refused && (
+          <div className="small warn-text" role="alert">
+            {refused}.
+          </div>
+        )}
       </div>
       <button
         type="button"
@@ -1298,6 +1310,32 @@ function SneedchatSettings(): JSX.Element {
  * worth having and not all are worth having at once, so they are separable -
  * the same reasoning as IRC's join and part filters, for the same reason.
  */
+function ChannelAutojoinAllSetting({ service }: { service: 'kick' | 'twitch' }): JSX.Element {
+  const store = useStore()
+  const checked = useChat((s) =>
+    service === 'kick' ? s.channelPrefs.kickAutojoinAll : s.channelPrefs.twitchAutojoinAll
+  )
+  const name = service === 'kick' ? 'Kick' : 'Twitch'
+  const description = `Connects to every ${name} channel when moho starts instead of waiting until you open it. Uses more bandwidth, and ${name} may rate limit you if you have many channels. While a channel is not connected, mentions in it cannot be noticed.`
+  return (
+    <SettingsSection title="Channel connections">
+      <div className="setting-row">
+        <div className="setting-text">
+          <div className="setting-label">Join every channel automatically</div>
+          <div className="small muted">{description}</div>
+        </div>
+        <Switch
+          checked={checked}
+          label="Join every channel automatically"
+          onChange={(on) =>
+            void store.setChannelPrefs(service === 'kick' ? { kickAutojoinAll: on } : { twitchAutojoinAll: on })
+          }
+        />
+      </div>
+    </SettingsSection>
+  )
+}
+
 function KickSettings(): JSX.Element {
   return (
     <>
@@ -1305,6 +1343,8 @@ function KickSettings(): JSX.Element {
         title="Kick"
         description="Channels are watched per account - open the Accounts pane, expand a Kick account and use Sync my follows, or add one by handle with the + beside the account. Kick chat is public, so an account signed out still reads everything."
       />
+
+      <ChannelAutojoinAllSetting service="kick" />
 
       <SettingsSection
         title="What to show besides chat"
@@ -1605,6 +1645,8 @@ function TwitchSettings(): JSX.Element {
         description="Channels are opened from the Join panel by name. Twitch's chat is public, so an account that never signs in still reads every channel; signing in adds talking and the channels you follow. Add an account from the Accounts pane."
       />
 
+      <ChannelAutojoinAllSetting service="twitch" />
+
       <SettingsSection
         title="What to show besides chat"
         description="The same choices as Kick's: one setting covers a kind of event on both services."
@@ -1696,7 +1738,7 @@ function TorSettings(): JSX.Element {
         // Tor or a proxy decides the composer's route icon.
         void store.refreshNetSettings()
       })
-      .catch((e: Error) => store.toast('error', e.message))
+      .catch((e: Error) => store.toast(e.message === ROUTE_KEPT ? 'info' : 'error', e.message))
   }
 
   return (

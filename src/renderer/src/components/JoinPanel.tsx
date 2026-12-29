@@ -497,7 +497,7 @@ function StoatJoin({ account }: { account: Account }): JSX.Element {
       .then(async (r) => {
         setGuildName('')
         await store.refreshBuffers()
-        store.selectGroup(r.groupId)
+        store.openGroup(r.groupId)
         if (r.bufferId) await store.selectBuffer(r.bufferId)
         store.toast('info', `Made ${name.trim()}`)
       })
@@ -924,7 +924,7 @@ function SteamJoin({ account }: { account: Account }): JSX.Element {
       .then((r) => {
         setGroupLink('')
         store.toast('info', `Joined ${r.name || 'the group'}`)
-        store.selectGroup(r.groupId)
+        store.openGroup(r.groupId)
       })
       .catch((e: Error) => store.toast('error', e.message))
       .finally(() => setBusy(false))
@@ -937,7 +937,7 @@ function SteamJoin({ account }: { account: Account }): JSX.Element {
       .rpc<{ groupId: string }>('steamChatGroupAction', { accountId: account.id, action: 'create', name: typed })
       .then((r) => {
         setGroupName('')
-        store.selectGroup(r.groupId)
+        store.openGroup(r.groupId)
       })
       .catch((e: Error) => store.toast('error', e.message))
       .finally(() => setBusy(false))

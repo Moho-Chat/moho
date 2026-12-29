@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { accountOfBuffer } from '../lib/route'
+import { accountOfBuffer, routedUrl } from '../lib/route'
 import { Icon, IconButton, ServiceMark } from './Icon'
 import { Avatar } from './Avatar'
 import { useChat, usePref, useStore } from '../state/hooks'
@@ -32,6 +32,7 @@ export function MentionsPage(): JSX.Element {
   const store = useStore()
   const buffers = useChat((s) => s.buffers)
   const accounts = useChat((s) => s.accounts)
+  const tunnelAll = useChat((s) => s.tunnelAll)
   const groups = useChat((s) => s.groups)
   const rows = useChat((s) => s.mentions)
   const [muted] = usePref<string[]>('mutedBuffers', [])
@@ -63,7 +64,7 @@ export function MentionsPage(): JSX.Element {
   }
   const isUnread = (m: Message): boolean => isUnreadMention(m, marks)
   const places = useMemo(() => {
-    const seen = new Map<string, { id: string; name: string; service: string; iconUrl?: string; total: number; unread: number }>()
+    const seen = new Map<string, { id: string; accountId?: string; name: string; service: string; iconUrl?: string; total: number; unread: number }>()
     for (const m of live) {
       const id = placeOf(m)
       const group = groups.find((g) => g.id === id)
@@ -72,6 +73,7 @@ export function MentionsPage(): JSX.Element {
         seen.get(id) ??
         ({
           id,
+          accountId: group?.accountId ?? account?.id,
           name: id === 'gone' ? 'Closed conversations' : group && group.kind !== 'account' && group.kind !== 'dms' ? group.name : account ? `${account.displayName || account.id}` : 'Unknown',
           service: group?.service ?? account?.service ?? '',
           iconUrl: group?.iconUrl,
@@ -83,7 +85,12 @@ export function MentionsPage(): JSX.Element {
     return [...seen.values()]
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live.length, marks, groups, accounts, buffers])
-  const media = resolveMediaUrl
+  const strictIds = useMemo(() => new Set(accounts.filter((a) => a.routeLevel === 'strict').map((a) => a.id)), [accounts])
+  const mediaFor = (url: string, accountId?: string): string => {
+    if (!url) return url
+    if (!tunnelAll && accountId && strictIds.has(accountId) && /^https?:\/\//i.test(url)) return routedUrl(url)
+    return resolveMediaUrl(url)
+  }
 
   const inPlace = live.filter((m) => place === 'all' || placeOf(m) === place)
   const mentions = inPlace.filter((m) => !unreadOnly || isUnread(m))
@@ -136,7 +143,7 @@ export function MentionsPage(): JSX.Element {
             onClick={() => setPlace(p.id)}
           >
             {p.iconUrl ? (
-              <img className="mentions-place-icon" src={media(p.iconUrl)} alt="" />
+              <img className="mentions-place-icon" src={mediaFor(p.iconUrl, p.accountId)} alt="" />
             ) : (
               <span className="mentions-place-icon mark">
                 <ServiceMark icon={serviceIcon(p.service as never)} size={12} />
@@ -214,7 +221,7 @@ export function MentionsPage(): JSX.Element {
                         )}
                         <span className="mention-text-two">{m.body}</span>
                       </span>
-                      {picture && <img className="mention-thumb" src={media(picture.thumbnailPath || picture.path || '')} alt="" />}
+                      {picture && <img className="mention-thumb" src={mediaFor(picture.thumbnailPath || picture.path || '', accountOfBuffer(m.bufferId))} alt="" />}
                     </button>
                     <span className="mention-actions">
                       {unread && (
