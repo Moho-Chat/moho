@@ -33,6 +33,7 @@ import { StreamStage, StreamWindowHost } from './components/StreamStage'
 import { SEARCH_PANE_HOST } from './components/SearchPane'
 import { useAppearance } from './lib/useAppearance'
 import { OPEN_SWITCHER } from './components/QuickSwitcher'
+import { DeepLinkAccountModal } from './components/DeepLinkAccountModal'
 import { EventCreatePanel, EventsPane } from './components/DiscordEvents'
 import { DiscordModal } from './components/DiscordModal'
 import { FileDrop } from './components/FileDrop'
@@ -444,6 +445,7 @@ export default function App(): JSX.Element {
       <SignalGroupCallPanel />
       <Toasts />
       <QuickSwitcher />
+      <DeepLinkAccountModal />
       <EditMenu />
       <PictureMenu />
     </div>

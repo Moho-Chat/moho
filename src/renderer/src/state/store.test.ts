@@ -260,3 +260,65 @@ describe('asking to see an account or a server while a pane has the window (#374
     vi.unstubAllGlobals()
   })
 })
+
+describe('deep-link account selection in store (D19)', () => {
+  function setup(accounts: Record<string, unknown>[]): {
+    store: ChatStore
+    rpc: ReturnType<typeof vi.fn>
+    openExternal: ReturnType<typeof vi.fn>
+  } {
+    const rpc = vi.fn().mockResolvedValue({ accountId: 'telegram:2', bufferId: 'telegram:2|c', messageId: null })
+    const openExternal = vi.fn()
+    vi.stubGlobal('window', { moho: { rpc, openExternal, prefs: { set: vi.fn().mockResolvedValue(undefined) } } })
+    const store = new ChatStore()
+    const held = store as unknown as { state: Record<string, unknown> }
+    held.state = { ...held.state, accounts }
+    return { store, rpc, openExternal }
+  }
+
+  it('asks which connected Telegram account to use before sending openTelegramLink', async () => {
+    const { store, rpc } = setup([
+      { id: 'telegram:1', service: 'telegram', displayName: 'Personal', state: 'connected' },
+      { id: 'telegram:2', service: 'telegram', displayName: 'Anon', state: 'connected', useTor: true }
+    ])
+    store.followDeepLink('https://t.me/examplegroup')
+    await Promise.resolve()
+    // Must not have guessed or called the daemon before the user picks.
+    expect(rpc).not.toHaveBeenCalled()
+    expect(store.getSnapshot().deepLinkChoice?.accounts.map((a) => a.id)).toEqual(['telegram:2', 'telegram:1'])
+
+    store.resolveDeepLinkChoice('telegram:2')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(rpc).toHaveBeenCalledWith('openTelegramLink', {
+      url: 'https://t.me/examplegroup',
+      accountId: 'telegram:2'
+    })
+    vi.unstubAllGlobals()
+  })
+
+  it('never uses a disconnected account for a deep link', async () => {
+    const { store, rpc, openExternal } = setup([
+      { id: 'telegram:1', service: 'telegram', displayName: 'Offline', state: 'disconnected' }
+    ])
+    store.followDeepLink('https://t.me/examplegroup')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(rpc).not.toHaveBeenCalled()
+    expect(openExternal).not.toHaveBeenCalled()
+    expect(store.getSnapshot().deepLinkChoice).toBeNull()
+    vi.unstubAllGlobals()
+  })
+
+  it('cancelling the account chooser sends no RPC', async () => {
+    const { store, rpc } = setup([
+      { id: 'xmpp:a@example.org', service: 'xmpp', displayName: 'Alice', state: 'connected' },
+      { id: 'xmpp:b@example.org', service: 'xmpp', displayName: 'Bob', state: 'connected' }
+    ])
+    store.followDeepLink('xmpp:room@conference.example.org?join')
+    await Promise.resolve()
+    expect(store.getSnapshot().deepLinkChoice).not.toBeNull()
+    store.resolveDeepLinkChoice(null)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(rpc).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+})

@@ -1506,7 +1506,7 @@ export function Composer({ thread = false }: { thread?: boolean } = {}): JSX.Ele
             (GIF_SERVICES): not IRC, Steam, Twitch or Sneedchat, which take none. Telegram has GIFs of its own - the account's
             saved ones and Telegram's GIF search - and gets the picker with those, asking Telegram rather than Discord. A service not on the list is
             one nobody has checked, and gets no button. */}
-        {!thread && ((GIF_SERVICES.has(service ?? '') && accounts.some((a) => a.service === 'discord')) || service === 'telegram') && (
+        {!thread && ((GIF_SERVICES.has(service ?? '') && accounts.some((a) => a.service === 'discord' && a.state === 'connected')) || service === 'telegram') && (
           <button
             ref={gifButtonRef}
             type="button"

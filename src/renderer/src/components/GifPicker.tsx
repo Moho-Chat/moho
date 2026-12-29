@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from './Icon'
 import { useEscapeLayer } from '../lib/layers'
-import { useMediaUrl } from '../lib/route'
-import { useStore } from '../state/hooks'
+import { routedUrl, useStrictRoute } from '../lib/route'
+import { resolveMediaUrl } from '../lib/util'
+import { connectedDiscordAccounts, deepLinkAccountLabel } from '../lib/deeplink-account'
+import { useChat, useStore } from '../state/hooks'
 
 /** One of the GIFs the daemon lists: what to play, and what to send. */
 export interface GifEntry {
@@ -59,7 +61,30 @@ export function GifPicker({
   onClose: () => void
 }): JSX.Element {
   const store = useStore()
-  const media = useMediaUrl(accountId)
+  const accounts = useChat((s) => s.accounts)
+  const route = useChat((s) => s.route)
+  const discordAccounts = useMemo(() => connectedDiscordAccounts(accounts), [accounts])
+  // In a Discord conversation, use that conversation's own connected account.
+  // In another service, never silently search under a Discord identity: ask
+  // which connected Discord account to search with first (D19).
+  const [chosenDiscordId, setChosenDiscordId] = useState<string | null>(null)
+  const activeDiscordId = discord
+    ? discordAccounts.some((a) => a.id === accountId)
+      ? accountId
+      : null
+    : chosenDiscordId && discordAccounts.some((a) => a.id === chosenDiscordId)
+      ? chosenDiscordId
+      : null
+  const strictConv = useStrictRoute(accountId)
+  const strictDiscord = useStrictRoute(activeDiscordId ?? undefined)
+  const media = useMemo(
+    () => (url: string) => {
+      if (!url) return url
+      if ((strictConv || strictDiscord) && /^https?:\/\//i.test(url)) return routedUrl(url)
+      return resolveMediaUrl(url)
+    },
+    [strictConv, strictDiscord]
+  )
   const ref = useRef<HTMLDivElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ left: 0, top: 0 })
@@ -117,12 +142,22 @@ export function GifPicker({
       setState('ready')
       return
     }
+    if (!telegram && !activeDiscordId) {
+      setGifs([])
+      setCategories([])
+      setError(discord ? 'This Discord account is not connected.' : '')
+      setState(discord ? 'failed' : 'ready')
+      return
+    }
     let current = true
     setState('loading')
     const wait = setTimeout(
       () => {
         window.moho
-          .rpc<{ gifs: GifEntry[]; categories: GifCategory[] }>(telegram ? 'listTelegramGifs' : 'listGifs', telegram ? { bufferId, query: query.trim() } : { query: query.trim() })
+          .rpc<{ gifs: GifEntry[]; categories: GifCategory[] }>(
+            telegram ? 'listTelegramGifs' : 'listGifs',
+            telegram ? { bufferId, query: query.trim() } : { accountId: activeDiscordId, query: query.trim() }
+          )
           .then((answer) => {
             if (!current) return
             setGifs(answer.gifs)
@@ -141,7 +176,7 @@ export function GifPicker({
       current = false
       clearTimeout(wait)
     }
-  }, [query, telegram, bufferId])
+  }, [query, telegram, discord, bufferId, activeDiscordId])
 
   const pick = (gif: GifEntry): void => {
     onClose()
@@ -171,46 +206,76 @@ export function GifPicker({
     heights[into] += gif.width && gif.height ? gif.height / gif.width : 0.75
   }
 
+  const needsChoice = !telegram && !discord && !activeDiscordId
+
   return createPortal(
     <div ref={ref} className="gif-picker" style={{ left: pos.left, top: pos.top }} role="dialog" aria-label="GIFs">
-      <div className="gif-search">
-        <Icon name="search" size={18} />
-        <input
-          autoFocus
-          className="text-field"
-          value={query}
-          placeholder="Search for a GIF"
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </div>
-
-      <div className="gif-scroll" ref={scroll}>
-        {!query.trim() && categories.length > 0 && (
-          <div className="gif-categories">
-            {categories.map((c) => (
-              <button key={c.name} type="button" className="gif-category" onClick={() => setQuery(c.name)}>
-                {c.name}
-              </button>
-            ))}
+      {needsChoice ? (
+        <div className="gif-empty" style={{ padding: 14, textAlign: 'left' }}>
+          <p className="small muted" style={{ marginBottom: 8 }}>
+            GIF search asks Discord. Choose which connected Discord account to search with:
+          </p>
+          {discordAccounts.length === 0 ? (
+            <p className="small muted">Connect a Discord account to search GIFs.</p>
+          ) : (
+            <div className="field" style={{ gap: 6 }}>
+              {discordAccounts.map((acc) => (
+                <button
+                  key={acc.id}
+                  type="button"
+                  className="button subtle"
+                  style={{ justifyContent: 'flex-start' }}
+                  onClick={() => setChosenDiscordId(acc.id)}
+                >
+                  <Icon name="person" size={16} />
+                  <span className="ellipsis">{deepLinkAccountLabel(acc, route.kind)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="gif-search">
+            <Icon name="search" size={18} />
+            <input
+              autoFocus
+              className="text-field"
+              value={query}
+              placeholder="Search for a GIF"
+              onChange={(e) => setQuery(e.target.value)}
+            />
           </div>
-        )}
 
-        {state === 'failed' && <div className="gif-empty muted">{error || 'GIFs could not be loaded'}</div>}
-        {state === 'loading' && gifs.length === 0 && <div className="gif-empty muted">Loading…</div>}
-        {state === 'ready' && gifs.length === 0 && <div className="gif-empty muted">No GIFs found</div>}
-
-        {gifs.length > 0 && (
-          <div className="gif-grid">
-            {columns.map((column, i) => (
-              <div key={i} className="gif-column">
-                {column.map((gif) => (
-                  <GifCell key={gif.id} gif={gif} media={media} root={scroll} onPick={pick} />
+          <div className="gif-scroll" ref={scroll}>
+            {!query.trim() && categories.length > 0 && (
+              <div className="gif-categories">
+                {categories.map((c) => (
+                  <button key={c.name} type="button" className="gif-category" onClick={() => setQuery(c.name)}>
+                    {c.name}
+                  </button>
                 ))}
               </div>
-            ))}
+            )}
+
+            {state === 'failed' && <div className="gif-empty muted">{error || 'GIFs could not be loaded'}</div>}
+            {state === 'loading' && gifs.length === 0 && <div className="gif-empty muted">Loading…</div>}
+            {state === 'ready' && gifs.length === 0 && <div className="gif-empty muted">No GIFs found</div>}
+
+            {gifs.length > 0 && (
+              <div className="gif-grid">
+                {columns.map((column, i) => (
+                  <div key={i} className="gif-column">
+                    {column.map((gif) => (
+                      <GifCell key={gif.id} gif={gif} media={media} root={scroll} onPick={pick} />
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </>
+      )}
     </div>,
     document.body
   )

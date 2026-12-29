@@ -46,8 +46,9 @@ import { runExport } from '../lib/exporter'
 import type { ForumPost } from '../lib/forum'
 import { DM_GROUP_ID, INVITATIONS_GROUP_ID, MENTIONS_GROUP_ID, isDirectMessage } from '../lib/groups'
 import { listInvitations, type Invitation, type FileOffer } from '../lib/invitations'
-import { ircNetworkFor } from '../lib/networks'
 import { parseDeepLink, type DeepLink, type IrcLink } from '../../../shared/deeplink'
+import { chooseDeepLinkAccount, deepLinkCandidates, sameIrcNetwork } from '../lib/deeplink-account'
+export { sameIrcNetwork }
 import { MatrixCalls, type CallMember, type MatrixCallEvent, type RingingCall } from '../lib/matrixcall'
 import { SfuCall, type SfuHandlers, type SfuParticipant } from '../lib/livekit'
 import type { CallPhase } from '../lib/webrtc'
@@ -177,15 +178,6 @@ export interface ChatMessage extends Message {
  * this client knows, which is the best that can be said about a host nothing
  * has ever heard of.
  */
-export function sameIrcNetwork(a: string, b: string): boolean {
-  const left = a.toLowerCase().replace(/:\d+$/, '')
-  const right = b.toLowerCase().replace(/:\d+$/, '')
-  if (left === right) return true
-  const na = ircNetworkFor(left)
-  const nb = ircNetworkFor(right)
-  return !!na && !!nb && na.id === nb.id
-}
-
 /** A Signal notification profile that is on. */
 export interface SignalProfileOn {
   id: string
@@ -545,6 +537,8 @@ export interface ChatState {
    * already knew filled in. Cleared once that form has been through.
    */
   pendingLink: IrcLink | null
+  /** A deep link waiting for the user to choose which connected account opens it (D19). */
+  deepLinkChoice: { link: DeepLink; url: string; accounts: Account[]; suggestedId?: string } | null
   /**
    * Who the next message is being whispered to, if anybody.
    *
@@ -942,6 +936,7 @@ const INITIAL: ChatState = {
   transfers: [],
   minimisedTransfers: [],
   pendingLink: null,
+  deepLinkChoice: null,
   whisperingTo: null,
   mentions: [],
   lastReadTs: {},
@@ -1925,10 +1920,9 @@ export class ChatStore {
   }
 
   /** What an `xmpp:` link asks for: a room joined, a contact asked, a conversation opened, or an account made. */
-  private async openXmppLink(link: Extract<DeepLink, { service: 'xmpp' }>): Promise<void> {
-    const account = this.state.accounts.find((a) => a.service === 'xmpp' && a.state === 'connected') ?? this.state.accounts.find((a) => a.service === 'xmpp')
+  private async openXmppLink(link: Extract<DeepLink, { service: 'xmpp' }>, account: Account | null, hasDisconnected: boolean): Promise<void> {
     // An invitation from somebody, opened with no XMPP account here: an account is made on their server with it (XEP-0401).
-    const invitedBy = !account && (link.action === 'roster' || link.action === 'subscribe') && link.params.preauth ? link.jid : ''
+    const invitedBy = !account && !hasDisconnected && (link.action === 'roster' || link.action === 'subscribe') && link.params.preauth ? link.jid : ''
     if (link.action === 'register' || invitedBy) {
       this.set({ xmppRegistration: { server: link.jid.split('@').pop() ?? link.jid, preauth: link.params.preauth ?? '', inviter: invitedBy || undefined } })
       this.set({ activePanel: 'accounts' })
@@ -1937,7 +1931,7 @@ export class ChatStore {
     }
     if (!account) {
       this.set({ activePanel: 'accounts' })
-      this.toast('info', 'Add an XMPP account first')
+      this.toast('info', hasDisconnected ? 'Connect an XMPP account to open that link' : 'Add an XMPP account first')
       return
     }
     try {
@@ -3160,20 +3154,95 @@ export class ChatStore {
    * host, port and channel already filled in - the only thing such a link
    * cannot supply is who you are there.
    */
-  followDeepLink(url: string): void {
+  private deepLinkChoiceResolver: ((account: Account | null) => void) | null = null
+
+  /** Completes or cancels a pending deep-link account choice dialog. */
+  resolveDeepLinkChoice(accountId: string | null): void {
+    const choice = this.state.deepLinkChoice
+    const resolve = this.deepLinkChoiceResolver
+    this.deepLinkChoiceResolver = null
+    this.set({ deepLinkChoice: null })
+    if (!resolve) return
+    const chosen = accountId && choice ? choice.accounts.find((a) => a.id === accountId) ?? null : null
+    resolve(chosen)
+  }
+
+  /**
+   * Resolves which connected account should open a deep link (issue 372, D19).
+   * Never picks a disconnected account; asks the user when several connected
+   * accounts fit. Exposed as one function so deep-link confirmation (C3) can
+   * reuse it directly.
+   */
+  async pickDeepLinkAccount(link: DeepLink, url: string): Promise<Account | null> {
+    const activeAccountId = this.state.buffers.find((b) => b.id === this.state.activeBufferId)?.accountId ?? null
+    const choice = chooseDeepLinkAccount(link, this.state.accounts, activeAccountId)
+    if (choice.kind === 'none') return null
+    if (choice.kind === 'one') return choice.account
+    if (this.deepLinkChoiceResolver) {
+      this.resolveDeepLinkChoice(null)
+    }
+    return await new Promise<Account | null>((resolve) => {
+      this.deepLinkChoiceResolver = resolve
+      this.set({
+        deepLinkChoice: {
+          link,
+          url,
+          accounts: choice.accounts,
+          suggestedId: choice.suggestedId
+        }
+      })
+    })
+  }
+
+  followDeepLink(url: string, explicitAccountId?: string): void {
+    void this.runDeepLink(url, explicitAccountId)
+  }
+
+  private async runDeepLink(url: string, explicitAccountId?: string): Promise<void> {
     const link = parseDeepLink(url)
     if (!link) {
       this.toast('error', 'That link is not one moho understands')
       return
     }
 
+    // XMPP account registration links do not need an existing connected account.
+    if (link.service === 'xmpp' && link.action === 'register') {
+      await this.openXmppLink(link, null, false)
+      return
+    }
+
+    const activeAccountId = this.state.buffers.find((b) => b.id === this.state.activeBufferId)?.accountId ?? null
+    let account: Account | null = null
+    let hasDisconnected = false
+
+    if (explicitAccountId) {
+      const candidate = deepLinkCandidates(link, this.state.accounts).find((a) => a.id === explicitAccountId)
+      if (!candidate) {
+        this.toast('error', 'That account is not connected')
+        return
+      }
+      account = candidate
+    } else {
+      const choice = chooseDeepLinkAccount(link, this.state.accounts, activeAccountId)
+      if (choice.kind === 'none') {
+        hasDisconnected = choice.hasDisconnected
+      } else if (choice.kind === 'one') {
+        account = choice.account
+      } else {
+        account = await this.pickDeepLinkAccount(link, url)
+        if (!account) return
+      }
+    }
+
     // A Google Chat Space, DM, or message link opens (or joins) that conversation inside moho.
     if (link.service === 'googlechat') {
-      const account =
-        this.state.accounts.find((a) => a.service === 'googlechat' && a.state === 'connected') ??
-        this.state.accounts.find((a) => a.service === 'googlechat')
       if (!account) {
-        this.toast('info', 'Add a Google Chat account to open that conversation here')
+        this.toast(
+          'info',
+          hasDisconnected
+            ? 'Connect a Google Chat account to open that conversation here'
+            : 'Add a Google Chat account to open that conversation here'
+        )
         return
       }
       this.set({ activePanel: '' })
@@ -3198,27 +3267,33 @@ export class ChatStore {
 
     // A Google Meet / Huddle link joins the call inside moho's own CallStage.
     if (link.service === 'googlemeet') {
+      if (!account) {
+        this.toast(
+          'info',
+          hasDisconnected
+            ? 'Connect a Google Chat account to join that Google Meet call here'
+            : 'Add a Google Chat account to join that Google Meet call here'
+        )
+        return
+      }
       const activeBuf = this.state.buffers.find((b) => b.id === this.state.activeBufferId)
-      const gcAccount =
-        (activeBuf?.accountId.startsWith('googlechat:')
-          ? this.state.accounts.find((a) => a.id === activeBuf.accountId)
-          : undefined) ??
-        this.state.accounts.find((a) => a.service === 'googlechat' && a.state === 'connected') ??
-        this.state.accounts.find((a) => a.service === 'googlechat')
       const targetBufferId =
+        (activeBuf?.accountId === account.id ? activeBuf.id : undefined) ??
+        this.state.buffers.find((b) => b.accountId === account.id)?.id ??
         activeBuf?.id ??
-        (gcAccount ? this.state.buffers.find((b) => b.accountId === gcAccount.id)?.id : undefined) ??
-        this.state.buffers[0]?.id ??
         ''
-      void this.joinGoogleMeetCall(targetBufferId, link.url, gcAccount?.id, false)
+      void this.joinGoogleMeetCall(targetBufferId, link.url, account.id, false)
       return
     }
 
-    // A Stoat invite joins the server, in the first Stoat account there is; with none, it is a web page for the browser.
+    // A Stoat invite joins the server on the chosen connected Stoat account; with no account at all, open in browser.
     if (link.service === 'stoat') {
-      const account = this.state.accounts.find((a) => a.service === 'stoat' && a.state === 'connected') ?? this.state.accounts.find((a) => a.service === 'stoat')
       if (!account) {
-        void window.moho.openExternal(link.url)
+        if (hasDisconnected) {
+          this.toast('info', 'Connect a Stoat account to open that invite here')
+        } else {
+          void window.moho.openExternal(link.url)
+        }
         return
       }
       this.set({ activePanel: '' })
@@ -3226,12 +3301,14 @@ export class ChatStore {
       return
     }
 
-    // A Signal group link opens the Join panel of a Signal account with the link in it, to be looked at before joining;
-    // with no Signal account it is a web page.
+    // A Signal group or call link opens on the chosen connected Signal account; with no account at all, open in browser.
     if (link.service === 'signal') {
-      const account = this.state.accounts.find((a) => a.service === 'signal' && a.state === 'connected') ?? this.state.accounts.find((a) => a.service === 'signal')
       if (!account) {
-        void window.moho.openExternal(link.url)
+        if (hasDisconnected) {
+          this.toast('info', 'Connect a Signal account to open that link here')
+        } else {
+          void window.moho.openExternal(link.url)
+        }
         return
       }
       if (link.call) {
@@ -3243,36 +3320,26 @@ export class ChatStore {
       return
     }
 
-    // An xmpp: link does what its query says, on the account that is signed in (the first, if there are several).
     if (link.service === 'xmpp') {
-      void this.openXmppLink(link)
+      await this.openXmppLink(link, account, hasDisconnected)
       return
     }
 
-    // A Telegram link goes to wherever it points: the chat, joined if the account is not in it, and the post.
     if (link.service === 'telegram') {
-      void this.openTelegramLink(link.url)
+      await this.openTelegramLink(link.url, account?.id, hasDisconnected)
       return
     }
 
-    // A kick.com link names a streamer, and clicking one means both things:
-    // the stream goes to the browser, which is where video is watched, and
-    // the chat opens here, which is what this client is for. Doing only the
-    // second was the old behaviour and it swallowed the link - somebody
-    // clicking through to watch ended up with a chat and no stream.
-    //
-    // Any Kick account will do for the chat: they all read the same public
-    // one, and the signed-in one is preferred only because it can also talk.
+    // A kick.com link names a streamer: open the stream externally and join its chat on the chosen connected Kick account.
     if (link.service === 'kick') {
       void window.moho.openExternal(url)
-      const account =
-        this.state.accounts.find((a) => a.service === 'kick' && a.hasPassword) ??
-        this.state.accounts.find((a) => a.service === 'kick')
       if (!account) {
-        // The stream is already opening; only the chat is missing, and
-        // saying so is better than a silence that looks like half of it
-        // failed.
-        this.toast('info', 'Add a Kick account to open that chat here too')
+        this.toast(
+          'info',
+          hasDisconnected
+            ? 'Connect a Kick account to open that chat here too'
+            : 'Add a Kick account to open that chat here too'
+        )
         return
       }
       this.set({ activePanel: '' })
@@ -3283,13 +3350,11 @@ export class ChatStore {
       return
     }
 
-    // An IRC account is identified as "nick@host", which is the only place the
-    // host survives out here - the wire account carries what to show, not what
-    // it connected to.
-    const existing = this.state.accounts.find(
-      (a) => a.service === 'irc' && sameIrcNetwork(a.id.slice(a.id.indexOf('@') + 1), link.host)
-    )
-    if (!existing) {
+    if (!account) {
+      if (hasDisconnected) {
+        this.toast('info', `Connect your ${link.host} IRC account to open that link`)
+        return
+      }
       this.set({ pendingLink: link, activePanel: 'accounts' })
       return
     }
@@ -3297,7 +3362,7 @@ export class ChatStore {
     if (link.channels.length === 0) {
       // A link to the network itself names nothing to join, so it shows the
       // connection it points at.
-      const group = this.state.groups.find((g) => g.accountId === existing.id && g.kind === 'account')
+      const group = this.state.groups.find((g) => g.accountId === account.id && g.kind === 'account')
       if (group) this.selectGroup(group.id)
       return
     }
@@ -3305,25 +3370,45 @@ export class ChatStore {
     this.set({ activePanel: '' })
     for (const channel of link.channels) {
       void window.moho
-        .rpc('joinBuffer', { accountId: existing.id, name: channel })
+        .rpc('joinBuffer', { accountId: account.id, name: channel })
         .catch((e: Error) => this.toast('error', `Couldn't join ${channel}: ${e.message}`))
     }
     // The first one named, being the one they clicked towards.
-    this.awaitBuffer(existing.id, link.channels[0])
+    this.awaitBuffer(account.id, link.channels[0])
   }
 
   /**
    * Follows a link to a Telegram chat or post, from a message or from the browser's "View in Telegram" button: the
    * daemon finds (or joins) the chat, and this opens its conversation and goes to the post.
    *
-   * With no Telegram account to open it in, a web address goes on to the browser as it would have, and an app link
-   * says what is missing.
+   * Always sends an explicit connected `accountId` to the daemon (D19).
    */
-  async openTelegramLink(url: string): Promise<void> {
-    const accounts = this.state.accounts.filter((a) => a.service === 'telegram')
-    if (accounts.length === 0) {
-      if (/^https?:/i.test(url)) void window.moho.openExternal(url)
-      else this.toast('info', 'Add a Telegram account to open that link here')
+  async openTelegramLink(url: string, explicitAccountId?: string, hasDisconnectedHint?: boolean): Promise<void> {
+    let accountId = explicitAccountId
+    let hasDisconnected = hasDisconnectedHint ?? false
+    if (!accountId) {
+      const link = parseDeepLink(url)
+      if (!link || link.service !== 'telegram') return
+      const activeAccountId = this.state.buffers.find((b) => b.id === this.state.activeBufferId)?.accountId ?? null
+      const choice = chooseDeepLinkAccount(link, this.state.accounts, activeAccountId)
+      if (choice.kind === 'none') {
+        hasDisconnected = choice.hasDisconnected
+      } else if (choice.kind === 'one') {
+        accountId = choice.account.id
+      } else {
+        const picked = await this.pickDeepLinkAccount(link, url)
+        if (!picked) return
+        accountId = picked.id
+      }
+    }
+    if (!accountId) {
+      if (hasDisconnected) {
+        this.toast('info', 'Connect a Telegram account to open that link here')
+      } else if (/^https?:/i.test(url)) {
+        void window.moho.openExternal(url)
+      } else {
+        this.toast('info', 'Add a Telegram account to open that link here')
+      }
       return
     }
     // Brought to the front by the click that came from the browser; a link followed in a message is already here.
@@ -3331,8 +3416,7 @@ export class ChatStore {
     try {
       const where = await window.moho.rpc<{ accountId: string; bufferId: string; messageId: string | null }>('openTelegramLink', {
         url,
-        // The account in front, when it is a Telegram one; otherwise the daemon takes the first that is connected.
-        accountId: accounts.find((a) => this.state.activeBufferId?.startsWith(`${a.id}|`))?.id
+        accountId
       })
       await this.refreshBuffers()
       await this.selectBuffer(where.bufferId, true)
