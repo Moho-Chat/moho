@@ -14,6 +14,7 @@ import { bufferDisplayName, classes, resolveMediaUrl, serviceIcon, spreadColor }
 import { SpaceRooms } from './SpaceRooms'
 import { SteamGroupSettings } from './SteamGroupSettings'
 import { StoatServerSettings } from './StoatServerSettings'
+import { ask } from '../lib/ask'
 import { steamGroupOfRail } from '../lib/steamchat'
 import {
   disconnectedAccountIds,
@@ -265,7 +266,27 @@ function RailTile(props: TileProps): JSX.Element {
   const { menu, open, close } = useContextMenu()
   const store = useStore()
   // What is waiting inside this server, for "Mark as read".
-  const waiting = useChat((s) => s.buffers).filter((b) => b.groupId === group.id && (b.unread > 0 || b.highlight))
+  const groupBuffers = useChat((s) => s.buffers).filter((b) => b.groupId === group.id)
+  const waiting = groupBuffers.filter((b) => b.unread > 0 || b.highlight)
+  const firstBufferId = groupBuffers[0]?.id
+  const [discordCanManage, setDiscordCanManage] = useState(false)
+  useEffect(() => {
+    if (!menu || group.service !== 'discord' || group.kind !== 'guild' || !firstBufferId) {
+      setDiscordCanManage(false)
+      return
+    }
+    let alive = true
+    void ask<{ canOpenSettings?: boolean }>('getDiscordPowers', { bufferId: firstBufferId })
+      .then((p) => {
+        if (alive) setDiscordCanManage(!!p?.canOpenSettings)
+      })
+      .catch(() => {
+        if (alive) setDiscordCanManage(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [menu, group.service, group.kind, firstBufferId])
   const service = serviceIcon(group.service)
   // Only a guild or space needs telling apart by service: its face is a
   // picture or initials that say nothing about where it came from. An account
@@ -378,10 +399,10 @@ function RailTile(props: TileProps): JSX.Element {
                   } as const
                 ]
               : []),
-            ...(props.onSettings
+            ...(props.onSettings && (group.service !== 'discord' || discordCanManage)
               ? [
                   {
-                    label: props.group.service === 'stoat' ? 'Server settings' : props.group.service === 'fluxer' ? 'Community settings' : 'Group settings',
+                    label: props.group.service === 'stoat' || props.group.service === 'discord' ? 'Server settings' : props.group.service === 'fluxer' ? 'Community settings' : 'Group settings',
                     icon: 'settings',
                     onClick: props.onSettings
                   } as const
@@ -750,7 +771,7 @@ export function ServerRail(): JSX.Element | null {
               }
             : undefined
         }
-        onSettings={steamGroupOfRail(g.id) ? () => setConfiguring(g) : (g.service === 'stoat' || g.service === 'fluxer') && g.kind === 'guild' ? () => setStoatSettings(g) : undefined}
+        onSettings={steamGroupOfRail(g.id) ? () => setConfiguring(g) : (g.service === 'stoat' || g.service === 'fluxer' || g.service === 'discord') && g.kind === 'guild' ? () => setStoatSettings(g) : undefined}
         unread={t?.unread ?? 0}
         highlight={t?.highlight ?? false}
         mentions={t?.mentions ?? 0}
