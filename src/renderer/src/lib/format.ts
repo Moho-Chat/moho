@@ -840,10 +840,24 @@ export function formatMessage(text: string, opts: FormatOptions = {}): string {
  * as if it might be a media file - a request that can only ever fail.
  */
 export function youtubeId(url: string): string | null {
-  const m = url.match(
-    /(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^\s#]*&)?v=|(?:watch|shorts|embed|live|v|e)\/)|youtu\.be\/)([\w-]{11})/
-  )
-  return m ? m[1] : null
+  // The parsed host decides, never text somewhere in the address: a card, its thumbnail and "Open on YouTube" all
+  // take this answer, and `grabber.example/youtube.com/watch?v=...` must not get any of them. A browser reads a
+  // backslash as a slash, and nothing YouTube writes carries one, a user name or a port.
+  const text = url.trim()
+  if (text.includes('\\')) return null
+  let at: URL
+  try {
+    at = new URL(text)
+  } catch {
+    return null
+  }
+  if ((at.protocol !== 'https:' && at.protocol !== 'http:') || at.username || at.password || at.port) return null
+  const on = (domain: string): boolean => at.hostname === domain || at.hostname.endsWith(`.${domain}`)
+  const id = (value: string | null | undefined): string | null => value?.match(/^[\w-]{11}/)?.[0] ?? null
+  if (on('youtu.be')) return id(at.pathname.slice(1))
+  if (!on('youtube.com') && !on('youtube-nocookie.com')) return null
+  if (at.pathname === '/watch') return id(at.searchParams.get('v'))
+  return id(at.pathname.match(/^\/(?:watch|shorts|embed|live|v|e)\/(.*)$/)?.[1])
 }
 
 export function hostnameOf(url: string): string {

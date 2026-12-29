@@ -211,6 +211,27 @@ describe('media in a message', () => {
     expect(youtubeId('https://example.com/watch?v=dQw4w9WgXcQ')).toBeNull()
   })
 
+  it('takes only an address whose host is YouTube\'s (#372 C10)', () => {
+    for (const url of [
+      'https://grabber.example/youtube.com/watch?v=dQw4w9WgXcQ',
+      'https://evilyoutube.com/watch?v=dQw4w9WgXcQ',
+      'https://notyoutu.be/dQw4w9WgXcQ',
+      'https://youtube.com.grabber.example/youtu.be/dQw4w9WgXcQ',
+      'https://grabber.example/?u=https://youtu.be/dQw4w9WgXcQ',
+      'https://youtube.com@grabber.example/watch?v=dQw4w9WgXcQ',
+      'https://user@youtube.com/watch?v=dQw4w9WgXcQ',
+      'https://grabber.example\\@youtube.com/watch?v=dQw4w9WgXcQ',
+      'https://youtube.com:8443/watch?v=dQw4w9WgXcQ',
+      'https://youtube.com./watch?v=dQw4w9WgXcQ',
+      'https://youtu.be.grabber.example/dQw4w9WgXcQ',
+      'ftp://youtube.com/watch?v=dQw4w9WgXcQ'
+    ]) {
+      expect(youtubeId(url), url).toBeNull()
+    }
+    expect(youtubeId('https://m.youtube.com/watch?v=dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ')
+    expect(youtubeId('https://youtu.be/dQw4w9WgXcQ?si=abc')).toBe('dQw4w9WgXcQ')
+  })
+
   it('classifies pictures, video and YouTube, once each', () => {
     const items = extractMedia(
       'https://a.com/x.png?w=1 https://a.com/v.webm https://youtu.be/dQw4w9WgXcQ https://www.youtube.com/watch?v=dQw4w9WgXcQ https://a.com/x.png?w=1.'
