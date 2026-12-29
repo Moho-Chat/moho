@@ -42,11 +42,41 @@ for (const stream of [process.stdout, process.stderr]) {
   })
 }
 
+/** The most one argument may add to the log. */
+const MAX_ARGUMENT = 8192
+
+/** Line breaks and other control characters, written out, so nothing logged can pose as a line of its own. */
+function oneLine(text: string): string {
+  return text.replace(/[\x00-\x08\x0a-\x1f\x7f\u2028\u2029]/g, (c) =>
+    c === '\n' ? '\\n' : c === '\r' ? '\\r' : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`
+  )
+}
+
+/**
+ * What an argument is written as. Much of what is logged came from outside (the window, a server, the daemon), so it
+ * is kept to one line. An error's stack keeps its lines, each indented: none of them can start like an entry does.
+ */
+function writtenAs(value: unknown): string {
+  const text = typeof value === 'string' ? value : inspect(value)
+  const kept = text.length > MAX_ARGUMENT ? `${text.slice(0, MAX_ARGUMENT)}…` : text
+  return value instanceof Error ? kept.split(/\r?\n/).map(oneLine).join('\n    ') : oneLine(kept)
+}
+
+/**
+ * A method name as it may be logged. It arrives from the window, so only something shaped like the daemon's names is
+ * written, and nothing the daemon answered it does not know.
+ */
+export function loggedMethod(method: unknown, error = ''): string {
+  const known = typeof method === 'string' && /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(method) && !error.startsWith('unknown method')
+  return known ? method : '(unknown method)'
+}
+
 function write(method: 'log' | 'warn' | 'error', args: unknown[]): void {
-  toFile(method, args)
+  const lines = args.map(writtenAs)
+  toFile(method, lines)
   if (broken) return
   try {
-    console[method](...args)
+    console[method](...lines)
   } catch {
     // Includes the EIO above. Nothing can be reported about a failure to
     // report, so stop trying.
@@ -139,12 +169,10 @@ function rotate(): void {
   }
 }
 
-function toFile(method: 'log' | 'warn' | 'error', args: unknown[]): void {
+function toFile(method: 'log' | 'warn' | 'error', args: string[]): void {
   if (fileBroken || handle === null) return
   try {
-    const line = `${new Date().toISOString()} ${method === 'log' ? 'info' : method} ${args
-      .map((a) => (typeof a === 'string' ? a : inspect(a)))
-      .join(' ')}\n`
+    const line = `${new Date().toISOString()} ${method === 'log' ? 'info' : method} ${args.join(' ')}\n`
     // Synchronous on purpose: the thing most worth having in this file is the
     // last line before a crash, and a queued async write is the line that does
     // not make it.

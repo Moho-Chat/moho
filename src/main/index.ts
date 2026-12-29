@@ -65,7 +65,7 @@ import {
 import { checkPasteGg, deleteFromPasteGg, LogUploadStore, toPublicUpload, uploadToPasteGg, type PasteGgFetch } from './paste-gg'
 import type { Account, Buffer as ChatBuffer } from '../shared/wire'
 import { createStartupTimer, formatStartupBanner, isDevMode } from './diagnostics'
-import { log } from './log'
+import { log, loggedMethod } from './log'
 
 declare const __APP_VERSION__: string
 declare const __BUILD_COMMIT__: string
@@ -1012,7 +1012,7 @@ function wireIpc(): void {
     // The window's calls, not main's own: those go to the client directly. See rpc-guard.
     const refusal = rendererRefusal(method, params, pathRules)
     if (refusal) {
-      log.warn(`rpc: refused the window's ${typeof method === 'string' ? method : 'call'}: ${refusal}`)
+      log.warn(`rpc: refused the window's ${loggedMethod(method)}: ${refusal}`)
       return { ok: false, error: refusal }
     }
     // Taking Tor or the proxy away is asked about here, not in the window that asks for it.

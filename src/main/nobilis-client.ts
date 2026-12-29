@@ -4,7 +4,7 @@ import path from 'node:path'
 import { EventEmitter } from 'node:events'
 import type { NobilisEvent } from '../shared/wire'
 import { RpcTimingTracker } from './diagnostics'
-import { log } from './log'
+import { log, loggedMethod } from './log'
 
 /**
  * Newline-delimited JSON-RPC client for nobilis's local socket (see
@@ -202,13 +202,15 @@ export class NobilisClient extends EventEmitter {
       const { slow } = this.timingTracker.record(pending.method, elapsedMs, failed)
       if (slow) {
         log.warn(
-          `[dev] slow rpc: ${pending.method} took ${elapsedMs.toFixed(1)}ms${failed ? ' (failed)' : ''}`
+          `[dev] slow rpc: ${loggedMethod(pending.method)} took ${elapsedMs.toFixed(1)}ms${failed ? ' (failed)' : ''}`
         )
       }
     }
     if (failed) {
       const errText = explain(String(msg.error))
-      log.warn(`[rpc] ${pending.method} failed:`, errText)
+      // The daemon's "unknown method" answer repeats the name, so it is left out with it.
+      const unknown = String(msg.error).startsWith('unknown method')
+      log.warn(`[rpc] ${loggedMethod(pending.method, String(msg.error))} failed:`, unknown ? 'the daemon does not know it' : errText)
       pending.reject(new Error(errText))
     } else pending.resolve(msg.result ?? null)
   }
