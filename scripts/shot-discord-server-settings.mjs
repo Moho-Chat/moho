@@ -181,8 +181,8 @@ try {
 
   // Expand the account badge folder so the server tile is visible, then open its context menu and click "Server settings".
   await ev(`(() => {
-    const f = [...document.querySelectorAll('.server-rail .rail-tile')].find((x) => x.getAttribute('aria-label') === 'Robin')
-    f?.click()
+    const tile = (name) => [...document.querySelectorAll('.server-rail .rail-tile')].find((x) => x.getAttribute('aria-label') === name)
+    if (!tile('Harbour Radio')) tile('Robin')?.click()
   })()`)
   await sleep(400)
   await ev(`(() => {
