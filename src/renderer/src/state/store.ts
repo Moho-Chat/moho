@@ -776,6 +776,8 @@ export interface ChatState {
   dismissedLiveEvents: string[]
   /** The events pane, while open: whose guild. */
   eventsPane: { accountId: string; guildId: string } | null
+  /** The server whose settings are open, by its rail entry. */
+  serverSettings: { id: string; accountId: string } | null
   /** The create-an-event panel, while open. */
   eventCreate: { accountId: string; guildId: string } | null
   /** The screens and windows on offer, while somebody is choosing one. */
@@ -1025,6 +1027,7 @@ const INITIAL: ChatState = {
   discordLiveEvents: {},
   dismissedLiveEvents: [],
   eventsPane: null,
+  serverSettings: null,
   eventCreate: null,
   stoatVoice: {},
   googleChatHuddles: {},
@@ -2493,6 +2496,14 @@ export class ChatStore {
   /** Puts a live event's card away, until the window is next opened. */
   dismissLiveEvent(eventId: string): void {
     this.set({ dismissedLiveEvents: [...this.state.dismissedLiveEvents, eventId] })
+  }
+
+  openServerSettings(group: { id: string; accountId: string }): void {
+    this.set({ serverSettings: group })
+  }
+
+  closeServerSettings(): void {
+    this.set({ serverSettings: null })
   }
 
   openEvents(accountId: string, guildId: string): void {

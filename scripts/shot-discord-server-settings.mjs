@@ -31,6 +31,31 @@ const shot = async (name) => {
 const clickTab = (label) =>
   ev(`(() => { const b = [...document.querySelectorAll('.room-settings-tab')].find((x) => x.textContent.trim() === ${JSON.stringify(label)}); b?.click(); return !!b })()`)
 
+/** Left edge and width of every tool button, by its column: each column has to have one of each. */
+const columns = async (page) => {
+  const found = JSON.parse(await ev(`(() => {
+    const at = {}
+    for (const tools of document.querySelectorAll('.stoat-server .server-tools')) {
+      if (tools.querySelector('.confirm-button')) continue
+      for (const el of tools.children) {
+        const r = (el.matches('button') ? el : el.querySelector('button')).getBoundingClientRect()
+        const k = [...el.classList].find((c) => c.startsWith('tool-'))
+        ;(at[k] ??= new Set()).add(r.left.toFixed(1) + '+' + r.width.toFixed(1))
+      }
+    }
+    return JSON.stringify(Object.fromEntries(Object.entries(at).map(([k, v]) => [k, [...v]])))
+  })()`))
+  console.log(page, 'button columns:', JSON.stringify(found))
+  if (!Object.keys(found).length || Object.values(found).some((v) => v.length !== 1)) throw new Error(`the buttons on ${page} do not line up`)
+}
+/** Presses the first Delete or Remove, pictures its question, and says no. */
+const askDelete = async (name) => {
+  await ev(`document.querySelector('.stoat-server .tool-delete button').click()`)
+  await shot(name)
+  await ev(`[...document.querySelectorAll('.stoat-server .confirm-button button')].find((b) => b.textContent.trim() === 'Cancel').click()`)
+  await sleep(200)
+}
+
 try {
   await until(page, 'window.moho.rpc("listAccounts", {}).then(() => true)', 'the daemon')
   await sleep(1200)
@@ -168,12 +193,28 @@ try {
   console.log('opened Server settings from rail menu:', opened)
   await until(page, '!!document.querySelector(".stoat-server .room-settings-tab")', 'Server settings modal')
 
+  // The same window from the server's name above the channel list.
+  await page.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await until(page, '!document.querySelector(".stoat-server")', 'the settings to close')
+  await ev(`document.querySelector('.group-title-name').click()`)
+  await sleep(300)
+  await shot('discord-name-menu.png')
+  const fromName = await ev(`(() => {
+    const b = [...document.querySelectorAll('.context-menu button, [role=menuitem]')].find((x) => x.textContent.includes('Server settings'))
+    b?.click()
+    return !!b
+  })()`)
+  if (!fromName) throw new Error("no Server settings behind the server's name")
+  await until(page, '!!document.querySelector(".stoat-server .room-settings-tab")', 'Server settings from the name')
+
   // 1. Overview
   await shot('discord-settings-overview.png')
 
   // 2. Channels (expand Edit on #requests to show topic, age-restricted, slowmode, heading)
   await clickTab('Channels')
   await sleep(300)
+  await columns('Channels')
+  await askDelete('discord-settings-remove.png')
   await ev(`(() => {
     const row = [...document.querySelectorAll('.stoat-server .steam-group-person')].find((x) => x.textContent.includes('requests'))
     const btn = [...(row?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Edit')
@@ -184,6 +225,7 @@ try {
   // 3. Roles (expand Edit on Host to show role position gating and own-permission gating)
   await clickTab('Roles')
   await sleep(300)
+  await columns('Roles')
   await ev(`(() => {
     const row = [...document.querySelectorAll('.stoat-server .steam-group-person')].find((x) => x.textContent.includes('Host'))
     const btn = [...(row?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Edit')

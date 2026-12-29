@@ -12291,6 +12291,63 @@ html[data-reduce-motion] *::after {
   font-size: var(--font-size-small);
 }
 
+/* A row's buttons, in columns of one width down the whole page (see Tools in StoatServerSettings). */
+.server-tools {
+  --tool-arrow: calc(1em + 18px);
+  --tool-word: calc(4em + 20px);
+  flex: none;
+  display: grid;
+  grid-template-columns: [up] var(--tool-arrow) [down] var(--tool-arrow) [edit] var(--tool-word) [delete] var(--tool-word);
+  gap: var(--spacing-s);
+  align-items: center;
+  font-size: var(--font-size-small);
+}
+
+.server-tools.with-who {
+  grid-template-columns: [up] var(--tool-arrow) [down] var(--tool-arrow) [edit] var(--tool-word) [who] calc(4.5em + 20px) [delete] var(--tool-word);
+}
+
+.stoat-server .server-tools .button {
+  width: 100%;
+  padding-inline: 0;
+  text-align: center;
+  justify-content: center;
+}
+
+.server-tools > .tool-up {
+  grid-column: up;
+}
+
+.server-tools > .tool-down {
+  grid-column: down;
+}
+
+.server-tools > .tool-edit {
+  grid-column: edit;
+}
+
+.server-tools > .tool-who {
+  grid-column: who;
+}
+
+.server-tools > .tool-delete {
+  grid-column: delete;
+}
+
+/* Being asked whether to delete takes the place of all of them until it is answered. */
+.server-tools:has(.confirm-button) {
+  display: flex;
+}
+
+.server-tools:has(.confirm-button) > :not(.tool-delete) {
+  display: none;
+}
+
+.stoat-server .server-tools .confirm-button .button {
+  width: auto;
+  padding-inline: 10px;
+}
+
 .steam-group-body {
   padding-top: var(--spacing-s);
 }

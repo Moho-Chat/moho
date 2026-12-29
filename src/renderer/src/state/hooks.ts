@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { store, type ChatState } from './store'
 import { listInvitations, type Invitation } from '../lib/invitations'
+import type { MenuEntry } from '../components/ContextMenu'
+import { ask } from '../lib/ask'
+import type { RailGroup } from '../lib/groups'
+import { serverSettingsLabel } from '../lib/serversettings'
 
 /**
  * Slice subscription. The selector must return something referentially stable
@@ -163,4 +167,30 @@ export function useConnectionDetail(accountId: string | undefined): string | und
   if (!detail || !retryAt) return detail
   const left = Math.ceil((retryAt - now) / 1000)
   return left > 0 ? `${detail} - reconnecting in ${left}s` : `${detail} - reconnecting…`
+}
+
+/**
+ * The menu entry that opens the settings of `group`, or null where there is none to offer: on the rail tile's menu, and
+ * on the one behind the server's name above the channel list. On Discord that is up to the
+ * account's permissions there, which the daemon is asked for whenever `asked` changes to something other than false.
+ */
+export function useServerSettings(group: RailGroup | null | undefined, asked: unknown): MenuEntry | null {
+  const store = useStore()
+  const label = group ? serverSettingsLabel(group) : null
+  const discordId = label && group?.service === 'discord' ? group.id : null
+  const bufferId = useChat((s) => (discordId ? s.buffers.find((b) => b.groupId === discordId)?.id : undefined))
+  const [allowed, setAllowed] = useState<string | null>(null)
+  useEffect(() => {
+    if (!discordId || !bufferId || asked === false) return
+    let alive = true
+    void ask<{ canOpenSettings?: boolean }>('getDiscordPowers', { bufferId })
+      .then((p) => alive && setAllowed(p?.canOpenSettings ? discordId : null))
+      .catch(() => alive && setAllowed(null))
+    return () => {
+      alive = false
+    }
+  }, [discordId, bufferId, asked])
+  if (!group || !label || (discordId && allowed !== discordId)) return null
+  const { id, accountId } = group
+  return { label, icon: 'settings', onClick: () => store.openServerSettings({ id, accountId }) }
 }

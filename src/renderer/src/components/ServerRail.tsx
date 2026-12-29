@@ -8,13 +8,12 @@ import { Modal } from './Modal'
 import { Avatar } from './Avatar'
 import { LeaveConfirm } from './LeaveConfirm'
 import { ircNetworkFor } from '../lib/networks'
-import { useChat, useInvitations, usePref, usePrefsReady, useStore } from '../state/hooks'
+import { useChat, useInvitations, usePref, usePrefsReady, useServerSettings, useStore } from '../state/hooks'
 import { RAIL_TIP, hideRailTip, showRailTip, type RailTipDetail } from '../lib/railtip'
 import { bufferDisplayName, classes, resolveMediaUrl, serviceIcon, spreadColor } from '../lib/util'
 import { SpaceRooms } from './SpaceRooms'
 import { SteamGroupSettings } from './SteamGroupSettings'
 import { StoatServerSettings } from './StoatServerSettings'
-import { ask } from '../lib/ask'
 import { steamGroupOfRail } from '../lib/steamchat'
 import {
   disconnectedAccountIds,
@@ -111,8 +110,6 @@ interface TileProps {
   onInvite?: () => void
   /** Only a Matrix space has rooms to look through. */
   onBrowse?: () => void
-  /** Only a Steam chat group keeps settings of its own: rooms, roles, invite links. */
-  onSettings?: () => void
   onSelect: () => void
   onDragStart: () => void
   onDragOver: (zone: DropZone) => void
@@ -268,25 +265,7 @@ function RailTile(props: TileProps): JSX.Element {
   // What is waiting inside this server, for "Mark as read".
   const groupBuffers = useChat((s) => s.buffers).filter((b) => b.groupId === group.id)
   const waiting = groupBuffers.filter((b) => b.unread > 0 || b.highlight)
-  const firstBufferId = groupBuffers[0]?.id
-  const [discordCanManage, setDiscordCanManage] = useState(false)
-  useEffect(() => {
-    if (!menu || group.service !== 'discord' || group.kind !== 'guild' || !firstBufferId) {
-      setDiscordCanManage(false)
-      return
-    }
-    let alive = true
-    void ask<{ canOpenSettings?: boolean }>('getDiscordPowers', { bufferId: firstBufferId })
-      .then((p) => {
-        if (alive) setDiscordCanManage(!!p?.canOpenSettings)
-      })
-      .catch(() => {
-        if (alive) setDiscordCanManage(false)
-      })
-    return () => {
-      alive = false
-    }
-  }, [menu, group.service, group.kind, firstBufferId])
+  const settings = useServerSettings(group, !!menu)
   const service = serviceIcon(group.service)
   // Only a guild or space needs telling apart by service: its face is a
   // picture or initials that say nothing about where it came from. An account
@@ -399,15 +378,7 @@ function RailTile(props: TileProps): JSX.Element {
                   } as const
                 ]
               : []),
-            ...(props.onSettings && (group.service !== 'discord' || discordCanManage)
-              ? [
-                  {
-                    label: props.group.service === 'stoat' || props.group.service === 'discord' ? 'Server settings' : props.group.service === 'fluxer' ? 'Community settings' : 'Group settings',
-                    icon: 'settings',
-                    onClick: props.onSettings
-                  } as const
-                ]
-              : []),
+            ...(settings ? [settings] : []),
             // Only where there is something to leave. An account's own entry
             // stands for the connection itself, which is disconnected from
             // the accounts pane rather than left.
@@ -596,9 +567,8 @@ export function ServerRail(): JSX.Element | null {
   const setLeaving = (g: { id: string; name: string; kind: string } | null): void => store.requestLeave(g)
   /** The space whose contents are being looked through, if any. */
   const [browsing, setBrowsing] = useState<RailGroup | null>(null)
-  /** The Steam chat group whose settings are open, if any. */
-  const [configuring, setConfiguring] = useState<RailGroup | null>(null)
-  const [stoatSettings, setStoatSettings] = useState<RailGroup | null>(null)
+  /** The server whose settings are open, if any: opened from its tile here, or from its name above the channel list. */
+  const configuring = useChat((s) => s.serverSettings)
 
   const beginDrag = (id: string): void => {
     draggingRef.current = id
@@ -771,7 +741,6 @@ export function ServerRail(): JSX.Element | null {
               }
             : undefined
         }
-        onSettings={steamGroupOfRail(g.id) ? () => setConfiguring(g) : (g.service === 'stoat' || g.service === 'fluxer' || g.service === 'discord') && g.kind === 'guild' ? () => setStoatSettings(g) : undefined}
         unread={t?.unread ?? 0}
         highlight={t?.highlight ?? false}
         mentions={t?.mentions ?? 0}
@@ -1006,8 +975,12 @@ export function ServerRail(): JSX.Element | null {
         />
       )}
 
-      {stoatSettings && <StoatServerSettings groupId={stoatSettings.id} onClose={() => setStoatSettings(null)} />}
-      {configuring && <SteamGroupSettings accountId={configuring.accountId} railId={configuring.id} onClose={() => setConfiguring(null)} />}
+      {configuring &&
+        (steamGroupOfRail(configuring.id) ? (
+          <SteamGroupSettings accountId={configuring.accountId} railId={configuring.id} onClose={() => store.closeServerSettings()} />
+        ) : (
+          <StoatServerSettings groupId={configuring.id} onClose={() => store.closeServerSettings()} />
+        ))}
       {browsing && (
         <SpaceRooms
           accountId={browsing.accountId}

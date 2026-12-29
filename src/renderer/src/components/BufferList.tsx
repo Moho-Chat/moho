@@ -23,7 +23,7 @@ import {
   pendingCategoryId
 } from '../lib/telegramfolders'
 import { NamePrompt } from './NamePrompt'
-import { useChat, useComfy, useIdSetPref, useInvitations, useMapPref, usePref, useStore } from '../state/hooks'
+import { useChat, useComfy, useIdSetPref, useInvitations, useMapPref, usePref, useServerSettings, useStore } from '../state/hooks'
 import {
   compareInBand,
   disconnectedAccountIds,
@@ -362,6 +362,7 @@ export function BufferList(): JSX.Element {
     isMutedBuffer(buffer, muted, mutedGroups)
 
   const { menu: groupMenu, open: openGroupMenuAt, close: closeGroupMenu } = useContextMenu()
+  const settings = useServerSettings(activeGroup, groupMenu ? 'menu' : 'page')
   const [catMenu, setCatMenu] = useState<{ x: number; y: number; section: CategorySection } | null>(null)
 
   const writeCategories = (next: CustomCategory[]): void => {
@@ -382,6 +383,8 @@ export function BufferList(): JSX.Element {
   const live = eventGuild
     ? (liveEvents[`${eventGuild.accountId}|${eventGuild.guildId}`] ?? []).filter((e) => !dismissedLive.includes(e.id))
     : []
+  /** Whether the name above the list has anything to open. */
+  const hasGroupMenu = !!(grouped || eventGuild || settings)
   useEffect(() => {
     if (eventGuild?.guildId) void store.refreshEventCount(eventGuild.accountId, eventGuild.guildId)
   }, [store, eventGuild?.accountId, eventGuild?.guildId])
@@ -584,12 +587,12 @@ export function BufferList(): JSX.Element {
               <button
                 type="button"
                 className="ellipsis group-title-name"
-                title={`${activeGroup.name} — organise this list`}
-                onClick={grouped || eventGuild ? openGroupMenu : undefined}
-                disabled={!grouped && !eventGuild}
+                title={settings ? activeGroup.name : `${activeGroup.name} — organise this list`}
+                onClick={hasGroupMenu ? openGroupMenu : undefined}
+                disabled={!hasGroupMenu}
               >
                 {activeGroup.name}
-                {(grouped || eventGuild) && <Icon name="expand_more" size={14} />}
+                {hasGroupMenu && <Icon name="expand_more" size={14} />}
               </button>
               {/* Only where the page is actually one account's. The direct
                   messages and pinned pages gather several, so a single
@@ -810,8 +813,8 @@ export function BufferList(): JSX.Element {
           x={groupMenu.x}
           y={groupMenu.y}
           entries={[
-            // Discord's own first item on a server's menu, and the way into
-            // the create panel.
+            ...(settings ? [settings] : []),
+            // The way into the create panel.
             ...(eventGuild
               ? [
                   {

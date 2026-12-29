@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Modal } from './Modal'
 import { Icon } from './Icon'
 import { Switch, SwitchRow } from './Switch'
@@ -451,7 +451,7 @@ function Channels({ server, busy, act, discord }: { server: Overview; busy: bool
         <div key={s.id ?? 'none'} className="field">
           <div className="field-row steam-group-row">
             <span className="grow small muted">{s.title}</span>
-            {may && s.id && <HeadingTools category={server.categories.find((c) => c.id === s.id)!} categories={server.categories} write={write} act={act} discord={discord} busy={busy} />}
+            {may && s.id && <HeadingTools category={server.categories.find((c) => c.id === s.id)!} categories={server.categories} write={write} act={act} discord={discord} busy={busy} who={server.can.permissions} />}
           </div>
           {s.channels.map((c) => {
             const category = server.categories.find((x) => x.id === c.category)
@@ -464,39 +464,43 @@ function Channels({ server, busy, act, discord }: { server: Overview; busy: bool
                   <span className="grow ellipsis">{c.name}</span>
                   {c.nsfw && <span className="small muted">18+</span>}
                   {c.slowmode > 0 && <span className="small muted">slow {SLOWMODES.find(([sec]) => sec === c.slowmode)?.[1] ?? `${c.slowmode}s`}</span>}
-                  {may && (discord || category) && (
-                    <>
-                      <button
-                        type="button"
-                        className="button subtle small"
-                        aria-label={`Move ${c.name} up`}
-                        disabled={busy || (discord && !upPos)}
-                        onClick={() => (discord ? upPos && void act('reorderChannels', { positions: upPos }) : category && write(shifted(category, c.id, -1)))}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        className="button subtle small"
-                        aria-label={`Move ${c.name} down`}
-                        disabled={busy || (discord && !downPos)}
-                        onClick={() => (discord ? downPos && void act('reorderChannels', { positions: downPos }) : category && write(shifted(category, c.id, 1)))}
-                      >
-                        ↓
-                      </button>
-                    </>
+                  {(may || server.can.permissions) && (
+                    <Tools who={server.can.permissions}>
+                      {may && (discord || category) && (
+                        <>
+                          <button
+                            type="button"
+                            className="button subtle small tool-up"
+                            aria-label={`Move ${c.name} up`}
+                            disabled={busy || (discord && !upPos)}
+                            onClick={() => (discord ? upPos && void act('reorderChannels', { positions: upPos }) : category && write(shifted(category, c.id, -1)))}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            className="button subtle small tool-down"
+                            aria-label={`Move ${c.name} down`}
+                            disabled={busy || (discord && !downPos)}
+                            onClick={() => (discord ? downPos && void act('reorderChannels', { positions: downPos }) : category && write(shifted(category, c.id, 1)))}
+                          >
+                            ↓
+                          </button>
+                        </>
+                      )}
+                      {may && (
+                        <button type="button" className="button subtle small tool-edit" onClick={() => setOpen(open?.id === c.id && open.what === 'edit' ? null : { id: c.id, what: 'edit' })}>
+                          Edit
+                        </button>
+                      )}
+                      {server.can.permissions && (
+                        <button type="button" className="button subtle small tool-who" onClick={() => setOpen(open?.id === c.id && open.what === 'permissions' ? null : { id: c.id, what: 'permissions' })}>
+                          Who may
+                        </button>
+                      )}
+                      {may && <span className="tool-delete"><ConfirmButton label="Delete" question={`Delete ${c.name} and what was said in it?`} confirmLabel="Delete" danger onConfirm={() => void act('deleteChannel', { channelId: c.id })} /></span>}
+                    </Tools>
                   )}
-                  {may && (
-                    <button type="button" className="button subtle small" onClick={() => setOpen(open?.id === c.id && open.what === 'edit' ? null : { id: c.id, what: 'edit' })}>
-                      Edit
-                    </button>
-                  )}
-                  {server.can.permissions && (
-                    <button type="button" className="button subtle small" onClick={() => setOpen(open?.id === c.id && open.what === 'permissions' ? null : { id: c.id, what: 'permissions' })}>
-                      Who may
-                    </button>
-                  )}
-                  {may && <ConfirmButton label="Delete" question={`Delete ${c.name} and what was said in it?`} confirmLabel="Delete" danger onConfirm={() => void act('deleteChannel', { channelId: c.id })} />}
                 </div>
                 {open?.id === c.id && open.what === 'edit' && <ChannelEdit channel={c} categories={server.categories} busy={busy} act={act} discord={discord} onMove={(to) => write(moved(c.id, to))} />}
                 {open?.id === c.id && open.what === 'permissions' && <ChannelPermissions channel={c} server={server} busy={busy} act={act} discord={discord} />}
@@ -538,8 +542,17 @@ function Channels({ server, busy, act, discord }: { server: Overview; busy: bool
   )
 }
 
+/**
+ * A row's buttons, each kind in a column of its own: up, down, Edit or Rename, Who may, Delete or Remove. The columns
+ * are the same width in every row, so they stand under each other whatever the row is called and whichever of them it
+ * has. `who` is whether the page has the Who may column at all.
+ */
+function Tools({ who, children }: { who?: boolean; children: ReactNode }): JSX.Element {
+  return <span className={who ? 'server-tools with-who' : 'server-tools'}>{children}</span>
+}
+
 /** Renaming a heading, moving it, and taking it away (its channels stay, under no heading). */
-function HeadingTools({ category, categories, write, act, discord, busy }: { category: Category; categories: Category[]; write: (next: Category[]) => void; act: Act; discord: boolean; busy: boolean }): JSX.Element {
+function HeadingTools({ category, categories, write, act, discord, busy, who }: { category: Category; categories: Category[]; write: (next: Category[]) => void; act: Act; discord: boolean; busy: boolean; who: boolean }): JSX.Element {
   const [name, setName] = useState<string | null>(null)
   const at = categories.findIndex((c) => c.id === category.id)
   const swap = (by: number): Category[] => {
@@ -573,10 +586,10 @@ function HeadingTools({ category, categories, write, act, discord, busy }: { cat
     )
   }
   return (
-    <>
+    <Tools who={who}>
       <button
         type="button"
-        className="button subtle small"
+        className="button subtle small tool-up"
         aria-label={`Move ${category.title} up`}
         disabled={busy || at === 0}
         onClick={() => {
@@ -592,7 +605,7 @@ function HeadingTools({ category, categories, write, act, discord, busy }: { cat
       </button>
       <button
         type="button"
-        className="button subtle small"
+        className="button subtle small tool-down"
         aria-label={`Move ${category.title} down`}
         disabled={busy || at === categories.length - 1}
         onClick={() => {
@@ -606,23 +619,25 @@ function HeadingTools({ category, categories, write, act, discord, busy }: { cat
       >
         ↓
       </button>
-      <button type="button" className="button subtle small" onClick={() => setName(category.title)}>
+      <button type="button" className="button subtle small tool-edit" onClick={() => setName(category.title)}>
         Rename
       </button>
-      <ConfirmButton
-        label="Remove"
-        question={`Remove the heading ${category.title}? Its channels stay.`}
-        confirmLabel="Remove"
-        danger
-        onConfirm={() => {
-          if (discord) {
-            void act('deleteCategory', { categoryId: category.id })
-          } else {
-            write(categories.filter((c) => c.id !== category.id))
-          }
-        }}
-      />
-    </>
+      <span className="tool-delete">
+        <ConfirmButton
+          label="Remove"
+          question={`Remove the heading ${category.title}? Its channels stay.`}
+          confirmLabel="Remove"
+          danger
+          onConfirm={() => {
+            if (discord) {
+              void act('deleteCategory', { categoryId: category.id })
+            } else {
+              write(categories.filter((c) => c.id !== category.id))
+            }
+          }}
+        />
+      </span>
+    </Tools>
   )
 }
 
@@ -777,34 +792,38 @@ function Roles({ server, busy, act, fluxer, discord }: { server: Overview; busy:
               {r.hoist && <span className="small muted">listed apart</span>}
               {discord && r.managed && <span className="small muted">managed</span>}
               {discord && !canEdit && <span className="small muted">your role or higher</span>}
-              {may && canEdit && (
-                <>
-                  <button
-                    type="button"
-                    className="button subtle small"
-                    aria-label={`Move ${r.name} up`}
-                    disabled={busy || (discord && !upOrder)}
-                    onClick={() => (discord ? upOrder && void act('reorderRoles', { order: upOrder }) : void act('reorderRoles', { order: shifted(r.id, -1) }))}
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    className="button subtle small"
-                    aria-label={`Move ${r.name} down`}
-                    disabled={busy || (discord && !downOrder)}
-                    onClick={() => (discord ? downOrder && void act('reorderRoles', { order: downOrder }) : void act('reorderRoles', { order: shifted(r.id, 1) }))}
-                  >
-                    ↓
-                  </button>
-                </>
+              {(may || server.can.permissions) && (
+                <Tools>
+                  {may && canEdit && (
+                    <>
+                      <button
+                        type="button"
+                        className="button subtle small tool-up"
+                        aria-label={`Move ${r.name} up`}
+                        disabled={busy || (discord && !upOrder)}
+                        onClick={() => (discord ? upOrder && void act('reorderRoles', { order: upOrder }) : void act('reorderRoles', { order: shifted(r.id, -1) }))}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="button subtle small tool-down"
+                        aria-label={`Move ${r.name} down`}
+                        disabled={busy || (discord && !downOrder)}
+                        onClick={() => (discord ? downOrder && void act('reorderRoles', { order: downOrder }) : void act('reorderRoles', { order: shifted(r.id, 1) }))}
+                      >
+                        ↓
+                      </button>
+                    </>
+                  )}
+                  {(may || server.can.permissions) && canEdit && (
+                    <button type="button" className="button subtle small tool-edit" onClick={() => setOpen(open === r.id ? null : r.id)}>
+                      Edit
+                    </button>
+                  )}
+                  {may && canDelete && <span className="tool-delete"><ConfirmButton label="Delete" question={`Delete the role ${r.name}?`} confirmLabel="Delete" danger onConfirm={() => void act('deleteRole', { roleId: r.id })} /></span>}
+                </Tools>
               )}
-              {(may || server.can.permissions) && canEdit && (
-                <button type="button" className="button subtle small" onClick={() => setOpen(open === r.id ? null : r.id)}>
-                  Edit
-                </button>
-              )}
-              {may && canDelete && <ConfirmButton label="Delete" question={`Delete the role ${r.name}?`} confirmLabel="Delete" danger onConfirm={() => void act('deleteRole', { roleId: r.id })} />}
             </div>
             {open === r.id && <RoleEditor server={server} role={r} busy={busy} act={act} fluxer={fluxer} discord={discord} />}
           </div>
