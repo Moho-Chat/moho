@@ -178,6 +178,37 @@ export function normalizeLogLine(line: string): string {
   return `${inner.timestamp} ${inner.rawLevel.toLowerCase()} [nobilis] ${inner.rest}`
 }
 
+/** What a document or a picture's name ends in. Source and log files are left readable. */
+const FILE_EXT =
+  '(?:jpe?g|png|gif|webp|bmp|heic|avif|mp4|webm|mov|mkv|avi|mp3|ogg|opus|flac|wav|m4a|pdf|docx?|xlsx?|pptx?|odt|ods|txt|zip|7z|rar|tar|gz|exe|msi|apk|iso|torrent)'
+const QUOTED_FILE = new RegExp(`"([^"\\n]*\\.${FILE_EXT})"`, 'gi')
+/** The last part of a path, spaces and all. */
+const PATH_FILE = new RegExp(`(?<=[/\\\\])[^/\\\\\\n"'<>|:]+?\\.${FILE_EXT}(?=$|[\\s"'),;:\\]]|\\.part\\b)`, 'gi')
+const BARE_FILE = new RegExp(`(?<![\\w/\\\\#.@-])[\\w()%+~\\[\\]-][\\w.()%+~\\[\\]-]*\\.${FILE_EXT}(?![\\w@#-]|\\.\\w|://)`, 'gi')
+
+/** The words of an address's path that say which call it was. Anything else may be somebody's name or file. */
+const ROUTE_WORDS = new Set(
+  (
+    '_matrix _synapse .well-known api client media sync rooms channels guilds users messages attachments chat files video ' +
+    'audio cmsocket avatars icons emojis stickers gateway send login join upload download thumbnail r0 unstable oauth2 ' +
+    'auth token keys account posts teams members threads invites webhooks interactions applications'
+  ).split(' ')
+)
+
+/** An address's path, query and fragment with everything but route words, numbers and placeholders taken out. */
+function scrubAddressRest(rest: string): string {
+  const [, path = '', query = '', fragment = ''] = /^((?:[^?#]|#(?=\d))*)(\?(?:[^#]|#(?=\d))*)?(#.*)?$/.exec(rest) ?? []
+  const kept = path
+    .split('/')
+    .map((part) =>
+      part === '' || ROUTE_WORDS.has(part) || /\.(?:woff2?|ttf|js|mjs|css|map)$/.test(part) || /^(?:v\d+|\d{1,4})$/.test(part) || /^(?:file|guild|channel|room|user|server|account)#\d+/.test(part)
+        ? part
+        : '[…]'
+    )
+    .join('/')
+  return `${kept}${query.replace(/(=)(?!\[removed\]|\d*(?:&|$))[^&]+/g, '$1[…]')}${fragment ? '#[…]' : ''}`
+}
+
 /**
  * Consistent numbered placeholder table for a single export.
  *
@@ -208,7 +239,7 @@ export class Anonymizer {
         const dedupeKey = `${kind}:${lower}`
         if (seen.has(dedupeKey)) continue
         seen.add(dedupeKey)
-        const re = new RegExp(`(?<![A-Za-z0-9_:#])${escapeRegex(trimmed)}(?![A-Za-z0-9_:])`, 'gi')
+        const re = new RegExp(`(?<![A-Za-z0-9_:#])${escapeRegex(trimmed)}(?![A-Za-z0-9_]|:(?=[A-Za-z0-9_:]))`, 'gi')
         this.knownPatterns.push({ kind, raw: trimmed, re })
       }
     }
@@ -267,6 +298,8 @@ export class Anonymizer {
       /([A-Za-z]:\\Users\\)([^\\\s'"`]+)(\\|$|\s)/g,
       (_m, pre: string, u: string, post: string) => `${pre}${this.tag('user', u)}${post}`
     )
+
+    s = this.olderShapes(s)
 
     // Discord / Stoat / Fluxer / Sneedchat / XMPP / IRC / Matrix / Signal /
     // Telegram / Steam / Kick / Twitch account brackets:
@@ -538,6 +571,9 @@ export class Anonymizer {
       (_m, pre: string, json: string) => `${pre}[message, ${json.length} chars]`
     )
 
+    // Names in payloads that older daemons dumped whole.
+    s = s.replace(/"(username|global_name|nick|name|filename|title|description|url)"\s*:\s*"(?:\\.|[^"\\])*("|…|$)/g, '"$1":"[…]$2')
+
     // JSON message text fields: "content":"...", "body":"...", "text":"..."
     s = s.replace(
       /"(content|body|text|message)"\s*:\s*"((?:\\.|[^"\\])*)"/gi,
@@ -588,9 +624,15 @@ export class Anonymizer {
           /([?&](?:t|token|access_token|refresh_token|auth|sig|signature|key|secret|code|ticket|since|session|session_id|cookie|password|dpl)=)([^&#\s)"']+)/gi,
           '$1[removed]'
         )
-        return `${scheme}${scrubbedHost}${port ?? ''}${scrubbedRest}`
+        return `${scheme}${scrubbedHost}${port ?? ''}${scrubAddressRest(scrubbedRest)}`
       }
     )
+
+    // Files by name, wherever they are written.
+    s = s.replace(QUOTED_FILE, (_m, name: string) => `"${this.tag('file', name)}"`)
+    // A name an earlier rule already took apart holds placeholders, and stays as that rule left it.
+    s = s.replace(PATH_FILE, (name) => (/#\d/.test(name) ? name : this.tag('file', name)))
+    s = s.replace(BARE_FILE, (name) => this.tag('file', name))
 
     // Steam relay prefix: `steam[user#1]: cmp2-iad1.steamserver.net:443: ...` or `not connected (cmp2-...:443:`
     s = s.replace(
@@ -712,6 +754,41 @@ export class Anonymizer {
       (m, addr: string) => (addr === '::1' || addr === '::' ? m : `[${this.tag('ip', addr)}]`)
     )
 
+    return s
+  }
+
+  /**
+   * Lines as they were written before names, file names and text were left out of them: a log holds more than the
+   * run that wrote its last line. Each rule names the line it is for.
+   */
+  private olderShapes(line: string): string {
+    let s = line
+    const who = (kind: AnonymizerTagKind, re: RegExp): void => {
+      s = s.replace(re, (_m, before: string, name: string, after: string) => `${before}${this.tag(kind, name)}${after}`)
+    }
+    if (/\bdcc: /.test(s)) {
+      s = s.replace(/"([^"\n]*)"/g, (_m, name: string) => `"${this.tag('file', name)}"`)
+      who('user', /(\bdcc: offering .*\) to )(\S+)( on )/)
+      who('user', /(\bdcc: accepting .* from )(\S+)( automatically)/)
+      who('user', /(\bdcc: )(\S+)( (?:is taking the file|agreed to continue|wants to start|did not answer))/)
+      who('user', /(\bdcc: (?:not )?asking )(?!again |the )(\S+)( (?:for|again for|to continue) )/)
+      who('user', /(\bdcc: listening on \S+ for )(\S+)( to send )/)
+      who('user', /(\btelling )(\S+)( about it)/)
+      who('file', /(\bdcc: (?:keeping|saved) )(.+?)( to resume from$|$)/)
+    }
+    // xmpp[...]: <peer> offers <file> (N bytes), and: received <file> (N bytes) directly
+    who('user', /(\]: )(\S+)( offers .+ \(\d+ bytes\)$)/)
+    who('file', /( offers )(.+)( \(\d+ bytes\)$)/)
+    who('file', /(\]: received )(.+)( \(\d+ bytes\) directly$)/)
+    // steam[...]: sent a file to <contact>: <url>, and: a file to <contact> was not sent
+    who('user', /(\bsent a file to )(.+?)(: https?:)/)
+    who('user', /(\ba file to )(.+?)( was not sent)/)
+    who('channel', /(\bkick\[[^\]]*\]: (?:watching|could not watch|stopped watching) )(?!a channel)([^:\s]+)()/)
+    who('channel', /(\bkick\[[^\]]*\]: )(\S+)( is not a Kick channel)/)
+    who('room', /(\bsneedchat\[[^\]]*\]: (?:joined|closed) )(?!a room)(.+?)(: \d+ message|$)/)
+    // Telegram keyboards and Discord's title-only cards carried the message itself.
+    s = s.replace(/(\bmarkup with no buttons this client draws: )(.*)$/, (_m, pre: string, text: string) => `${pre}[message, ${text.length} chars]`)
+    s = s.replace(/(\bwhole: )(embeds=.*)$/, (_m, pre: string, text: string) => `${pre}[message, ${text.length} chars]`)
     return s
   }
 }
