@@ -26,7 +26,7 @@ const answers = {
   listAccounts: () => [{ id: 'xmpp:me@example.org', service: 'xmpp', displayName: 'Me', state: 'connected', useTor: true, routeLevel: 'strict' }],
   listBuffers: () => [],
   listBufferGroups: () => [],
-  listTransfers: () => [],
+  listTransfers: () => [{ id: 'dcc-1', accountId: 'irc:a', outgoing: false, from: 'wren', fileName: 'notes.desktop', rawName: 'notes.desktop', size: 4, received: 4, rate: 0, state: 'done', path: received }],
   getNetSettings: () => settings,
   setNetSettings: (p) => ((settings = { ...settings, ...p }), { ok: true }),
   setAccountRoute: () => ({ ok: true }),
@@ -35,7 +35,20 @@ const answers = {
   accountServers: () => [],
   version: () => ({ version: 'check' })
 }
+/** A file that was sent, whose opening would run it. */
+let received = ''
+/** Everything the app has logged. */
+let home = ''
+const logged = () =>
+  fs
+    .readdirSync(home, { recursive: true })
+    .filter((f) => String(f).endsWith('.log'))
+    .map((f) => fs.readFileSync(path.join(home, String(f)), 'utf8'))
+    .join('\n')
 function daemon(scratch) {
+  home = scratch
+  received = path.join(scratch, 'notes.desktop')
+  fs.writeFileSync(received, 'no\n')
   const dir = path.join(scratch, 'run', 'nobilis')
   fs.mkdirSync(dir, { recursive: true })
   return new Promise((resolve) => {
@@ -196,6 +209,10 @@ try {
   check('taking an account off Tor asks, and no means no', lowered !== 'changed' && !asked.some((a) => a.method === 'setAccountRoute'), lowered)
   const upload = await attempt(`window.moho.logs.upload().then((r) => JSON.stringify(r))`)
   check('uploading the logs asks, and no means no', String(upload).includes('cancelled'), upload)
+
+  const opened = await attempt(`window.moho.transferFile('open', 'dcc-1').then((r) => JSON.stringify(r))`)
+  await sleep(300)
+  check('opening a program that was sent asks, by name and type', opened === '{}' && /\[ask\].*notes\.desktop.*Type: \.desktop/.test(logged()), opened)
 
   // Main's own fetches keep off this machine and the network it is on.
   visits.length = 0

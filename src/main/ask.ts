@@ -1,5 +1,6 @@
 import { dialog, type BrowserWindow, type MessageBoxOptions } from 'electron'
 import { visibleName } from '../shared/filenames'
+import { log } from './log'
 
 /**
  * Questions the main process puts itself, in a dialog of the system's.
@@ -10,9 +11,11 @@ import { visibleName } from '../shared/filenames'
 export interface Question {
   message: string
   detail: string
-  /** The buttons, in order. One of them is the safe one: Enter, Escape and closing the dialog all choose it. */
+  /** The buttons, in order. One of them is the safe one, which Enter presses. */
   buttons: string[]
   safe: number
+  /** What Escape and closing the dialog mean, where that is not the safe button. */
+  cancel?: number
 }
 
 /** Text from outside, as it goes into a question: on one line, with nothing hidden, and not so long that the question is pushed away. */
@@ -34,13 +37,13 @@ export async function askPerson(parent: BrowserWindow | null, question: Question
     detail: question.detail,
     buttons: question.buttons,
     defaultId: question.safe,
-    cancelId: question.safe,
+    cancelId: question.cancel ?? question.safe,
     noLink: true
   }
   // For the check scripts, which run with no screen to answer on. Only ever the safe answer.
   if (process.env.MOHO_UI_SHOTS === '1' && process.env.MOHO_DIALOG_ANSWERS === 'cancel') {
-    console.log(`[ask] ${question.message} | ${question.detail.replace(/\n+/g, ' / ')} | ${question.buttons.join(', ')}`)
-    return question.safe
+    log.info(`[ask] ${question.message} | ${question.detail.replace(/\n+/g, ' / ')} | ${question.buttons.join(', ')}`)
+    return question.cancel ?? question.safe
   }
   const { response } = parent && !parent.isDestroyed() ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
   return response

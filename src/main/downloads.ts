@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { plainName } from '../shared/filenames'
+import { placeFromInternet } from './mark-of-web'
 import { isRemotePath } from './remote-path'
 
 /**
@@ -72,6 +74,9 @@ const RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i
  * would mean the same message produced a different file depending on where it
  * was read, which is the kind of difference nobody tests.
  *
+ * What cannot be seen in a name is left out of it (C6): a character that turns the text around makes "gpj.exe" end in
+ * "exe.jpg" on screen.
+ *
  * Kept in step with `safe_file_name` in nobilis's backend/irc_dcc.rs, which
  * does this same job for files arriving over IRC.
  */
@@ -79,7 +84,7 @@ export function safeName(filename: string | undefined, source: string): string {
   const raw = filename || source.split('?')[0] || 'download'
   // Both separators regardless of platform: the name came off the network,
   // not off this filesystem. path.basename only knows about this one.
-  const base = raw.split(/[/\\]/).pop() ?? ''
+  const base = plainName(raw.split(/[/\\]/).pop() ?? '')
   // Drops a drive letter, and an alternate data stream with it.
   const withoutDrive = base.split(':').pop() ?? ''
   const cleaned = withoutDrive
@@ -146,12 +151,13 @@ export async function saveMedia(
     const local = localPath(source)
 
     if (local) {
-      await fsp.copyFile(local, target)
+      await placeFromInternet(target, (file) => fsp.copyFile(local, file))
     } else {
       if (!/^https?:\/\//i.test(source)) return { error: 'unsupported link' }
       const res = await fetchRemote(source)
       if (!res.ok) return { error: `server returned ${res.status}` }
-      await fsp.writeFile(target, await res.bytes())
+      const bytes = await res.bytes()
+      await placeFromInternet(target, (file) => fsp.writeFile(file, bytes))
     }
     return { path: target }
   } catch (e) {

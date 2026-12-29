@@ -26,6 +26,8 @@ import { resolveCacheRoot } from './cache-root'
 import { defaultSocketPath, NobilisClient } from './nobilis-client'
 import { NobilisProcess } from './nobilis-process'
 import { askPerson } from './ask'
+import { markIfUnmarked, placeFromInternet } from './mark-of-web'
+import { OPEN, openQuestion, realFile, SHOW } from './open-file'
 import { RouteGuard } from './route-guard'
 import { isPrefKey, Prefs } from './prefs'
 import { Notifier } from './notifications'
@@ -1026,17 +1028,18 @@ function wireIpc(): void {
   // asked here. A path from the page is never opened: it is the one process
   // that renders what strangers send, and "open this file" is not something
   // it should be able to ask of an arbitrary path.
-  ipcMain.handle(IPC.transferFile, async (_e, action: string, id: string): Promise<{ error?: string }> => {
+  ipcMain.handle(IPC.transferFile, async (e, action: string, id: string): Promise<{ error?: string }> => {
     try {
       if (action === 'folder') {
         const dcc = (await client.request('getDccPrefs', {})) as { resolvedDirectory?: string }
         const dir = dcc.resolvedDirectory
-        if (!dir || !fs.existsSync(dir)) return { error: 'The downloads folder does not exist yet. It is made when the first file arrives.' }
+        if (!dir || !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return { error: 'The downloads folder does not exist yet. It is made when the first file arrives.' }
         const failed = await shell.openPath(dir)
         return failed ? { error: failed } : {}
       }
-      const all = (await client.request('listTransfers', {})) as { id: string; path?: string | null }[]
-      const file = all.find((t) => t.id === id)?.path
+      const all = (await client.request('listTransfers', {})) as { id: string; path?: string | null; kind?: string; outgoing?: boolean }[]
+      const row = all.find((t) => t.id === id)
+      const file = row?.path
       if (!file) return { error: 'moho has no record of where that file went.' }
       if (!fs.existsSync(file)) {
         // Moved, renamed or deleted since. Its folder is the next best thing to show, if that is still there.
@@ -1051,7 +1054,19 @@ function wireIpc(): void {
         shell.showItemInFolder(file)
         return {}
       }
-      const failed = await shell.openPath(file)
+      if (action !== 'open') return { error: 'moho does not know how to do that with a file.' }
+      const exported = row?.kind === 'export'
+      const real = await realFile(file, exported)
+      if (!real) return { error: 'That is not a file.' }
+      const question = openQuestion(file, real, exported)
+      if (question) {
+        const answer = await askPerson(callerWindow(e), question)
+        if (answer === SHOW) shell.showItemInFolder(file)
+        if (answer !== OPEN) return {}
+      }
+      // One that arrived before the daemon marked what it receives.
+      if (!exported && !row?.outgoing) await markIfUnmarked(real)
+      const failed = await shell.openPath(real)
       return failed ? { error: failed } : {}
     } catch (err) {
       return { error: (err as Error).message }
@@ -1248,7 +1263,7 @@ function wireIpc(): void {
     if (!parent) return 'cancelled'
     const res = await dialog.showSaveDialog(parent, { defaultPath: path.join(app.getPath('downloads'), attachmentName(name)) })
     if (res.canceled || !res.filePath) return 'cancelled'
-    await fsp.copyFile(fs.realpathSync(cached), res.filePath)
+    await placeFromInternet(res.filePath, (file) => fsp.copyFile(fs.realpathSync(cached), file))
     return 'saved'
   })
 

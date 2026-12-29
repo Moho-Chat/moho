@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ dialog: {} }))
+vi.mock('./log', () => ({ log: { info: () => {}, warn: () => {}, error: () => {} } }))
 
 import { ROUTE_KEPT } from '../shared/routing'
 import { quoted, type Question } from './ask'

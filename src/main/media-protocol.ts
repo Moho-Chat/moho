@@ -6,6 +6,7 @@ import { net, protocol } from 'electron'
 import { pathToFileURL } from 'node:url'
 import { log } from './log'
 import { isRemotePath } from './remote-path'
+import { plainName } from '../shared/filenames'
 
 export { isRemotePath }
 
@@ -343,7 +344,7 @@ function isSymlink(p: string): boolean {
  */
 export function attachmentName(name: unknown): string {
   const raw = typeof name === 'string' ? name : ''
-  const last = raw.split(/[\\/]/).pop() ?? ''
+  const last = plainName(raw.split(/[\\/]/).pop() ?? '')
   // eslint-disable-next-line no-control-regex
   const clean = last.replace(/[\u0000-\u001f<>:"|?*]/g, '_').replace(/^[.\s]+/, '').trim().slice(0, 200)
   return clean || 'attachment'
