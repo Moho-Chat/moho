@@ -63,6 +63,29 @@ export async function signInRouted(request: Request, accountId: string | undefin
   return !!list?.find((a) => a?.id === accountId)?.useTor
 }
 
+export const GOOGLE_CHAT_ROUTED_REFUSAL =
+  'Google Chat signs in through your web browser, which moho cannot send through Tor or a proxy. Turn off routing for this account or tunnel-all to sign in.'
+
+/**
+ * Returns a plain refusal reason when a Google Chat browser sign-in would
+ * bypass Tor or the proxy (either the account/form is routed or tunnel-all is
+ * on), or null when a direct sign-in is allowed. Fails closed if the daemon
+ * cannot say how moho connects (D13).
+ */
+export async function googleChatSignInRefusal(
+  request: Request,
+  accountId: string | undefined,
+  choice?: RouteChoice
+): Promise<string | null> {
+  const routed = await signInRouted(request, accountId, choice)
+  if (routed) return GOOGLE_CHAT_ROUTED_REFUSAL
+  const net = (await request('getNetSettings', {})) as { tunnelAll?: unknown } | null
+  if (!net || typeof net !== 'object' || typeof net.tunnelAll !== 'boolean') {
+    throw new Error('the daemon did not say how moho connects')
+  }
+  return net.tunnelAll ? GOOGLE_CHAT_ROUTED_REFUSAL : null
+}
+
 /**
  * Points a sign-in window's session at the daemon's route. Throws when there is none, and the window must not open.
  */

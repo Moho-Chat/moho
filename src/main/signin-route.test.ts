@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { proxyConfigFor, routeSignInSession, signInRouted } from './signin-route'
+import { GOOGLE_CHAT_ROUTED_REFUSAL, googleChatSignInRefusal, proxyConfigFor, routeSignInSession, signInRouted } from './signin-route'
 
 describe('the proxy rule a routed sign-in window gets', () => {
   it('points Chromium at the SOCKS5 address the daemon gives, with nothing bypassing it', () => {
@@ -76,5 +76,41 @@ describe("pointing a sign-in session at the daemon's route", () => {
     await expect(routeSignInSession(ses, vi.fn(async () => null))).rejects.toThrow(/gave no address/)
     await expect(routeSignInSession(ses, vi.fn(async () => ({ socks: 'nonsense' })))).rejects.toThrow(/gave no address/)
     expect(ses.setProxy).not.toHaveBeenCalled()
+  })
+})
+
+describe('refusing unrouted Google Chat browser sign-in (D13)', () => {
+  it('refuses when the add form asks for Tor', async () => {
+    const request = vi.fn(async () => ({ tunnelAll: false }))
+    expect(await googleChatSignInRefusal(request, undefined, { useTor: true })).toBe(GOOGLE_CHAT_ROUTED_REFUSAL)
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('refuses when re-signing in an existing routed account', async () => {
+    const request = vi.fn(async (method: string) =>
+      method === 'listAccounts' ? [{ id: 'googlechat:1', useTor: true }] : { tunnelAll: false }
+    )
+    expect(await googleChatSignInRefusal(request, 'googlechat:1')).toBe(GOOGLE_CHAT_ROUTED_REFUSAL)
+  })
+
+  it('refuses when tunnel-all is enabled even for a direct account', async () => {
+    const request = vi.fn(async (method: string) =>
+      method === 'listAccounts' ? [{ id: 'googlechat:1', useTor: false }] : { tunnelAll: true }
+    )
+    expect(await googleChatSignInRefusal(request, 'googlechat:1')).toBe(GOOGLE_CHAT_ROUTED_REFUSAL)
+    expect(await googleChatSignInRefusal(request, undefined, { useTor: false })).toBe(GOOGLE_CHAT_ROUTED_REFUSAL)
+  })
+
+  it('allows direct sign-in when neither account nor tunnel-all is routed', async () => {
+    const request = vi.fn(async (method: string) =>
+      method === 'listAccounts' ? [{ id: 'googlechat:1', useTor: false }] : { tunnelAll: false }
+    )
+    expect(await googleChatSignInRefusal(request, 'googlechat:1')).toBeNull()
+    expect(await googleChatSignInRefusal(request, undefined, { useTor: false })).toBeNull()
+  })
+
+  it('fails closed when the daemon cannot report network settings', async () => {
+    const request = vi.fn(async () => null)
+    await expect(googleChatSignInRefusal(request, undefined, { useTor: false })).rejects.toThrow(/did not say/)
   })
 })

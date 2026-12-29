@@ -35,7 +35,7 @@ import { Notifier } from './notifications'
 import { IdleWatcher } from './idle'
 import { NOTHING_WAITING, PAUSED_FOREVER, isPaused, pauseEnd, trayIconFile, trayMenu, trayTooltip, type TrayMode, type TrayState, type TrayStatus, type TrayWaiting } from './tray'
 import { browserLogin, flowFor, rocketchatSsoLogin, slackSignIn } from './browser-login'
-import { signInRouted } from './signin-route'
+import { googleChatSignInRefusal, signInRouted } from './signin-route'
 import { googleSignIn } from './google-signin'
 import { registerGoogleMeetBridge } from './google-meet'
 // Electron's own answers any page; this answers moho's.
@@ -1706,9 +1706,15 @@ function wireIpc(): void {
   ipcMain.handle(IPC.browserLogin, async (_e, service: string, accountId?: string, chosen?: { useTor?: boolean; routed?: boolean; server?: string }) => {
     // An account that is there already signs in the way it is set to connect, whatever the window says (C5).
     const options = accountId ? { server: chosen?.server } : chosen
-    // Google refuses to sign in from any window of moho's, so its sign-in happens in Firefox (google-signin.ts). The
-    // session goes from there straight to the daemon, as every other sign-in's does.
+    // Google refuses to sign in from any window of moho's, so its sign-in happens in the user's own browser
+    // (google-signin.ts), which moho cannot route. Refuse when the account is routed or tunnel-all is on (D13).
     if (service === 'googlechat') {
+      try {
+        const refused = await googleChatSignInRefusal(ask, accountId, options)
+        if (refused) return { ok: false, error: refused }
+      } catch (e) {
+        return { ok: false, error: `Could not tell how this account connects: ${(e as Error).message}` }
+      }
       const outcome = await googleSignIn((m) => log.info(`[google-signin] ${m}`))
       if (!outcome.ok || !outcome.cookies) return { ok: false, error: outcome.error }
       try {
@@ -1743,7 +1749,8 @@ function wireIpc(): void {
             cookie: outcome.cookie,
             jar: outcome.jar ?? '',
             ...(s.url ? { url: s.url } : {}),
-            ...(typeof options?.useTor === 'boolean' ? { useTor: options.useTor } : {})
+            ...(routed ? { useTor: true } : typeof options?.useTor === 'boolean' ? { useTor: options.useTor } : {}),
+            ...(accountId ? { accountId } : {})
           })
           added += 1
         } catch (e) {
@@ -1771,7 +1778,7 @@ function wireIpc(): void {
         // How a new account should connect, chosen on the form that opened
         // this window. Named rather than passed through whole, so nothing the
         // renderer sends can stand in for the credential below.
-        ...(typeof options?.useTor === 'boolean' ? { useTor: options.useTor } : {}),
+        ...(routed ? { useTor: true } : typeof options?.useTor === 'boolean' ? { useTor: options.useTor } : {}),
         [flow.finish.param]: outcome.value,
         ...(outcome.extra ? { [outcome.extra.param]: outcome.extra.value } : {}),
         // The session the server's page made is this client's own, and is ended at the server when the account goes.

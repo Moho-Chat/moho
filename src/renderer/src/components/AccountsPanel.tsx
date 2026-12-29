@@ -514,6 +514,8 @@ function AccountPage({ account, serviceName }: { account: Account; serviceName: 
   const [hidden] = usePref<string[]>('hiddenBuffers', [])
   const [muted] = usePref<string[]>('mutedBuffers', [])
   const reauthing = useChat((s) => s.discordReauthAccountId) === account.id
+  const tunnelAll = useChat((s) => s.tunnelAll)
+  const googleChatBlocked = account.service === 'googlechat' && (account.useTor || tunnelAll)
   const connected = account.state === 'connected'
   /**
    * A connection attempt in progress is a third state, not a variety of
@@ -657,18 +659,27 @@ function AccountPage({ account, serviceName }: { account: Account; serviceName: 
             </button>
           )}
           {account.service === 'googlechat' && account.state === 'auth_failed' && (
-            <button
-              type="button"
-              className="button primary"
-              onClick={() =>
-                void window.moho.browserLogin('googlechat', account.id).then((r) => {
-                  if (r.ok) store.refreshAccounts()
-                  else if (r.error && r.error !== 'cancelled') store.toast('error', r.error)
-                })
-              }
-            >
-              Sign in again
-            </button>
+            <>
+              <button
+                type="button"
+                className="button primary"
+                disabled={googleChatBlocked}
+                title={googleChatBlocked ? 'Google Chat signs in through your web browser, which moho cannot send through Tor or a proxy.' : undefined}
+                onClick={() =>
+                  void window.moho.browserLogin('googlechat', account.id).then((r) => {
+                    if (r.ok) store.refreshAccounts()
+                    else if (r.error && r.error !== 'cancelled') store.toast('error', r.error)
+                  })
+                }
+              >
+                Sign in again
+              </button>
+              {googleChatBlocked && (
+                <p className="small muted">
+                  Google Chat signs in through your web browser, which moho cannot send through Tor or a proxy. Turn off routing to sign in.
+                </p>
+              )}
+            </>
           )}
           {stoppedXmpp && tab !== 'service' && (
             <button type="button" className="button primary" onClick={() => setTab('service')}>
@@ -1600,8 +1611,10 @@ function KickForm({ onDone }: { onDone: () => void }): JSX.Element {
  */
 function GoogleChatForm({ onDone }: { onDone: () => void }): JSX.Element {
   const store = useStore()
+  const tunnelAll = useChat((s) => s.tunnelAll)
   const [busy, setBusy] = useState(false)
   const [useTor, setUseTor] = useState(false)
+  const blocked = useTor || tunnelAll
   return (
     <div className="add-form">
       <p className="small muted">
@@ -1613,7 +1626,8 @@ function GoogleChatForm({ onDone }: { onDone: () => void }): JSX.Element {
         <button
           type="button"
           className="button primary"
-          disabled={busy}
+          disabled={busy || blocked}
+          title={blocked ? 'Google Chat signs in through your web browser, which moho cannot send through Tor or a proxy.' : undefined}
           onClick={() => {
             setBusy(true)
             void window.moho
@@ -1634,6 +1648,11 @@ function GoogleChatForm({ onDone }: { onDone: () => void }): JSX.Element {
           {busy ? 'Waiting…' : 'Sign in with Google'}
         </button>
       </div>
+      {blocked && (
+        <p className="small muted">
+          Google Chat signs in through your web browser, which moho cannot send through Tor or a proxy. Turn off routing to sign in.
+        </p>
+      )}
       <p className="small muted">
         Google will not sign anybody in from inside an app like moho, so this opens Google&apos;s sign-in in your web
         browser - your default one, with a fresh profile of its own, so your everyday browsing and its sign-ins are not
