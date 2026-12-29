@@ -23,6 +23,7 @@ import { DEFAULT_SEARCH_ENGINE, SEARCH_ENGINES, validTemplate } from '../../lib/
 import { TunnelAllSwitch, useNetSettings } from './Tunnel'
 import { DebugSettings } from './DebugSettings'
 import { FilterSettings } from './FilterSettings'
+import { hotkeyRefusal } from '../../../../shared/hotkey'
 import { ROUTE_KEPT } from '../../../../shared/routing'
 import type { Account, DccPrefs } from '../../../../shared/wire'
 
@@ -642,8 +643,10 @@ function Keys({ keys }: { keys: string[] }): JSX.Element {
 function HotkeyRecorder(): JSX.Element {
   const [value, setValue] = usePref<string>('hotkey.toggle', 'Control+Shift+M')
   const [recording, setRecording] = useState(false)
+  const [refused, setRefused] = useState<string | null>(null)
 
   useEffect(() => {
+    setRefused(null)
     if (!recording) return
     const onKey = (e: KeyboardEvent): void => {
       e.preventDefault()
@@ -654,6 +657,9 @@ function HotkeyRecorder(): JSX.Element {
       }
       const accelerator = acceleratorOf(e)
       if (!accelerator) return
+      const why = hotkeyRefusal(accelerator)
+      setRefused(why)
+      if (why) return
       setValue(accelerator)
       setRecording(false)
     }
@@ -670,6 +676,11 @@ function HotkeyRecorder(): JSX.Element {
           Works from any program. Wayland compositors do not let an ordinary app grab keys globally, so this only takes
           effect under X11; on Wayland, bind your compositor to focus moho instead.
         </div>
+        {refused && (
+          <div className="small error-text" role="alert">
+            {refused}.
+          </div>
+        )}
       </div>
       <button
         type="button"

@@ -270,7 +270,7 @@ const api = {
       ipcRenderer.invoke(IPC.logsPreview),
     save: (): Promise<{ path?: string; sizeBytes?: number; error?: string }> =>
       ipcRenderer.invoke(IPC.logsSave),
-    upload: (): Promise<{ upload?: LogUploadInfo; uploads?: LogUploadInfo[]; error?: string }> =>
+    upload: (): Promise<{ upload?: LogUploadInfo; uploads?: LogUploadInfo[]; error?: string; cancelled?: true }> =>
       ipcRenderer.invoke(IPC.logsUpload),
     list: (): Promise<LogUploadInfo[]> => ipcRenderer.invoke(IPC.logsList),
     check: (): Promise<LogUploadInfo[]> => ipcRenderer.invoke(IPC.logsCheck),

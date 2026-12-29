@@ -28,6 +28,7 @@ import { NobilisProcess } from './nobilis-process'
 import { askPerson } from './ask'
 import { markIfUnmarked, placeFromInternet } from './mark-of-web'
 import { OPEN, openQuestion, realFile, SHOW } from './open-file'
+import { hotkeyRefusal, isHotkey } from '../shared/hotkey'
 import { RouteGuard } from './route-guard'
 import { isPrefKey, Prefs } from './prefs'
 import { Notifier } from './notifications'
@@ -909,6 +910,10 @@ function applyHotkey(accelerator: string): void {
     registeredHotkey = null
   }
   if (!accelerator) return
+  if (!isHotkey(accelerator)) {
+    log.warn('[hotkey] not a combination of keys')
+    return
+  }
   try {
     if (globalShortcut.register(accelerator, toggleWindow)) registeredHotkey = accelerator
     else log.warn('[hotkey] refused by the system:', accelerator)
@@ -1086,6 +1091,11 @@ function wireIpc(): void {
         log.warn('prefs: refused a downloads folder the window did not have chosen')
         return
       }
+    }
+    // Taken from every other program, so only a combination on the list (C8).
+    if (key === 'hotkey.toggle' && value !== '' && hotkeyRefusal(value)) {
+      log.warn('prefs: refused a hotkey')
+      return
     }
     applyPref(key, value, e.sender)
   })
@@ -1463,11 +1473,11 @@ function wireIpc(): void {
     }
   })
 
-  ipcMain.handle(IPC.fileSize, async (_e, file: string) => {
-    // Not a network path: stat-ing one connects to it and offers the NetNTLM hash (#345).
-    if (isRemotePath(String(file))) return null
+  ipcMain.handle(IPC.fileSize, async (_e, file: unknown) => {
+    // Only of a file the person chose or the daemon fetched: anything else would say which files this computer has (C7).
+    if (typeof file !== 'string' || !(isPickedFile(file) || isInCacheFolder(file) || isAllowed(file))) return null
     try {
-      const st = await fsp.stat(String(file))
+      const st = await fsp.stat(file)
       return st.isFile() ? st.size : null
     } catch {
       return null
@@ -1630,8 +1640,16 @@ function wireIpc(): void {
     }
   })
 
-  ipcMain.handle(IPC.logsUpload, async () => {
+  ipcMain.handle(IPC.logsUpload, async (e) => {
     try {
+      // Published, and by a site moho does not run: the person's own yes, asked for here (C8).
+      const answer = await askPerson(callerWindow(e), {
+        message: 'Upload moho’s logs to paste.gg?',
+        detail: 'Names, addresses and message text are taken out first. Anyone with the link can read the rest until it is deleted, which happens by itself after 7 days.',
+        buttons: ['Cancel', 'Upload'],
+        safe: 0
+      })
+      if (answer !== 1) return { cancelled: true }
       const res = await collectLogs(PASTE_GG_MAX_BYTES)
       const uploaded = await uploadToPasteGg(res.text, pasteFetch)
       const record = {
