@@ -65,6 +65,7 @@ describe('what the window may ask of the daemon (#346)', () => {
       ['importMatrixKeys', { accountId: 'a', path: stray }],
       ['stoatManage', { bufferId: 'b', action: 'editServer', icon: stray }],
       ['stoatManage', { bufferId: 'b', action: 'createEmoji', name: 'e', path: stray }],
+      ['discordManage', { bufferId: 'b', action: 'editServer', icon: stray }],
       ['steamChatGroupAction', { accountId: 'a', groupId: 'g', action: 'avatar', path: stray }],
       ['telegramChatSettings', { bufferId: 'b', change: { action: 'picture', path: stray } }],
       ['signalCompareSafetyQr', { accountId: 'a', userId: 'u', picture: `path:${stray}` }]
