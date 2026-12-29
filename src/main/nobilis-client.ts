@@ -1,9 +1,8 @@
 import net from 'node:net'
-import os from 'node:os'
-import path from 'node:path'
 import { EventEmitter } from 'node:events'
 import type { NobilisEvent } from '../shared/wire'
 import { RpcTimingTracker } from './diagnostics'
+import { isProof, newNonce, proofIn, PROOF_BYTES, PROOF_MS, type Endpoint } from './endpoint'
 import { log, loggedMethod } from './log'
 
 /**
@@ -13,26 +12,6 @@ import { log, loggedMethod } from './log'
  * state is per-connection and the renderer subscribes to every buffer anyway,
  * so a second connection would only duplicate the same event stream.
  */
-
-/**
- * Where the daemon listens, on whichever system this is.
- *
- * Must agree exactly with nobilis's own `ipc::default_endpoint`, which is the
- * other half of this contract - the two are separately built binaries and a
- * disagreement here is a client that silently never finds a daemon that is
- * running perfectly well.
- *
- * Node needs no help with the difference beyond the name: `net.createConnection`
- * takes a `path` and speaks Unix domain sockets or named pipes according to
- * what it is handed, so only the string changes.
- */
-export function defaultSocketPath(): string {
-  // A named pipe is not a file and has no directory to live in; the name is
-  // the whole address.
-  if (process.platform === 'win32') return '\\\\.\\pipe\\nobilis'
-  const runtimeDir = process.env.XDG_RUNTIME_DIR || os.tmpdir()
-  return path.join(runtimeDir, 'nobilis', 'nobilis.sock')
-}
 
 /**
  * Turns a daemon error into one that says what to do about it.
@@ -82,7 +61,8 @@ export class NobilisClient extends EventEmitter {
   linkUp = false
 
   constructor(
-    private socketPath: string = defaultSocketPath(),
+    /** Asked before every connection: on Windows a daemon that has started again is somewhere else. */
+    private locate: () => Endpoint | null,
     devMode = false
   ) {
     super()
@@ -115,24 +95,60 @@ export class NobilisClient extends EventEmitter {
   private connect(): void {
     if (this.stopped || this.socket) return
 
-    const sock = net.createConnection({ path: this.socketPath })
+    const endpoint = this.locate()
+    if (!endpoint) {
+      this.scheduleReconnect()
+      return
+    }
+    const sock = net.createConnection({ path: endpoint.path })
     this.socket = sock
 
-    sock.on('connect', () => {
+    const nonce = newNonce()
+    let proven = false
+    let proofTimer: NodeJS.Timeout | null = null
+    const up = (): void => {
+      proven = true
+      if (proofTimer) clearTimeout(proofTimer)
       this.reconnectDelay = RECONNECT_MIN_MS
       this.setLink(true)
       const queued = this.queue
       this.queue = []
       for (const line of queued) sock.write(line)
+    }
+    const refuse = (why: string): void => {
+      log.warn(`[nobilis] what answers there is not this user's daemon (${why}); hanging up`)
+      sock.destroy()
+    }
+
+    sock.on('connect', () => {
+      // Where the socket's folder is the user's own there is nothing to ask.
+      if (!endpoint.key) return up()
+      sock.write(JSON.stringify({ id: 0, method: 'proveOwner', params: { nonce } }) + '\n')
+      proofTimer = setTimeout(() => refuse('no proof in time'), PROOF_MS)
     })
 
-    sock.on('data', (chunk) => this.onData(chunk))
+    sock.on('data', (chunk) => {
+      if (proven) return this.onData(chunk)
+      this.buffer += chunk.toString('utf8')
+      let idx: number
+      while (!proven && (idx = this.buffer.indexOf('\n')) !== -1) {
+        const proof = proofIn(this.buffer.slice(0, idx))
+        this.buffer = this.buffer.slice(idx + 1)
+        // Events that came first are dropped: the link is not up yet, and what is there is asked for once it is.
+        if (proof === undefined) continue
+        if (!isProof(endpoint, nonce, proof)) return refuse('wrong proof')
+        up()
+      }
+      if (!proven && this.buffer.length > PROOF_BYTES) return refuse('it says too much')
+      if (proven) this.onData(Buffer.alloc(0))
+    })
 
     // 'error' always precedes 'close' for a failed connect; do the teardown
     // once, in 'close', so a refused connection and a dropped one take the
     // same path.
     sock.on('error', () => {})
     sock.on('close', () => {
+      if (proofTimer) clearTimeout(proofTimer)
       this.socket = null
       this.buffer = ''
       this.setLink(false)

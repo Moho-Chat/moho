@@ -23,9 +23,11 @@ import {
 } from 'electron'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import { resolveCacheRoot } from './cache-root'
-import { defaultSocketPath, NobilisClient } from './nobilis-client'
+import { findEndpoint, surroundings, type Endpoint } from './endpoint'
+import { NobilisClient } from './nobilis-client'
 import { NobilisProcess } from './nobilis-process'
 import { askPerson } from './ask'
+import { ACCEPT_RESTORED, newNotices, problemQuestion, type StartupProblem } from './startup-problem'
 import { markIfUnmarked, placeFromInternet } from './mark-of-web'
 import { OPEN, openQuestion, realFile, SHOW } from './open-file'
 import { hotkeyRefusal, isHotkey } from '../shared/hotkey'
@@ -949,7 +951,8 @@ function updateTray(state: TrayState): void {
   send(IPC.link, client.linkUp)
 }
 
-const SOCKET_PATH = defaultSocketPath()
+/** Looked for each time: on Windows a daemon that has started again is somewhere else. */
+const findDaemon = (): Endpoint | null => findEndpoint(surroundings(app.getPath('home'), app.getPath('appData')))
 
 /**
  * Stop the daemon and wait for it to be gone. Asking over the socket is what
@@ -958,9 +961,32 @@ const SOCKET_PATH = defaultSocketPath()
  * out, so this waits rather than cutting them short.
  */
 async function stopDaemon(): Promise<void> {
-  await nobilis.stopAndWait(SOCKET_PATH, () => client.request('shutdown'))
+  await nobilis.stopAndWait(findDaemon, () => client.request('shutdown'))
   client.stop()
   send(IPC.link, false)
+}
+
+/** The daemon cannot open the saved accounts. Nothing works without them, so it is this question or nothing. */
+async function daemonCannotStart(problem: StartupProblem): Promise<void> {
+  if (quitting) return
+  log.error('[nobilis] did not start:', problem.message)
+  const question = problemQuestion(problem)
+  const answer = await askPerson(mainWindow, question)
+  if (quitting) return
+  if (answer === question.safe) app.quit()
+  else nobilis.start([ACCEPT_RESTORED])
+}
+
+const shownNotices = new Set<string>()
+let noticeShowing: Promise<unknown> = Promise.resolve()
+
+/** What the daemon has to tell about the files it keeps: each once, one after the other. */
+function showNotices(answer: unknown): void {
+  for (const text of newNotices(answer, shownNotices)) {
+    noticeShowing = noticeShowing.then(() =>
+      askPerson(mainWindow, { message: 'About the files moho keeps', detail: text, buttons: ['OK'], safe: 0 }).catch(() => {})
+    )
+  }
 }
 
 function applyHotkey(accelerator: string): void {
@@ -2112,8 +2138,8 @@ app.whenReady().then(async () => {
   )
 
   prefs = new Prefs()
-  nobilis = new NobilisProcess(devMode)
-  client = new NobilisClient(SOCKET_PATH, devMode)
+  nobilis = new NobilisProcess(devMode, (problem) => void daemonCannotStart(problem))
+  client = new NobilisClient(findDaemon, devMode)
 
   // Going idle when the person steps away. What it says, and to whom, is
   // decided in the daemon - which accounts are online, which are in a call -
@@ -2175,6 +2201,8 @@ app.whenReady().then(async () => {
     // admit only a browser's network stack (see web-helper.ts). Told on every
     // connection, because the daemon may have been started by something else.
     void client.request('setWebHelper', { command: webHelperCommand() }).catch(() => {})
+    // What it had to tell before anybody was there to hear it.
+    void client.request('storageNotices').then(showNotices).catch(() => {})
     // The daemon usually outlives this process, so its buffers were announced
     // long before this connection existed and no bufferListChange is coming
     // for them. Without asking outright, main knows of no conversations at
@@ -2198,6 +2226,9 @@ app.whenReady().then(async () => {
       notifier.trackBuffer(frame.data as ChatBuffer, !!frame.data?.removed)
     } else if (frame.event === 'notification') {
       void notifier.handle(frame.data)
+    } else if (frame.event === 'storageNotice') {
+      showNotices(frame.data)
+      return
     } else if (frame.event === 'accountsChanged') {
       refreshStrictAccounts()
     } else if (frame.event === 'netSettings') {
@@ -2229,7 +2260,7 @@ app.whenReady().then(async () => {
   await holdTunnelClosed()
   // Adopt a daemon that is already listening rather than launching a second
   // one that would immediately lose the flock race and exit.
-  void nobilis.ensureRunning(SOCKET_PATH).then(() => {
+  void nobilis.ensureRunning(findDaemon).then(() => {
     startupTimer.mark('daemon-ensured')
     client.start()
   })

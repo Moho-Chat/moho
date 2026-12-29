@@ -1,11 +1,12 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
-import net from 'node:net'
 import path from 'node:path'
 import { app } from 'electron'
 import { daemonSpawnEnv } from './diagnostics'
+import { answers, OLD_PIPE, retireOldDaemon, type Endpoint } from './endpoint'
 import { log } from './log'
 import { parseNobilisTracingLine } from './log-export'
+import { startupProblemIn, type StartupProblem } from './startup-problem'
 
 /** What the built daemon is called here. */
 const DAEMON_BINARY = process.platform === 'win32' ? 'nobilis.exe' : 'nobilis'
@@ -32,7 +33,11 @@ export class NobilisProcess {
 
   readonly binaryPath: string
 
-  constructor(private devMode = false) {
+  constructor(
+    private devMode = false,
+    /** The daemon cannot start until the person has decided something, or put it right. */
+    private onProblem: (problem: StartupProblem) => void = () => {}
+  ) {
     this.binaryPath = app.isPackaged
       ? path.join(process.resourcesPath, DAEMON_BINARY)
       : NobilisProcess.builtDaemon()
@@ -68,22 +73,24 @@ export class NobilisProcess {
 
   /**
    * Connect-or-spawn. A successful connection means a daemon already owns the
-   * socket, so this adopts it; a refused connection means nothing is there.
+   * socket, so this adopts it; a refused connection means nothing is there, or
+   * nothing that could prove it is this user's.
    *
    * A stale socket file left by a crash also refuses, which is the desired
    * answer - nobilis unlinks it on bind.
    */
-  async ensureRunning(socketPath: string): Promise<void> {
-    if (await isListening(socketPath)) {
+  async ensureRunning(locate: () => Endpoint | null): Promise<void> {
+    if (await answers(locate())) {
       this.adopted = true
-      log.info('[nobilis] adopting the daemon already listening on', socketPath)
+      log.info('[nobilis] adopting the daemon that is already running')
       return
     }
+    if (process.platform === 'win32') await retireOldDaemon(OLD_PIPE)
     this.adopted = false
     this.start()
   }
 
-  start(): void {
+  start(args: string[] = []): void {
     if (this.child) return
     if (!this.available()) {
       log.warn(
@@ -94,10 +101,12 @@ export class NobilisProcess {
     }
 
     const env = daemonSpawnEnv(process.env, this.devMode)
-    const child = spawn(this.binaryPath, [], { stdio: ['ignore', 'pipe', 'pipe'], env })
+    const child = spawn(this.binaryPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env })
     this.child = child
 
+    let problem: StartupProblem | null = null
     const forwardDaemonLine = (line: string, fallback: 'info' | 'warn'): void => {
+      problem ??= startupProblemIn(line)
       const parsed = parseNobilisTracingLine(line)
       if (parsed) {
         log[parsed.level]('[nobilis]', parsed.rest)
@@ -118,6 +127,10 @@ export class NobilisProcess {
         this.restartPending = false
         this.start()
       }
+    })
+    // Once its output is read to the end, which 'exit' does not wait for.
+    child.on('close', () => {
+      if (problem) this.onProblem(problem)
     })
 
     child.on('error', (err) => {
@@ -161,7 +174,7 @@ export class NobilisProcess {
    * `askToStop` sends the `shutdown` RPC - the only route to an adopted
    * daemon, which has no child handle here.
    */
-  async stopAndWait(socketPath: string, askToStop: () => Promise<unknown>): Promise<void> {
+  async stopAndWait(locate: () => Endpoint | null, askToStop: () => Promise<unknown>): Promise<void> {
     // Ask over the socket first whatever kind of daemon this is, rather than
     // signalling our own child and asking only an adopted one.
     //
@@ -172,6 +185,11 @@ export class NobilisProcess {
     // shutdown RPC means exactly the same thing on every system, and is a
     // request the daemon can act on rather than an end it cannot refuse.
     this.restartPending = false
+    // With none there, a request would wait for a connection that is not coming.
+    if (!(await answers(locate()))) {
+      this.child?.kill('SIGTERM')
+      return
+    }
     await askToStop().catch(() => {
       // No answer - it may already be gone, or wedged. Either way the signal
       // below and the escalation after it are what is left to try.
@@ -182,27 +200,13 @@ export class NobilisProcess {
     // outlives the request by design. Poll rather than guess at a delay.
     const deadline = Date.now() + 5000
     while (Date.now() < deadline) {
-      if (!(await isListening(socketPath))) return
+      if (!(await answers(locate()))) return
       await new Promise((r) => setTimeout(r, 150))
     }
     // It did not go quietly - only now escalate, and only for our own child.
     this.child?.kill('SIGKILL')
     log.warn('[nobilis] daemon did not exit within 5s of being asked to stop')
   }
-}
-
-/** Whether anything is accepting connections on the socket right now. */
-function isListening(socketPath: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const sock = net.createConnection({ path: socketPath })
-    const done = (answer: boolean): void => {
-      sock.destroy()
-      resolve(answer)
-    }
-    sock.once('connect', () => done(true))
-    sock.once('error', () => done(false))
-    sock.setTimeout(1500, () => done(false))
-  })
 }
 
 function lineStream(stream: NodeJS.ReadableStream | null, onLine: (line: string) => void): void {

@@ -130,7 +130,10 @@ bind the compositor to focus the window instead.
 
 ## Wire protocol
 
-Newline-delimited JSON over a Unix socket at `$XDG_RUNTIME_DIR/nobilis/nobilis.sock`:
+Newline-delimited JSON over a Unix socket at `$XDG_RUNTIME_DIR/nobilis/nobilis.sock`. On Windows it is a named pipe with
+another name at every start, which the daemon writes into `ipc.json` in its data folder together with a key; a frontend
+has it prove itself with that key (`proveOwner`) before it says or believes anything else. The whole rule is at the top of
+`nobilis/src/ipc.rs`, and the frontend's half is `src/main/endpoint.ts`.
 
 ```
 request:  {"id": 1, "method": "sendMessage", "params": {...}}
@@ -453,7 +456,10 @@ beside ordinary chat and a moderation card, to check that they are the same sort
 |---|---|
 | `~/.config/nobilis/accounts.toml` | account config and credentials |
 | `~/.config/nobilis/scrollback.db` | SQLite scrollback |
-| `~/.config/nobilis/matrix-crypto/` | Matrix E2EE device keys and Olm sessions |
+| `~/.config/nobilis/vault.key` | what everything called sealed here is opened with (on Windows itself protected by the user's sign-in) |
+| `~/.config/nobilis/matrix-crypto/` | Matrix E2EE device keys and Olm sessions: a sealed store for each device signed in since 1.7.1, `<account>+<device>/`; the unsealed `<account>/` of one signed in before that until it is signed in again (`backend/matrix/cryptostore.rs`) |
+| `~/.config/nobilis/signal/` | Signal accounts' stores: `<aci>.s<n>.db`, the highest number in use, with every value sealed; `<aci>.db`, unsealed, of an account linked before that until it is linked again (`backend/signal/store/files.rs`) |
+| `~/.local/share/nobilis-state/` | which files have been sealed, as hashes, so that an unsealed one in the place of a sealed one is refused (`atrest.rs`). Outside the data folder on purpose |
 | `~/.config/nobilis/voice.toml` | microphone, speakers, volumes and voice processing |
 | `~/.config/nobilis/highlights.toml`, `ignores.toml` | the words that count as a mention, and who is ignored |
 | `~/.config/nobilis/dcc.toml`, `irc-sts.toml` | DCC settings, and the IRC networks that have pinned TLS (STS) |
