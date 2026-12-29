@@ -406,6 +406,10 @@ export interface VoiceChannel {
   members?: VoiceMember[]
   /** A stage: speakers and an audience rather than a room everybody talks in. */
   stage?: boolean
+  /** The heading it is under, by the name the text channels carry as their `category`; null for one under none. */
+  category?: string | null
+  /** Its place in the list, in the numbers the text channels carry as their `position`. */
+  position?: number
   /** What a stage is about, while it is live. */
   topic?: string
 }

@@ -6674,7 +6674,7 @@ video.lightbox-media {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: var(--spacing-s);
+  gap: var(--spacing-xs);
   background: none;
   border: none;
   padding: 0;
@@ -6834,6 +6834,16 @@ video.lightbox-media {
 .voice-you {
   margin-left: auto;
   font-size: var(--font-size-xs);
+}
+
+/* Who is in a voice channel whose heading is folded: their faces, where the
+   list of them would start. */
+.voice-faces {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 0 var(--spacing-s) var(--spacing-xs) calc(var(--spacing-l) + var(--spacing-s));
 }
 
 .voice-member-more {

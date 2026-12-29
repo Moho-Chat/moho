@@ -6,7 +6,7 @@ import { ContextMenu, useContextMenu, type MenuEntry } from './ContextMenu'
 import { bufferMenuEntries } from '../lib/buffermenu'
 import { notifyLevelsFor, type NotifyLevel } from '../lib/notifylevels'
 import { UserFooter } from './UserFooter'
-import { VoiceChannels } from './VoiceChannels'
+import { GuildVoice, VoiceChannelRow, useGuildVoiceChannels } from './VoiceChannels'
 import { StoatVoiceWho } from './StoatVoiceWho'
 import { SteamVoiceRooms } from './SteamVoiceRooms'
 import { VoicePanel } from './VoicePanel'
@@ -341,10 +341,12 @@ export function BufferList(): JSX.Element {
     }
   }
 
+  const guildVoice = useGuildVoiceChannels(activeGroup)
+  const stoatVoice = useChat((s) => s.stoatVoice)
   const grouped = useMemo(() => {
     if (!activeGroup) return null
     // Telegram's own order stands on its page: a heading dragged here is moved there, and comes back in that order.
-    const list = sections(groupBuffers, myCategories, viewAssignment, folderPage ? [] : (categoryOrder[activeGroup.id] ?? []))
+    const list = sections(groupBuffers, myCategories, viewAssignment, folderPage ? [] : (categoryOrder[activeGroup.id] ?? []), guildVoice)
     if (!isPinnedPage && !isDmPage) {
       for (const s of list) {
         s.buffers.sort((a, b) => (a.position || 0) - (b.position || 0))
@@ -353,8 +355,8 @@ export function BufferList(): JSX.Element {
     // A heading with nothing under it is still drawn when it is the user's -
     // they just made it, and a heading that vanishes until something is put
     // in it cannot have anything put in it.
-    return list.filter((s) => s.custom || s.buffers.length > 0)
-  }, [activeGroup, isPinnedPage, isDmPage, steamPage, telegramPage, groupBuffers, myCategories, viewAssignment, categoryOrder])
+    return list.filter((s) => s.custom || s.buffers.length > 0 || s.voice.length > 0)
+  }, [activeGroup, isPinnedPage, isDmPage, steamPage, telegramPage, groupBuffers, myCategories, viewAssignment, categoryOrder, guildVoice])
 
   const isEffectivelyMuted = (buffer: BufferEntry): boolean =>
     isMutedBuffer(buffer, muted, mutedGroups)
@@ -391,7 +393,7 @@ export function BufferList(): JSX.Element {
     setCatMenu({ x: e.clientX, y: e.clientY, section })
   }
 
-  const renderRow = (b: BufferEntry): JSX.Element => (
+  const renderRow = (b: BufferEntry, folded = false): JSX.Element => (
     <Fragment key={b.id}>
     <BufferRow
       buffer={b}
@@ -458,7 +460,7 @@ export function BufferList(): JSX.Element {
     />
     {/* Who is in a Stoat or Fluxer voice channel, or a Slack conversation's huddle, under it. */}
     {(((b.accountId.startsWith('stoat:') || b.accountId.startsWith('fluxer:')) && b.nameIcon === 'volume_up') || b.accountId.startsWith('slack:')) && (
-      <StoatVoiceWho bufferId={b.id} accountId={b.accountId} channelName={bufferDisplayName(b.name)} />
+      <StoatVoiceWho bufferId={b.id} accountId={b.accountId} channelName={bufferDisplayName(b.name)} folded={folded} />
     )}
     </Fragment>
   )
@@ -643,10 +645,11 @@ export function BufferList(): JSX.Element {
               </button>
             )}
 
-            {groupBuffers.length === 0 && (
+            {groupBuffers.length === 0 && guildVoice.length === 0 && (
               <div className="bufferlist-empty muted small">Nothing here yet.</div>
             )}
 
+            <GuildVoice group={activeGroup}>
             {grouped
               ? grouped.map((section) => {
                   const key = categoryKey(activeGroup.id, section)
@@ -733,7 +736,7 @@ export function BufferList(): JSX.Element {
                         >
                           <Icon name="expand_more" size={14} className={classes('fold-chevron', folded && 'folded')} />
                           <span className="ellipsis">{section.name}</span>
-                          {folded && section.buffers.length > 0 && (() => {
+                          {folded && section.buffers.length + section.voice.length > 0 && (() => {
                             // What is waiting in what is folded away, which is
                             // the thing worth knowing about a closed heading;
                             // how many channels it has is the fallback.
@@ -747,7 +750,7 @@ export function BufferList(): JSX.Element {
                                 {unread > 99 ? '99+' : unread}
                               </span>
                             ) : (
-                              <span className="muted category-count">{section.buffers.length}</span>
+                              <span className="muted category-count">{section.buffers.length + section.voice.length}</span>
                             )
                           })()}
                         </button>
@@ -764,9 +767,14 @@ export function BufferList(): JSX.Element {
                           (b) =>
                             !folded ||
                             b.id === activeBufferId ||
+                            // A Stoat or Fluxer voice channel with people in it, as a Discord one stays.
+                            (b.nameIcon === 'volume_up' && (stoatVoice[b.id]?.length ?? 0) > 0) ||
                             (b.unread > 0 && (!isEffectivelyMuted(b) || b.highlight))
                         )
-                        .map((b) => renderRow(b))}
+                        .map((b) => renderRow(b, folded))}
+                      {section.voice.map((v) => (
+                        <VoiceChannelRow key={v.id} channel={v} folded={folded && !!section.name} />
+                      ))}
                       {section.custom && section.buffers.length === 0 && !folded && (
                         <div className="category-empty small muted">Drag a channel onto this heading</div>
                       )}
@@ -774,10 +782,8 @@ export function BufferList(): JSX.Element {
                   )
                 })
               : groupBuffers.map((b) => renderRow(b))}
+            </GuildVoice>
 
-
-            {/* Below the text channels, as everywhere else that has both. */}
-            <VoiceChannels group={activeGroup} />
             <SteamVoiceRooms group={activeGroup} />
           </>
         )}

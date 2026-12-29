@@ -90,7 +90,7 @@ export function SteamVoiceRooms({ group }: { group: RailGroup }): JSX.Element | 
                   title={connected ? `Connected to ${r.name}` : `Join ${r.name}`}
                   onClick={() => (connected ? void store.leaveVoice(group.accountId) : void store.joinSteamVoice(group.accountId, groupId, r.roomId))}
                 >
-                  <Icon name="volume_up" size={16} />
+                  <Icon name="volume_up" size={15} />
                   <span className="ellipsis">{r.name}</span>
                   {connected && now?.phase !== 'connected' && <span className="spinner" />}
                 </button>
