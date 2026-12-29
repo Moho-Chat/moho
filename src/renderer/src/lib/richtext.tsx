@@ -2,6 +2,7 @@ import { useMediaUrl } from './route'
 import { useState, type ReactNode } from 'react'
 import { MEDIA_SCHEME } from './util'
 import { isDeepLink } from '../../../shared/deeplink'
+import { rectAnchor, type DeepLinkAnchor } from './deeplink-account'
 
 /**
  * Turns the restricted HTML that format.ts produces into React nodes, through
@@ -133,8 +134,8 @@ export interface RichTextProps {
   onRevealSpoiler?: (index: number) => void
   /** Called with a buffer id when a channel link is clicked. */
   onOpenChannel?: (bufferId: string) => void
-  /** An irc:// link, which moho acts on itself rather than the desktop. */
-  onOpenLink?: (url: string) => void
+  /** An irc:// or other deep link, which moho acts on itself rather than the desktop. */
+  onOpenLink?: (url: string, anchor?: DeepLinkAnchor) => void
 }
 
 /** The callbacks walk() carries down, bundled so adding one is a single change. */
@@ -290,7 +291,7 @@ function walk(node: Node, handlers: Handlers, depth: number): ReactNode[] {
               href={href}
               onClick={(e) => {
                 e.preventDefault()
-                onOpenLink?.(href)
+                onOpenLink?.(href, rectAnchor(e.currentTarget))
               }}
             >
               {kids()}

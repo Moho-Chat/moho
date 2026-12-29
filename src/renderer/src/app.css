@@ -8415,6 +8415,108 @@ video.lightbox-media {
   min-width: 0;
 }
 
+/* Deep-link and Meet/invite card confirmation popover, anchored next to the click (C3, C15). */
+.deeplink-confirm {
+  position: fixed;
+  z-index: var(--z-sheet);
+  width: min(350px, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--outline-medium);
+  border-radius: var(--corner-radius);
+  background: var(--surface-container-high);
+  box-shadow: var(--shadow-2);
+  overflow: hidden;
+  animation: overlay-in var(--motion) var(--ease);
+}
+
+.deeplink-confirm-head {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-s) var(--spacing-s) var(--spacing-xs) var(--spacing-m);
+  border-bottom: 1px solid var(--outline-light);
+}
+
+.deeplink-confirm-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: var(--weight-semibold);
+}
+
+.deeplink-confirm-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-s);
+}
+
+.deeplink-confirm .dialog-body {
+  padding: var(--spacing-s) var(--spacing-m);
+}
+
+.deeplink-confirm .dialog-actions {
+  padding: var(--spacing-xs) var(--spacing-m) var(--spacing-s);
+}
+
+.deeplink-target {
+  padding: var(--spacing-xs) var(--spacing-s);
+  border-radius: var(--corner-radius-small);
+  background: var(--surface-container);
+  border: 1px solid var(--outline-light);
+  font-family: var(--font-mono, monospace);
+  word-break: break-all;
+}
+
+.deeplink-note {
+  margin: 0;
+}
+
+.deeplink-account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-s);
+}
+
+.deeplink-account-name {
+  font-weight: var(--weight-medium);
+  text-align: right;
+}
+
+.deeplink-account-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.deeplink-account-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.deeplink-account-option {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  width: 100%;
+  padding: 6px var(--spacing-s);
+  border-radius: var(--corner-radius-small);
+  border: 1px solid var(--outline-light);
+  background: var(--surface-container);
+  color: var(--surface-text);
+  text-align: left;
+}
+
+.deeplink-account-option:hover {
+  background: var(--surface-hover);
+}
+
+.deeplink-account-option.active {
+  border-color: var(--primary);
+  background: var(--surface-selected);
+}
+
 /* --- threads ------------------------------------------------------------
    A thread beside the room, in the column the member list otherwise holds.
    Wider than that column: this one holds conversation, and a message list

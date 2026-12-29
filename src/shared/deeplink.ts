@@ -125,23 +125,54 @@ export function parseGoogleChatLink(value: string): GoogleChatLink | null {
   return null
 }
 
+/** Parsed target inside a Telegram link, matching nobilis's backend/telegram/links.rs. */
+export interface TelegramTarget {
+  kind: 'public' | 'private' | 'invite'
+  /** Public @username (without `@`), numeric private channel id, or invite hash. */
+  target: string
+  topic?: number
+  post?: number
+}
+
 /** Whether a string is a Google Meet / Huddle call link (`https://meet.google.com/abc-defg-hij`). */
 export function parseGoogleMeetLink(value: string): GoogleMeetLink | null {
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.includes('\\')) return null
   let url: URL
   try {
-    url = new URL(value.trim())
+    url = new URL(trimmed)
   } catch {
     return null
   }
   if (url.protocol !== 'https:' || url.hostname.toLowerCase() !== 'meet.google.com') return null
+  if (url.username || url.password || url.port) return null
   const parts = url.pathname.split('/').filter(Boolean)
   if (parts.length === 1 && /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/i.test(parts[0])) {
-    return { service: 'googlemeet', code: parts[0].toLowerCase(), url: value.trim() }
+    return { service: 'googlemeet', code: parts[0].toLowerCase(), url: trimmed }
   }
   if (parts.length === 2 && parts[0].toLowerCase() === 'lookup' && /^[A-Za-z0-9_-]{4,64}$/.test(parts[1])) {
-    return { service: 'googlemeet', code: `lookup/${parts[1]}`, url: value.trim() }
+    return { service: 'googlemeet', code: `lookup/${parts[1]}`, url: trimmed }
   }
   return null
+}
+
+/**
+ * The validated Google Meet join target carried by an embed card (C15).
+ * Uses `cta.url ?? url` — the exact URL the join buttons follow — and requires
+ * a valid `https://meet.google.com/...` address rather than trusting `provider`.
+ */
+export function meetCardJoinLink(embed: { kind?: string; provider?: string; url?: string; cta?: { url?: string } }): GoogleMeetLink | null {
+  const raw = embed.cta?.url ?? embed.url
+  return raw ? parseGoogleMeetLink(raw) : null
+}
+
+/**
+ * Whether an embed should render as a Google Meet card (C15).
+ * Chosen strictly by `kind === 'meet'` or a valid parsed `meet.google.com` join URL,
+ * never by the remote-controlled `provider` string.
+ */
+export function isMeetCard(embed: { kind?: string; provider?: string; url?: string; cta?: { url?: string } }): boolean {
+  return embed.kind === 'meet' || meetCardJoinLink(embed) !== null
 }
 
 /** Whether a string is a Signal call link (`https://signal.link/call/#key=…`). */
@@ -253,38 +284,96 @@ export function parseXmppLink(value: string): XmppLink | null {
 /** Pages on t.me that are about something other than a chat. */
 const TELEGRAM_PAGES = ['s', 'addstickers', 'addemoji', 'setlanguage', 'proxy', 'socks', 'share', 'login', 'iv', 'addtheme', 'bg', 'boost', 'm', 'addlist', 'invoice', 'giftcode', 'contact']
 
+function positiveInt(text: string | null | undefined): number | undefined {
+  if (!text || !/^\d+$/.test(text)) return undefined
+  const n = Number(text)
+  return Number.isSafeInteger(n) && n > 0 ? n : undefined
+}
+
+/**
+ * Parses a Telegram link into its kind (`public`, `private`, or `invite`) and target,
+ * matching nobilis's `backend/telegram/links.rs`.
+ */
+export function parseTelegramTarget(value: string): TelegramTarget | null {
+  let url: URL
+  try {
+    url = new URL(value.trim())
+  } catch {
+    return null
+  }
+  if (url.protocol === 'tg:') {
+    const params = url.searchParams
+    if (url.hostname === 'resolve') {
+      const domain = params.get('domain') ?? ''
+      if (!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(domain) || domain === 'telegrampassport') return null
+      return {
+        kind: 'public',
+        target: domain,
+        topic: positiveInt(params.get('thread') ?? params.get('topic')),
+        post: positiveInt(params.get('post'))
+      }
+    }
+    if (url.hostname === 'privatepost') {
+      const channel = params.get('channel') ?? ''
+      if (!/^\d+$/.test(channel) || Number(channel) <= 0) return null
+      return {
+        kind: 'private',
+        target: channel,
+        topic: positiveInt(params.get('thread') ?? params.get('topic')),
+        post: positiveInt(params.get('post'))
+      }
+    }
+    if (url.hostname === 'join') {
+      const invite = params.get('invite') ?? ''
+      if (!/^[A-Za-z0-9_-]+$/.test(invite)) return null
+      return { kind: 'invite', target: invite }
+    }
+    return null
+  }
+  if (!/^https?:$/.test(url.protocol)) return null
+  if (!['t.me', 'telegram.me', 'telegram.dog'].includes(url.hostname.replace(/^www\./, '').toLowerCase())) return null
+  const parts = url.pathname.split('/').filter(Boolean)
+  const first = parts[0]
+  if (!first) return null
+  if (first.startsWith('+')) {
+    const hash = first.slice(1)
+    return /^[A-Za-z0-9_-]+$/.test(hash) ? { kind: 'invite', target: hash } : null
+  }
+  if (first === 'joinchat') {
+    const hash = parts[1] ?? ''
+    return /^[A-Za-z0-9_-]+$/.test(hash) ? { kind: 'invite', target: hash } : null
+  }
+  if (first === 'c') {
+    const channel = parts[1] ?? ''
+    if (!/^\d+$/.test(channel) || Number(channel) <= 0) return null
+    const a = positiveInt(parts[2])
+    const b = positiveInt(parts[3])
+    return {
+      kind: 'private',
+      target: channel,
+      topic: a !== undefined && b !== undefined ? a : undefined,
+      post: a !== undefined && b !== undefined ? b : a
+    }
+  }
+  if (TELEGRAM_PAGES.includes(first)) return null
+  if (!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(first)) return null
+  const a = positiveInt(parts[1])
+  const b = positiveInt(parts[2])
+  return {
+    kind: 'public',
+    target: first,
+    topic: a !== undefined && b !== undefined ? a : undefined,
+    post: a !== undefined && b !== undefined ? b : a
+  }
+}
+
 /**
  * Whether a string is a link to a Telegram chat, a post, or a private invite: `tg://resolve`, `tg://privatepost`,
  * `tg://join`, and t.me, telegram.me and telegram.dog addresses that name one. The same reading the daemon makes
  * (nobilis backend/telegram/links.rs), which has the last word.
  */
 export function isTelegramLink(value: string): boolean {
-  let url: URL
-  try {
-    url = new URL(value.trim())
-  } catch {
-    return false
-  }
-  if (url.protocol === 'tg:') {
-    const params = url.searchParams
-    if (url.hostname === 'resolve') {
-      const domain = params.get('domain') ?? ''
-      return /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(domain) && domain !== 'telegrampassport'
-    }
-    if (url.hostname === 'privatepost') return /^\d+$/.test(params.get('channel') ?? '')
-    if (url.hostname === 'join') return /^[A-Za-z0-9_-]+$/.test(params.get('invite') ?? '')
-    return false
-  }
-  if (!/^https?:$/.test(url.protocol)) return false
-  if (!['t.me', 'telegram.me', 'telegram.dog'].includes(url.hostname.replace(/^www\./, ''))) return false
-  const parts = url.pathname.split('/').filter(Boolean)
-  const first = parts[0]
-  if (!first) return false
-  if (first.startsWith('+')) return /^[A-Za-z0-9_-]+$/.test(first.slice(1))
-  if (first === 'joinchat') return /^[A-Za-z0-9_-]+$/.test(parts[1] ?? '')
-  if (first === 'c') return /^\d+$/.test(parts[1] ?? '')
-  if (TELEGRAM_PAGES.includes(first)) return false
-  return /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(first)
+  return parseTelegramTarget(value) !== null
 }
 
 /**

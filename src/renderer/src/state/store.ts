@@ -46,8 +46,18 @@ import { runExport } from '../lib/exporter'
 import type { ForumPost } from '../lib/forum'
 import { DM_GROUP_ID, INVITATIONS_GROUP_ID, MENTIONS_GROUP_ID, isDirectMessage } from '../lib/groups'
 import { listInvitations, type Invitation, type FileOffer } from '../lib/invitations'
-import { parseDeepLink, type DeepLink, type IrcLink } from '../../../shared/deeplink'
-import { chooseDeepLinkAccount, deepLinkCandidates, sameIrcNetwork } from '../lib/deeplink-account'
+import { parseDeepLink, parseGoogleMeetLink, type DeepLink, type IrcLink } from '../../../shared/deeplink'
+import {
+  buildDeepLinkPrompt,
+  chooseDeepLinkAccount,
+  deepLinkCandidates,
+  deepLinkRequiresConfirmation,
+  describeInviteUrl,
+  findExistingBufferForDeepLink,
+  sameIrcNetwork,
+  type DeepLinkAnchor,
+  type DeepLinkPrompt
+} from '../lib/deeplink-account'
 export { sameIrcNetwork }
 import { MatrixCalls, type CallMember, type MatrixCallEvent, type RingingCall } from '../lib/matrixcall'
 import { SfuCall, type SfuHandlers, type SfuParticipant } from '../lib/livekit'
@@ -537,8 +547,8 @@ export interface ChatState {
    * already knew filled in. Cleared once that form has been through.
    */
   pendingLink: IrcLink | null
-  /** A deep link waiting for the user to choose which connected account opens it (D19). */
-  deepLinkChoice: { link: DeepLink; url: string; accounts: Account[]; suggestedId?: string } | null
+  /** A deep link or card action waiting for confirmation and/or account selection (C3, C15, D19). */
+  deepLinkChoice: DeepLinkPrompt | null
   /**
    * Who the next message is being whispered to, if anybody.
    *
@@ -2971,15 +2981,17 @@ export class ChatStore {
   }
 
   /** A call link someone sent: what it is called, then joining it if the person says so. */
-  async openSignalCallLink(accountId: string, link: string): Promise<void> {
+  async openSignalCallLink(accountId: string, link: string, confirmed = false): Promise<void> {
     try {
       const found = await window.moho.signalCall<{ name: string; revoked: boolean; approval: boolean }>('readCallLink', { accountId, link })
       if (found.revoked) {
         this.toast('error', 'That call link was taken down')
         return
       }
-      const name = found.name || 'a Signal call'
-      if (!window.confirm(`Join ${name}?${found.approval ? ' Whoever made it lets people in.' : ''}`)) return
+      if (!confirmed) {
+        const name = found.name || 'a Signal call'
+        if (!window.confirm(`Join ${name}?${found.approval ? ' Whoever made it lets people in.' : ''}`)) return
+      }
       await this.joinSignalCallLink(accountId, link, false)
     } catch (e) {
       this.toast('error', `Couldn't open the call link: ${(e as Error).message}`)
@@ -3154,17 +3166,36 @@ export class ChatStore {
    * host, port and channel already filled in - the only thing such a link
    * cannot supply is who you are there.
    */
-  private deepLinkChoiceResolver: ((account: Account | null) => void) | null = null
+  private deepLinkChoiceResolver: ((result: { account: Account | null; guest?: boolean } | null) => void) | null = null
 
-  /** Completes or cancels a pending deep-link account choice dialog. */
+  /** Completes or cancels a pending deep-link confirmation or account choice dialog. */
   resolveDeepLinkChoice(accountId: string | null): void {
     const choice = this.state.deepLinkChoice
     const resolve = this.deepLinkChoiceResolver
     this.deepLinkChoiceResolver = null
     this.set({ deepLinkChoice: null })
     if (!resolve) return
-    const chosen = accountId && choice ? choice.accounts.find((a) => a.id === accountId) ?? null : null
-    resolve(chosen)
+    if (!accountId || !choice) {
+      resolve(null)
+      return
+    }
+    if (accountId === 'guest' && choice.allowGuest) {
+      resolve({ account: null, guest: true })
+      return
+    }
+    const chosen = choice.accounts.find((a) => a.id === accountId) ?? null
+    resolve(chosen ? { account: chosen } : null)
+  }
+
+  /** Shows one confirmation / account-choice prompt and waits for the user's answer. */
+  private async confirmDeepLinkPrompt(prompt: DeepLinkPrompt): Promise<{ account: Account | null; guest?: boolean } | null> {
+    if (this.deepLinkChoiceResolver) {
+      this.resolveDeepLinkChoice(null)
+    }
+    return await new Promise<{ account: Account | null; guest?: boolean } | null>((resolve) => {
+      this.deepLinkChoiceResolver = resolve
+      this.set({ deepLinkChoice: prompt })
+    })
   }
 
   /**
@@ -3173,46 +3204,119 @@ export class ChatStore {
    * accounts fit. Exposed as one function so deep-link confirmation (C3) can
    * reuse it directly.
    */
-  async pickDeepLinkAccount(link: DeepLink, url: string): Promise<Account | null> {
+  async pickDeepLinkAccount(link: DeepLink, url: string, anchor?: DeepLinkAnchor): Promise<Account | null> {
     const activeAccountId = this.state.buffers.find((b) => b.id === this.state.activeBufferId)?.accountId ?? null
     const choice = chooseDeepLinkAccount(link, this.state.accounts, activeAccountId)
     if (choice.kind === 'none') return null
     if (choice.kind === 'one') return choice.account
-    if (this.deepLinkChoiceResolver) {
-      this.resolveDeepLinkChoice(null)
-    }
-    return await new Promise<Account | null>((resolve) => {
-      this.deepLinkChoiceResolver = resolve
-      this.set({
-        deepLinkChoice: {
-          link,
-          url,
-          accounts: choice.accounts,
-          suggestedId: choice.suggestedId
-        }
-      })
+    const prompt = buildDeepLinkPrompt(link, url, choice.accounts, {
+      suggestedId: choice.suggestedId,
+      micMuted: this.voiceSilenced(),
+      anchor,
+      navigationOnly: !deepLinkRequiresConfirmation(link, choice.accounts[0].id, this.state.buffers)
     })
+    const answer = await this.confirmDeepLinkPrompt(prompt)
+    return answer?.account ?? null
   }
 
-  followDeepLink(url: string, explicitAccountId?: string): void {
-    void this.runDeepLink(url, explicitAccountId)
+  followDeepLink(url: string, explicitAccountId?: string, anchor?: DeepLinkAnchor): void {
+    void this.runDeepLink(url, explicitAccountId, anchor)
   }
 
-  private async runDeepLink(url: string, explicitAccountId?: string): Promise<void> {
+  /**
+   * Confirms and joins a Google Meet call from a card (C3, C15).
+   * Validates the join URL, shows the parsed meeting code and account (or guest
+   * notice) in one question next to the click, and only connects after confirm.
+   */
+  async requestGoogleMeetCall(
+    bufferId: string,
+    url: string,
+    opts: { video?: boolean; anchor?: DeepLinkAnchor } = {}
+  ): Promise<void> {
+    const link = parseGoogleMeetLink(url)
+    if (!link) {
+      this.toast('error', 'That is not a valid Google Meet link')
+      return
+    }
+    const video = Boolean(opts.video)
+    const bufferAccountId = this.state.buffers.find((b) => b.id === bufferId)?.accountId ?? null
+    const choice = chooseDeepLinkAccount(link, this.state.accounts, bufferAccountId)
+    const accounts =
+      choice.kind === 'one' ? [choice.account] : choice.kind === 'choose' ? choice.accounts : []
+    const suggestedId =
+      choice.kind === 'one'
+        ? choice.account.id
+        : choice.kind === 'choose'
+          ? choice.suggestedId ?? choice.accounts[0]?.id
+          : undefined
+    const prompt = buildDeepLinkPrompt(link, link.url, accounts, {
+      suggestedId,
+      video,
+      micMuted: this.voiceSilenced(),
+      allowGuest: accounts.length === 0,
+      anchor: opts.anchor
+    })
+    const answer = await this.confirmDeepLinkPrompt(prompt)
+    if (!answer) return
+    const chosenId = answer.account?.id
+    const targetBufferId =
+      bufferId ||
+      (chosenId ? this.state.buffers.find((b) => b.accountId === chosenId)?.id : '') ||
+      ''
+    await this.joinGoogleMeetCall(targetBufferId, link.url, chosenId, video)
+  }
+
+  /**
+   * Confirms and joins an invite card (Stoat, Fluxer, etc.) next to the Join button (C3).
+   * Returns true if the user confirmed and join was triggered, false if cancelled.
+   */
+  async requestInviteJoin(
+    accountId: string,
+    url: string,
+    serverName?: string,
+    anchor?: DeepLinkAnchor
+  ): Promise<boolean> {
+    const account = this.state.accounts.find((a) => a.id === accountId && a.state === 'connected' && !a.disconnected)
+    if (!account) {
+      this.toast('error', 'That account is not connected')
+      return false
+    }
+    const parsed = parseDeepLink(url)
+    const prompt: DeepLinkPrompt = parsed
+      ? buildDeepLinkPrompt(parsed, url, [account], { suggestedId: account.id, anchor })
+      : {
+          url,
+          title: 'Join server?',
+          target: describeInviteUrl(url),
+          note: serverName ? `Server: ${serverName}` : undefined,
+          icon: 'link',
+          confirmLabel: 'Join server',
+          accounts: [account],
+          suggestedId: account.id,
+          anchor
+        }
+    const answer = await this.confirmDeepLinkPrompt(prompt)
+    if (!answer?.account) return false
+    await this.joinAndOpen(answer.account.id, url)
+    return true
+  }
+
+  private async runDeepLink(url: string, explicitAccountId?: string, anchor?: DeepLinkAnchor): Promise<void> {
     const link = parseDeepLink(url)
     if (!link) {
       this.toast('error', 'That link is not one moho understands')
       return
     }
 
-    // XMPP account registration links do not need an existing connected account.
+    // XMPP account registration links do not need an existing connected account and only open the Accounts panel.
     if (link.service === 'xmpp' && link.action === 'register') {
       await this.openXmppLink(link, null, false)
       return
     }
 
     const activeAccountId = this.state.buffers.find((b) => b.id === this.state.activeBufferId)?.accountId ?? null
-    let account: Account | null = null
+    let candidates: Account[] = []
+    let suggestedId: string | undefined
     let hasDisconnected = false
 
     if (explicitAccountId) {
@@ -3221,16 +3325,55 @@ export class ChatStore {
         this.toast('error', 'That account is not connected')
         return
       }
-      account = candidate
+      candidates = [candidate]
+      suggestedId = candidate.id
     } else {
       const choice = chooseDeepLinkAccount(link, this.state.accounts, activeAccountId)
       if (choice.kind === 'none') {
         hasDisconnected = choice.hasDisconnected
       } else if (choice.kind === 'one') {
-        account = choice.account
+        candidates = [choice.account]
+        suggestedId = choice.account.id
       } else {
-        account = await this.pickDeepLinkAccount(link, url)
-        if (!account) return
+        candidates = choice.accounts
+        suggestedId = choice.suggestedId
+      }
+    }
+
+    let account: Account | null = null
+    if (candidates.length === 1) {
+      const sole = candidates[0]
+      if (deepLinkRequiresConfirmation(link, sole.id, this.state.buffers)) {
+        const prompt = buildDeepLinkPrompt(link, url, [sole], {
+          suggestedId: sole.id,
+          micMuted: this.voiceSilenced(),
+          anchor
+        })
+        const answer = await this.confirmDeepLinkPrompt(prompt)
+        if (!answer?.account) return
+        account = answer.account
+      } else {
+        account = sole
+      }
+    } else if (candidates.length > 1) {
+      // If opening an already-joined conversation unambiguously on one account (or the active account),
+      // navigate directly without asking (C3).
+      const alreadyIn = candidates.filter((c) => findExistingBufferForDeepLink(link, c.id, this.state.buffers) !== null)
+      if (alreadyIn.length === 1) {
+        account = alreadyIn[0]
+      } else if (alreadyIn.length > 1 && activeAccountId && alreadyIn.some((c) => c.id === activeAccountId)) {
+        account = alreadyIn.find((c) => c.id === activeAccountId) ?? null
+      } else {
+        const anyNeedsConfirm = candidates.some((c) => deepLinkRequiresConfirmation(link, c.id, this.state.buffers))
+        const prompt = buildDeepLinkPrompt(link, url, candidates, {
+          suggestedId,
+          micMuted: this.voiceSilenced(),
+          anchor,
+          navigationOnly: !anyNeedsConfirm
+        })
+        const answer = await this.confirmDeepLinkPrompt(prompt)
+        if (!answer?.account) return
+        account = answer.account
       }
     }
 
@@ -3246,11 +3389,7 @@ export class ChatStore {
         return
       }
       this.set({ activePanel: '' })
-      const existing = this.state.buffers.find(
-        (b) =>
-          b.accountId === account.id &&
-          (b.remoteId === `space:${link.id}` || b.remoteId === `dm:${link.id}` || b.remoteId === link.id)
-      )
+      const existing = findExistingBufferForDeepLink(link, account.id, this.state.buffers)
       if (existing) {
         void this.selectBuffer(existing.id, true).then(() => {
           if (link.messageId) void this.jumpToMessage(existing.id, link.messageId)
@@ -3312,7 +3451,7 @@ export class ChatStore {
         return
       }
       if (link.call) {
-        void this.openSignalCallLink(account.id, link.url)
+        void this.openSignalCallLink(account.id, link.url, true)
         return
       }
       this.set({ signalGroupLink: link.url })
@@ -3321,6 +3460,14 @@ export class ChatStore {
     }
 
     if (link.service === 'xmpp') {
+      if (account && (link.action === 'join' || link.action === 'message')) {
+        const existing = findExistingBufferForDeepLink(link, account.id, this.state.buffers)
+        if (existing) {
+          this.set({ activePanel: '' })
+          void this.selectBuffer(existing.id, true)
+          return
+        }
+      }
       await this.openXmppLink(link, account, hasDisconnected)
       return
     }
@@ -3343,6 +3490,11 @@ export class ChatStore {
         return
       }
       this.set({ activePanel: '' })
+      const existing = findExistingBufferForDeepLink(link, account.id, this.state.buffers)
+      if (existing) {
+        void this.selectBuffer(existing.id, true)
+        return
+      }
       void window.moho
         .rpc('joinBuffer', { accountId: account.id, name: link.handle })
         .then(() => this.awaitBuffer(account.id, link.handle))
@@ -3364,6 +3516,13 @@ export class ChatStore {
       // connection it points at.
       const group = this.state.groups.find((g) => g.accountId === account.id && g.kind === 'account')
       if (group) this.selectGroup(group.id)
+      return
+    }
+
+    const existingIrc = findExistingBufferForDeepLink(link, account.id, this.state.buffers)
+    if (existingIrc) {
+      this.set({ activePanel: '' })
+      void this.selectBuffer(existingIrc.id, true)
       return
     }
 

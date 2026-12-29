@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { HeaderPopover } from './HeaderPopover'
 import { RichText } from '../lib/richtext'
 import { formatMessage } from '../lib/format'
+import { useStore } from '../state/hooks'
 
 /**
  * What a conversation says it is for, on one line beside its name.
@@ -13,6 +14,7 @@ import { formatMessage } from '../lib/format'
  * that.
  */
 export function HeaderTopic({ topic, service }: { topic: string; service?: string }): JSX.Element {
+  const store = useStore()
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   // Through the same pipeline every other body goes through, so a link is a
@@ -37,7 +39,7 @@ export function HeaderTopic({ topic, service }: { topic: string; service?: strin
         <HeaderPopover anchor={button.current} width={460} onClose={() => setOpen(false)}>
           <div className="small muted">Topic</div>
           <div className="header-topic-full">
-            <RichText html={html} />
+            <RichText html={html} ownMarkup onOpenLink={(url, anchor) => store.followDeepLink(url, undefined, anchor)} />
           </div>
         </HeaderPopover>
       )}

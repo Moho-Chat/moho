@@ -269,7 +269,14 @@ describe('deep-link account selection in store (D19)', () => {
   } {
     const rpc = vi.fn().mockResolvedValue({ accountId: 'telegram:2', bufferId: 'telegram:2|c', messageId: null })
     const openExternal = vi.fn()
-    vi.stubGlobal('window', { moho: { rpc, openExternal, prefs: { set: vi.fn().mockResolvedValue(undefined) } } })
+    vi.stubGlobal('window', {
+      moho: {
+        rpc,
+        openExternal,
+        markBufferRead: vi.fn().mockResolvedValue(undefined),
+        prefs: { set: vi.fn().mockResolvedValue(undefined) }
+      }
+    })
     const store = new ChatStore()
     const held = store as unknown as { state: Record<string, unknown> }
     held.state = { ...held.state, accounts }
@@ -318,6 +325,112 @@ describe('deep-link account selection in store (D19)', () => {
     expect(store.getSnapshot().deepLinkChoice).not.toBeNull()
     store.resolveDeepLinkChoice(null)
     await new Promise((r) => setTimeout(r, 0))
+    expect(rpc).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+
+  it('asks before joining even when only one account fits, naming the parsed target and account (C3)', async () => {
+    const { store, rpc } = setup([
+      { id: 'stoat:1', service: 'stoat', displayName: 'Alice', state: 'connected' }
+    ])
+    store.followDeepLink('https://stoat.chat/invite/gJhyqXTt', undefined, { x: 100, y: 200, w: 80, h: 20 })
+    await Promise.resolve()
+    expect(rpc).not.toHaveBeenCalled()
+    const prompt = store.getSnapshot().deepLinkChoice
+    expect(prompt?.title).toBe('Join Stoat server?')
+    expect(prompt?.target).toBe('stoat.chat/invite/gJhyqXTt')
+    expect(prompt?.accounts.map((a) => a.id)).toEqual(['stoat:1'])
+    expect(prompt?.anchor).toEqual({ x: 100, y: 200, w: 80, h: 20 })
+
+    // Cancel sends no RPC.
+    store.resolveDeepLinkChoice(null)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(rpc).not.toHaveBeenCalled()
+
+    // Confirming sends joinBuffer.
+    store.followDeepLink('https://stoat.chat/invite/gJhyqXTt')
+    await Promise.resolve()
+    // OS-delivered / unanchored link has no anchor.
+    expect(store.getSnapshot().deepLinkChoice?.anchor).toBeUndefined()
+    store.resolveDeepLinkChoice('stoat:1')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(rpc).toHaveBeenCalledWith('joinBuffer', { accountId: 'stoat:1', name: 'https://stoat.chat/invite/gJhyqXTt' })
+    vi.unstubAllGlobals()
+  })
+
+  it('does not ask when opening an already-joined channel or Telegram private post link (C3)', async () => {
+    const { store, rpc } = setup([
+      { id: 'alice@irc.libera.chat', service: 'irc', displayName: 'alice', state: 'connected' },
+      { id: 'telegram:1', service: 'telegram', displayName: 'Personal', state: 'connected' }
+    ])
+    const held = store as unknown as { state: Record<string, unknown> }
+    held.state = {
+      ...held.state,
+      buffers: [
+        { id: 'alice@irc.libera.chat|#moho', accountId: 'alice@irc.libera.chat', kind: 'channel', name: '#moho', lastActivityTs: 0 }
+      ]
+    }
+    store.followDeepLink('ircs://irc.libera.chat/#moho')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(store.getSnapshot().deepLinkChoice).toBeNull()
+    expect(rpc).not.toHaveBeenCalledWith('joinBuffer', expect.anything())
+
+    store.followDeepLink('https://t.me/c/1234567/89')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(store.getSnapshot().deepLinkChoice).toBeNull()
+    expect(rpc).toHaveBeenCalledWith('openTelegramLink', {
+      url: 'https://t.me/c/1234567/89',
+      accountId: 'telegram:1'
+    })
+    vi.unstubAllGlobals()
+  })
+
+  it('confirms Google Meet cards with parsed meeting code, account or guest, and refuses non-Meet URLs (C15)', async () => {
+    const { store } = setup([
+      { id: 'googlechat:1', service: 'googlechat', displayName: 'Alice', state: 'connected' }
+    ])
+    const joinSpy = vi.spyOn(store, 'joinGoogleMeetCall').mockResolvedValue(undefined)
+
+    // Non-Meet URL is refused without opening a prompt or joining.
+    await store.requestGoogleMeetCall('b1', 'https://evil.example/meet', { video: true })
+    expect(store.getSnapshot().deepLinkChoice).toBeNull()
+    expect(joinSpy).not.toHaveBeenCalled()
+
+    // Valid Meet card asks before joining, naming parsed meeting code and camera/mic.
+    const pending = store.requestGoogleMeetCall('b1', 'https://meet.google.com/abc-defg-hij', {
+      video: true,
+      anchor: { x: 40, y: 50, w: 60, h: 24 }
+    })
+    await Promise.resolve()
+    const prompt = store.getSnapshot().deepLinkChoice
+    expect(prompt?.title).toBe('Join Google Meet call with video?')
+    expect(prompt?.target).toBe('meet.google.com/abc-defg-hij')
+    expect(prompt?.accounts.map((a) => a.id)).toEqual(['googlechat:1'])
+    expect(joinSpy).not.toHaveBeenCalled()
+
+    store.resolveDeepLinkChoice(null)
+    await pending
+    expect(joinSpy).not.toHaveBeenCalled()
+
+    // Confirming proceeds with the validated Meet URL and chosen account.
+    const second = store.requestGoogleMeetCall('b1', 'https://meet.google.com/abc-defg-hij', { video: false })
+    await Promise.resolve()
+    store.resolveDeepLinkChoice('googlechat:1')
+    await second
+    expect(joinSpy).toHaveBeenCalledWith('b1', 'https://meet.google.com/abc-defg-hij', 'googlechat:1', false)
+    vi.unstubAllGlobals()
+  })
+
+  it('confirms InviteCard joins before calling joinAndOpen (C3)', async () => {
+    const { store, rpc } = setup([
+      { id: 'stoat:1', service: 'stoat', displayName: 'Alice', state: 'connected' }
+    ])
+    const pending = store.requestInviteJoin('stoat:1', 'https://stoat.chat/invite/gJhyqXTt', 'Design Club')
+    await Promise.resolve()
+    expect(rpc).not.toHaveBeenCalled()
+    expect(store.getSnapshot().deepLinkChoice?.target).toBe('stoat.chat/invite/gJhyqXTt')
+    store.resolveDeepLinkChoice(null)
+    expect(await pending).toBe(false)
     expect(rpc).not.toHaveBeenCalled()
     vi.unstubAllGlobals()
   })

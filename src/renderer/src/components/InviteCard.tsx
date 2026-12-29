@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Avatar } from './Avatar'
+import { rectAnchor } from '../lib/deeplink-account'
 import { useChat, useStore } from '../state/hooks'
 import type { Embed } from '../../../shared/wire'
 
@@ -35,10 +36,10 @@ export function InviteCard({ embed, accountId }: { embed: Embed; accountId: stri
         type="button"
         className="button primary invite-card-join"
         disabled={joined || asked || !link}
-        onClick={() => {
+        onClick={(ev) => {
           if (!link) return
           setAsked(true)
-          void store.joinAndOpen(accountId, link).finally(() => setAsked(false))
+          void store.requestInviteJoin(accountId, link, title, rectAnchor(ev.currentTarget)).finally(() => setAsked(false))
         }}
       >
         {joined ? 'Joined' : asked ? 'Joining…' : 'Join'}

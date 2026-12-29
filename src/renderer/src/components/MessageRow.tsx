@@ -1,4 +1,5 @@
-import { isDeepLink } from '../../../shared/deeplink'
+import { isDeepLink, isMeetCard, meetCardJoinLink } from '../../../shared/deeplink'
+import { rectAnchor } from '../lib/deeplink-account'
 import { SneedchatInvite } from './SneedchatInvite'
 import { steamRoomIds } from '../lib/steamchat'
 import { signalDeletesHereOnly } from '../lib/signaldelete'
@@ -1102,7 +1103,7 @@ function MessageRowBody({
           // exactly the case where landing on a list that isn't
           // showing it would be baffling.
           onOpenChannel={(id) => void store.selectBuffer(id, true)}
-          onOpenLink={(url) => store.followDeepLink(url)}
+          onOpenLink={(url, anchor) => store.followDeepLink(url, undefined, anchor)}
         />
         {message.edited && <EditedTag bufferId={message.bufferId} messageId={message.id} body={message.body} editedTs={message.editedTs} />}
         {message.isOwn && message.delivery && <DeliveryTick delivery={message.delivery} />}
@@ -1535,70 +1536,77 @@ function MessageRowBody({
             </pre>
           ))}
 
-          {(message.embeds || []).map((embed, i) =>
-            embed.kind === 'gif' || embed.kind === 'call' || isKickEvent(embed) ? null : embed.kind === 'invite' ? (
-              <InviteCard key={`e${i}`} embed={embed} accountId={store.accountFor(bufferId)?.id ?? ''} />
-            ) : embed.kind === 'meet' || embed.provider === 'Google Meet' ? (
-              <div key={`e${i}`} className="invite-card meet-card selectable">
-                <div className="meet-card-badge" aria-hidden="true">
-                  <Icon name="videocam" size={22} />
-                </div>
-                <div className="invite-card-text">
-                  <div className="invite-card-name ellipsis">{embed.title || 'Google Meet'}</div>
-                  <div className="small muted ellipsis">
-                    {embed.url ? embed.url.replace(/^https?:\/\//, '') : embed.description}
+          {(message.embeds || []).map((embed, i) => {
+            if (embed.kind === 'gif' || embed.kind === 'call' || isKickEvent(embed)) return null
+            if (embed.kind === 'invite') {
+              return <InviteCard key={`e${i}`} embed={embed} accountId={store.accountFor(bufferId)?.id ?? ''} />
+            }
+            // C15: chosen strictly by `kind === 'meet'` or a validated `meet.google.com` join URL,
+            // never by the remote-controlled `provider` string; always displays the parsed join address.
+            if (isMeetCard(embed)) {
+              const meetJoin = meetCardJoinLink(embed)
+              const shownAddress = meetJoin ? `meet.google.com/${meetJoin.code}` : embed.description
+              return (
+                <div key={`e${i}`} className="invite-card meet-card selectable">
+                  <div className="meet-card-badge" aria-hidden="true">
+                    <Icon name="videocam" size={22} />
                   </div>
-                </div>
-                <div className="meet-card-actions">
-                  {(embed.cta?.url ?? embed.url) && (
-                    <button
-                      type="button"
-                      className="icon-button"
-                      title="Copy meeting link"
-                      onClick={() => {
-                        const link = embed.cta?.url ?? embed.url
-                        if (link) {
-                          void window.moho.copyText(link)
-                          store.toast('info', 'Meeting link copied')
-                        }
-                      }}
-                    >
-                      <Icon name="content_copy" size={16} />
-                    </button>
-                  )}
-                  {/* A call that is over has nowhere to go. */}
-                  {(embed.cta?.url ?? embed.url) && (
-                    <>
+                  <div className="invite-card-text">
+                    <div className="invite-card-name ellipsis">{embed.title || 'Google Meet'}</div>
+                    <div className="small muted ellipsis">{shownAddress}</div>
+                  </div>
+                  <div className="meet-card-actions">
+                    {meetJoin && (
                       <button
                         type="button"
                         className="icon-button"
-                        title="Join with video"
+                        title="Copy meeting link"
                         onClick={() => {
-                          const link = embed.cta?.url ?? embed.url
-                          const acctId = store.getSnapshot().buffers.find((b) => b.id === bufferId)?.accountId
-                          if (link) void store.joinGoogleMeetCall(bufferId, link, acctId, true)
+                          void window.moho.copyText(meetJoin.url)
+                          store.toast('info', 'Meeting link copied')
                         }}
                       >
-                        <Icon name="videocam" size={16} />
+                        <Icon name="content_copy" size={16} />
                       </button>
-                      <button
-                        type="button"
-                        className="button primary invite-card-join"
-                        onClick={() => {
-                          const link = embed.cta?.url ?? embed.url
-                          const acctId = store.getSnapshot().buffers.find((b) => b.id === bufferId)?.accountId
-                          if (link) void store.joinGoogleMeetCall(bufferId, link, acctId, false)
-                        }}
-                      >
-                        {embed.cta?.label || 'Join'}
-                      </button>
-                    </>
-                  )}
+                    )}
+                    {/* A call that is over (or has no valid Meet join address) has nowhere to go. */}
+                    {meetJoin && (
+                      <>
+                        <button
+                          type="button"
+                          className="icon-button"
+                          title="Join with video"
+                          onClick={(ev) => {
+                            void store.requestGoogleMeetCall(bufferId, meetJoin.url, {
+                              video: true,
+                              anchor: rectAnchor(ev.currentTarget)
+                            })
+                          }}
+                        >
+                          <Icon name="videocam" size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          className="button primary invite-card-join"
+                          onClick={(ev) => {
+                            void store.requestGoogleMeetCall(bufferId, meetJoin.url, {
+                              video: false,
+                              anchor: rectAnchor(ev.currentTarget)
+                            })
+                          }}
+                        >
+                          {embed.cta?.label || 'Join'}
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ) : service === 'telegram' ? (
-              <LinkCard key={`e${i}`} embed={embed} bufferId={bufferId} messageId={message.id} />
-            ) : (
+              )
+            }
+            if (service === 'telegram') {
+              return <LinkCard key={`e${i}`} embed={embed} bufferId={bufferId} messageId={message.id} />
+            }
+            return (
             <div
               key={`e${i}`}
               className={classes('rich-embed selectable', embed.kind === 'notice' && 'notice')}
@@ -1624,7 +1632,7 @@ function MessageRowBody({
                     href={embed.url}
                     onClick={(ev) => {
                       ev.preventDefault()
-                      if (isDeepLink(embed.url!)) store.followDeepLink(embed.url!)
+                      if (isDeepLink(embed.url!)) store.followDeepLink(embed.url!, undefined, rectAnchor(ev.currentTarget))
                       else void window.moho.openExternal(embed.url!)
                     }}
                   >
@@ -1639,7 +1647,7 @@ function MessageRowBody({
                     html={formatMessage(embed.description, { service, channels, markdownEscapes: service === 'discord' || service === 'fluxer' })}
                     ownMarkup
                     onOpenChannel={(id) => void store.selectBuffer(id, true)}
-                  onOpenLink={(url) => store.followDeepLink(url)}
+                    onOpenLink={(url, anchor) => store.followDeepLink(url, undefined, anchor)}
                   />
                 </div>
               )}
@@ -1654,7 +1662,7 @@ function MessageRowBody({
                           html={formatMessage(f.value, { service, channels, markdownEscapes: true })}
                           ownMarkup
                           onOpenChannel={(id) => void store.selectBuffer(id, true)}
-                          onOpenLink={(url) => store.followDeepLink(url)}
+                          onOpenLink={(url, anchor) => store.followDeepLink(url, undefined, anchor)}
                         />
                       ) : (
                         <div>{f.value}</div>
@@ -1669,11 +1677,11 @@ function MessageRowBody({
                   type="button"
                   className={classes('rich-embed-cta', embed.color === 0xda373c && 'danger')}
                   disabled={!embed.cta.url}
-                  onClick={() => {
+                  onClick={(ev) => {
                     const target = embed.cta?.url
                     if (!target) return
                     if (target.startsWith('moho:jump')) jumpTo(target)
-                    else if (isDeepLink(target)) store.followDeepLink(target)
+                    else if (isDeepLink(target)) store.followDeepLink(target, undefined, rectAnchor(ev.currentTarget))
                     else void window.moho.openExternal(target)
                   }}
                 >
@@ -1691,9 +1699,9 @@ function MessageRowBody({
                   src={media(embed.imageUrl)}
                   alt=""
                   loading="lazy"
-                  onClick={() => {
+                  onClick={(ev) => {
                     if (!embed.url) return
-                    if (isDeepLink(embed.url)) store.followDeepLink(embed.url)
+                    if (isDeepLink(embed.url)) store.followDeepLink(embed.url, undefined, rectAnchor(ev.currentTarget))
                     else void window.moho.openExternal(embed.url)
                   }}
                 />
@@ -1713,7 +1721,7 @@ function MessageRowBody({
               )}
             </div>
             )
-          )}
+          })}
 
           {/* Pictures and videos that came together are laid out together:
               two side by side, three with the first tall, four in a square,
@@ -2342,6 +2350,12 @@ function MessageControls({
                   href={c.url}
                   target="_blank"
                   rel="noreferrer"
+                  onClick={(ev) => {
+                    if (c.url && isDeepLink(c.url)) {
+                      ev.preventDefault()
+                      store.followDeepLink(c.url, undefined, rectAnchor(ev.currentTarget))
+                    }
+                  }}
                 >
                   {c.emoji && <ReactionEmoji emoji={c.emoji} service={store.accountFor(bufferId)?.service} />}
                   <span className="ellipsis">{c.label || c.url}</span>

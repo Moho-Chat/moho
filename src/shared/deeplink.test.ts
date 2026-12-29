@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { isDeepLink, isTelegramLink, parseDeepLink, stoatInviteCode, isSignalGroupLink, isSignalCallLink, parseGoogleChatLink, parseGoogleMeetLink } from './deeplink'
+import {
+  isDeepLink,
+  isMeetCard,
+  isTelegramLink,
+  meetCardJoinLink,
+  parseDeepLink,
+  parseTelegramTarget,
+  stoatInviteCode,
+  isSignalGroupLink,
+  isSignalCallLink,
+  parseGoogleChatLink,
+  parseGoogleMeetLink
+} from './deeplink'
 
 describe('a Telegram link', () => {
   it('is what the View in Telegram button of a post opens, and what a message says', () => {
@@ -149,5 +161,29 @@ describe('Google Chat and Google Meet links', () => {
     expect(parseGoogleMeetLink('https://meet.google.com/lookup/teamstandup')?.code).toBe('lookup/teamstandup')
     expect(parseGoogleMeetLink('https://meet.google.com/')).toBeNull()
     expect(parseGoogleMeetLink('http://meet.google.com/abc-defg-hij')).toBeNull()
+    expect(parseGoogleMeetLink('https://user@meet.google.com/abc-defg-hij')).toBeNull()
+    expect(parseGoogleMeetLink('https://meet.google.com:8443/abc-defg-hij')).toBeNull()
+    expect(parseGoogleMeetLink('https://evil.example\\@meet.google.com/abc-defg-hij')).toBeNull()
+  })
+
+  it('selects Meet cards by kind or parsed join host, never by provider name (C15)', () => {
+    expect(isMeetCard({ provider: 'Google Meet', url: 'https://evil.example/meet' })).toBe(false)
+    expect(meetCardJoinLink({ provider: 'Google Meet', url: 'https://evil.example/meet' })).toBeNull()
+    expect(isMeetCard({ kind: 'meet', url: 'https://meet.google.com/abc-defg-hij' })).toBe(true)
+    expect(isMeetCard({ url: 'https://example.org/notes', cta: { url: 'https://meet.google.com/abc-defg-hij' } })).toBe(true)
+    expect(
+      meetCardJoinLink({
+        kind: 'meet',
+        url: 'https://meet.google.com/aaa-bbbb-ccc',
+        cta: { url: 'https://meet.google.com/xxx-yyyy-zzz' }
+      })?.code
+    ).toBe('xxx-yyyy-zzz')
+  })
+
+  it('distinguishes Telegram private message links from public chats and invites', () => {
+    expect(parseTelegramTarget('https://t.me/c/1234567/89')).toEqual({ kind: 'private', target: '1234567', topic: undefined, post: 89 })
+    expect(parseTelegramTarget('tg://privatepost?channel=1234567&post=89')).toEqual({ kind: 'private', target: '1234567', topic: undefined, post: 89 })
+    expect(parseTelegramTarget('https://t.me/+AbC_d-123')).toEqual({ kind: 'invite', target: 'AbC_d-123' })
+    expect(parseTelegramTarget('https://t.me/disclosetv/21953')).toEqual({ kind: 'public', target: 'disclosetv', topic: undefined, post: 21953 })
   })
 })

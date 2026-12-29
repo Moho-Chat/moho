@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { parseDeepLink } from '../../../shared/deeplink'
-import type { Account } from '../../../shared/wire'
+import type { Account, Buffer } from '../../../shared/wire'
 import {
+  buildDeepLinkPrompt,
   chooseDeepLinkAccount,
   connectedDiscordAccounts,
   deepLinkAccountLabel,
-  deepLinkCandidates
+  deepLinkCandidates,
+  deepLinkRequiresConfirmation,
+  describeDeepLinkTarget
 } from './deeplink-account'
 
 function acc(overrides: Partial<Account> & Pick<Account, 'id' | 'service'>): Account {
@@ -95,5 +98,70 @@ describe('deep-link account choice (D19)', () => {
     expect(deepLinkAccountLabel(routed, 'tor')).toBe('Work (Tor)')
     expect(deepLinkAccountLabel(routed, 'proxy')).toBe('Work (Proxy)')
     expect(deepLinkAccountLabel(direct, 'tor')).toBe('Home')
+  })
+})
+
+function buf(overrides: Partial<Buffer> & Pick<Buffer, 'id' | 'accountId' | 'name'>): Buffer {
+  return {
+    kind: 'channel',
+    lastActivityTs: 0,
+    ...overrides
+  }
+}
+
+describe('deep-link confirmation rules (C3, C15)', () => {
+  it('describes parsed targets rather than raw labels', () => {
+    expect(describeDeepLinkTarget(parseDeepLink('https://stoat.chat/invite/gJhyqXTt')!)).toBe('stoat.chat/invite/gJhyqXTt')
+    expect(describeDeepLinkTarget(parseDeepLink('https://meet.google.com/abc-defg-hij')!)).toBe('meet.google.com/abc-defg-hij')
+    expect(describeDeepLinkTarget(parseDeepLink('ircs://irc.libera.chat/#moho')!)).toBe('#moho on irc.libera.chat')
+    expect(describeDeepLinkTarget(parseDeepLink('xmpp:room@conference.example.org?join')!)).toBe('room@conference.example.org')
+    expect(describeDeepLinkTarget(parseDeepLink('https://t.me/+AbC_d-123')!)).toBe('t.me/+AbC_d-123')
+    expect(describeDeepLinkTarget(parseDeepLink('https://t.me/examplegroup/42')!)).toBe('@examplegroup (post #42)')
+  })
+
+  it('requires confirmation before joins, subscriptions, and calls, but not for pure navigation', () => {
+    const joined: Buffer[] = [
+      buf({ id: 'alice@irc.libera.chat|#moho', accountId: 'alice@irc.libera.chat', name: '#moho' }),
+      buf({ id: 'googlechat:1|space:AAQ1234', accountId: 'googlechat:1', name: 'Team', remoteId: 'space:AAQ1234' }),
+      buf({ id: 'kick:1|streamer', accountId: 'kick:1', name: 'streamer', remoteId: 'streamer' }),
+      buf({ id: 'xmpp:a@example.org|room@conf.example.org', accountId: 'xmpp:a@example.org', name: 'room@conf.example.org', remoteId: 'room@conf.example.org' })
+    ]
+
+    // Actions must confirm
+    expect(deepLinkRequiresConfirmation(parseDeepLink('https://stoat.chat/invite/abc123')!, 'stoat:1', joined)).toBe(true)
+    expect(deepLinkRequiresConfirmation(parseDeepLink('https://meet.google.com/abc-defg-hij')!, 'googlechat:1', joined)).toBe(true)
+    expect(deepLinkRequiresConfirmation(parseDeepLink('ircs://irc.libera.chat/#other')!, 'alice@irc.libera.chat', joined)).toBe(true)
+    expect(deepLinkRequiresConfirmation(parseDeepLink('https://chat.google.com/room/BBZ9999')!, 'googlechat:1', joined)).toBe(true)
+    expect(deepLinkRequiresConfirmation(parseDeepLink('https://kick.com/newstreamer')!, 'kick:1', joined)).toBe(true)
+    expect(deepLinkRequiresConfirmation(parseDeepLink('xmpp:other@conf.example.org?join')!, 'xmpp:a@example.org', joined)).toBe(true)
+    expect(deepLinkRequiresConfirmation(parseDeepLink('xmpp:bob@example.org?subscribe')!, 'xmpp:a@example.org', joined)).toBe(true)
+    expect(deepLinkRequiresConfirmation(parseDeepLink('https://t.me/+AbC_d-123')!, 'telegram:1', joined)).toBe(true)
+    expect(deepLinkRequiresConfirmation(parseDeepLink('https://t.me/publicchat')!, 'telegram:1', joined)).toBe(true)
+    expect(deepLinkRequiresConfirmation(parseDeepLink('https://signal.link/call/#key=bcdf-ghkm-npqr-stxz-bcdf-ghkm')!, 'signal:1', joined)).toBe(true)
+
+    // Pure navigation needs no confirmation
+    expect(deepLinkRequiresConfirmation(parseDeepLink('ircs://irc.libera.chat/#moho')!, 'alice@irc.libera.chat', joined)).toBe(false)
+    expect(deepLinkRequiresConfirmation(parseDeepLink('ircs://irc.libera.chat/')!, 'alice@irc.libera.chat', joined)).toBe(false)
+    expect(deepLinkRequiresConfirmation(parseDeepLink('https://chat.google.com/room/AAQ1234/msg_99')!, 'googlechat:1', joined)).toBe(false)
+    expect(deepLinkRequiresConfirmation(parseDeepLink('https://kick.com/streamer')!, 'kick:1', joined)).toBe(false)
+    expect(deepLinkRequiresConfirmation(parseDeepLink('xmpp:room@conf.example.org?join')!, 'xmpp:a@example.org', joined)).toBe(false)
+    expect(deepLinkRequiresConfirmation(parseDeepLink('xmpp:bob@example.org?message')!, 'xmpp:a@example.org', joined)).toBe(false)
+    expect(deepLinkRequiresConfirmation(parseDeepLink('https://t.me/c/1234567/89')!, 'telegram:1', joined)).toBe(false)
+  })
+
+  it('builds one confirmation prompt naming camera/microphone for Meet calls', () => {
+    const url = 'https://meet.google.com/abc-defg-hij'
+    const link = parseDeepLink(url)!
+    const acct = acc({ id: 'googlechat:1', service: 'googlechat', displayName: 'Alice' })
+    const audio = buildDeepLinkPrompt(link, url, [acct], { video: false, micMuted: false })
+    expect(audio.title).toBe('Join Google Meet call?')
+    expect(audio.target).toBe('meet.google.com/abc-defg-hij')
+    expect(audio.note).toBe('Your microphone will be on.')
+    expect(audio.confirmLabel).toBe('Join call')
+
+    const video = buildDeepLinkPrompt(link, url, [acct], { video: true, micMuted: false })
+    expect(video.title).toBe('Join Google Meet call with video?')
+    expect(video.note).toBe('Your camera and microphone will be used.')
+    expect(video.confirmLabel).toBe('Join with video')
   })
 })

@@ -63,7 +63,7 @@ function PinnedLine({ bufferId, pin }: { bufferId: string; pin: { id: string; fr
         {/* `ownMarkup` because this client built the markup a line above,
             out of what Kick sent as plain text - the flag is about who wrote
             the HTML, not about who wrote the message. */}
-        <RichText html={html} ownMarkup />
+        <RichText html={html} ownMarkup onOpenLink={(url, anchor) => store.followDeepLink(url, undefined, anchor)} />
       </div>
       <IconButton name="close" size={14} title="Dismiss this pin" onClick={dismiss} />
     </div>
