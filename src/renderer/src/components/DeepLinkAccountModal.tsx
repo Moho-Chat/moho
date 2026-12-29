@@ -26,7 +26,7 @@ export function DeepLinkAccountModal(): JSX.Element | null {
     if (choice.accounts.length === 0 && choice.allowGuest) {
       setSelectedId('guest')
     } else {
-      setSelectedId(choice.suggestedId ?? choice.accounts[0]?.id ?? '')
+      setSelectedId(choice.suggestedId ?? '')
     }
   }, [choice])
 

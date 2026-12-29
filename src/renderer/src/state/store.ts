@@ -3277,7 +3277,7 @@ export class ChatStore {
       choice.kind === 'one'
         ? choice.account.id
         : choice.kind === 'choose'
-          ? choice.suggestedId ?? choice.accounts[0]?.id
+          ? choice.suggestedId
           : undefined
     const prompt = buildDeepLinkPrompt(link, link.url, accounts, {
       suggestedId,

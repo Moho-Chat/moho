@@ -295,7 +295,9 @@ export function buildDeepLinkPrompt(
   } = {}
 ): DeepLinkPrompt {
   const target = describeDeepLinkTarget(link)
-  const suggestedId = opts.suggestedId ?? accounts[0]?.id
+  // Only an account that fits alone is chosen beforehand. Among several, the first in the list is nobody's choice: the
+  // question starts with none marked, and its button waits for one (D19).
+  const suggestedId = opts.suggestedId ?? (accounts.length === 1 ? accounts[0].id : undefined)
 
   if (opts.navigationOnly) {
     return {

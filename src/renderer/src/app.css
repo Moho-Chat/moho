@@ -8464,8 +8464,16 @@ video.lightbox-media {
   padding: var(--spacing-s) var(--spacing-m);
 }
 
+/* Its two buttons, laid out as in the other dialogs, beside the click and centred alike. */
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-s);
+  padding-top: var(--spacing-s);
+}
+
 .deeplink-confirm .dialog-actions {
-  padding: var(--spacing-xs) var(--spacing-m) var(--spacing-s);
+  padding: var(--spacing-xs) var(--spacing-m) var(--spacing-m);
 }
 
 .deeplink-target {

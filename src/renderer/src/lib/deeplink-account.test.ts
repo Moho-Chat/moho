@@ -53,6 +53,16 @@ describe('deep-link account choice (D19)', () => {
     expect(chooseDeepLinkAccount(link, [off, live])).toEqual({ kind: 'one', account: live })
   })
 
+  it('marks no account beforehand when several fit and none is the one in view', () => {
+    const url = 'xmpp:friend@example.org?roster'
+    const link = parseDeepLink(url)!
+    const personal = acc({ id: 'xmpp:a@example.org', service: 'xmpp', displayName: 'Personal' })
+    const anon = acc({ id: 'xmpp:z@example.org', service: 'xmpp', displayName: 'Anon', useTor: true })
+    expect(buildDeepLinkPrompt(link, url, [personal, anon]).suggestedId).toBeUndefined()
+    expect(buildDeepLinkPrompt(link, url, [personal, anon], { suggestedId: anon.id }).suggestedId).toBe(anon.id)
+    expect(buildDeepLinkPrompt(link, url, [anon]).suggestedId).toBe(anon.id)
+  })
+
   it('asks the user when several connected accounts fit, in deterministic order', () => {
     const link = parseDeepLink('xmpp:friend@example.org?roster')!
     const z = acc({ id: 'xmpp:z@example.org', service: 'xmpp', displayName: 'Zed' })
