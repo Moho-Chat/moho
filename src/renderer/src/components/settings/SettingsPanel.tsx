@@ -1316,13 +1316,13 @@ function ChannelAutojoinAllSetting({ service }: { service: 'kick' | 'twitch' }):
     service === 'kick' ? s.channelPrefs.kickAutojoinAll : s.channelPrefs.twitchAutojoinAll
   )
   const name = service === 'kick' ? 'Kick' : 'Twitch'
-  const description = `Connects to every ${name} channel when Moho starts instead of waiting until you open it. Uses more bandwidth, and ${name} may rate limit you if you have many channels. While a channel is not connected, mentions in it cannot be noticed.`
+  const description = `Connects to every ${name} channel when moho starts instead of waiting until you open it. Uses more bandwidth, and ${name} may rate limit you if you have many channels. While a channel is not connected, mentions in it cannot be noticed.`
   return (
     <SettingsSection title="Channel connections">
       <div className="setting-row">
         <div className="setting-text">
           <div className="setting-label">Join every channel automatically</div>
-          <div className="setting-description">{description}</div>
+          <div className="small muted">{description}</div>
         </div>
         <Switch
           checked={checked}
