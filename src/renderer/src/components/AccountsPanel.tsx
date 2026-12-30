@@ -617,9 +617,6 @@ function AccountPage({ account, serviceName }: { account: Account; serviceName: 
             {!detail && account.service === 'discord' && account.state === 'auth_failed' && (
               <div className="page-banner-detail">Discord revoked this login. Sign in again to reconnect; nothing else about the account is lost.</div>
             )}
-            {!detail && account.service === 'sneedchat' && account.state === 'auth_failed' && (
-              <div className="page-banner-detail">The forum wants its sign-in check done in a browser.</div>
-            )}
             {!detail && account.service === 'slack' && account.state === 'auth_failed' && (
               <div className="page-banner-detail">
                 Slack signed this session out (from Slack&apos;s own list of sessions, a password change, or the workspace),
@@ -643,9 +640,6 @@ function AccountPage({ account, serviceName }: { account: Account; serviceName: 
             >
               Connect anyway
             </button>
-          )}
-          {account.service === 'sneedchat' && account.state === 'auth_failed' && (
-            <SneedChatBrowserLogin accountId={account.id} useTor={account.useTor} bare />
           )}
           {account.service === 'discord' && account.state === 'auth_failed' && (
             <button type="button" className="button primary" onClick={() => store.setDiscordReauth(account.id)}>
@@ -3683,43 +3677,38 @@ function TorWarning({ service }: { service: Account['service'] }): JSX.Element |
  * creates connects the way the form said; for an existing one, main reads the
  * account's own setting.
  */
-function SneedChatBrowserLogin({ accountId, useTor, bare }: { accountId?: string; useTor: boolean; bare?: boolean }): JSX.Element {
+function SneedChatBrowserLogin({ accountId, useTor }: { accountId?: string; useTor: boolean }): JSX.Element {
   const store = useStore()
   const [busy, setBusy] = useState(false)
 
-  const button = (
-    <button
-      type="button"
-      className={bare ? 'button quiet' : 'button'}
-      disabled={busy}
-      onClick={() => {
-        setBusy(true)
-        void window.moho
-          .browserLogin('sneedchat', accountId, accountId ? undefined : { useTor })
-          .then((r) => {
-            setBusy(false)
-            if (r.ok) {
-              store.toast('info', 'Signed in. Connecting…')
-              void store.refreshAccounts()
-              // Closing the window is a decision rather than a failure.
-            } else if (r.error && r.error !== 'cancelled') {
-              store.toast('error', r.error)
-            }
-          })
-          .catch((e: Error) => {
-            setBusy(false)
-            store.toast('error', e.message)
-          })
-      }}
-    >
-      {busy ? 'Waiting for the sign-in window…' : 'Sign in with a browser'}
-    </button>
-  )
-  if (bare) return button
-
   return (
     <>
-      {button}
+      <button
+        type="button"
+        className="button"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true)
+          void window.moho
+            .browserLogin('sneedchat', accountId, accountId ? undefined : { useTor })
+            .then((r) => {
+              setBusy(false)
+              if (r.ok) {
+                store.toast('info', 'Signed in. Connecting…')
+                void store.refreshAccounts()
+                // Closing the window is a decision rather than a failure.
+              } else if (r.error && r.error !== 'cancelled') {
+                store.toast('error', r.error)
+              }
+            })
+            .catch((e: Error) => {
+              setBusy(false)
+              store.toast('error', e.message)
+            })
+        }}
+      >
+        {busy ? 'Waiting for the sign-in window…' : 'Sign in with a browser'}
+      </button>
       <div className="small muted">
         moho answers the forum&apos;s verification itself, so this is only needed when that
         fails — if the site asks for a browser check, or the sign-in above keeps being refused.
