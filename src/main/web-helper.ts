@@ -329,8 +329,11 @@ async function wsOpen(msg: Msg): Promise<Msg> {
   try {
     await win.loadURL(page)
   } catch (e) {
-    close(id)
-    return { ok: false, error: `opening ${page}: ${(e as Error).message}` }
+    // ERR_ABORTED is a page that moved on before it had loaded, as a gate's does: `gated` below says what it moved to.
+    if ((e as { code?: string }).code !== 'ERR_ABORTED') {
+      close(id)
+      return { ok: false, error: `opening ${page}: ${(e as Error).message}` }
+    }
   }
   if (await gated(win)) {
     close(id)
