@@ -900,8 +900,6 @@ export interface ChatState {
   /** A password sign-in is under way: Connect is not offered a second time
    * while the first is still grinding through the gate and the captcha. */
   sneedChatLoginPending: boolean
-  /** The sign-in that stopped at a check only the forum's page takes, for the form that started it to open. */
-  sneedChatNeedsBrowser: string
   matrixLoginStatus: string
 }
 
@@ -1070,7 +1068,6 @@ const INITIAL: ChatState = {
   discordReauthAccountId: '',
   sneedChatLoginStatus: '',
   sneedChatLoginPending: false,
-  sneedChatNeedsBrowser: '',
   matrixLoginStatus: ''
 }
 
@@ -6463,7 +6460,7 @@ export class ChatStore {
         this.set({ sneedChatLoginStatus: data.detail || '' })
         break
       case 'sneedChatLoginResult':
-        this.set({ sneedChatLoginStatus: data.error || '', sneedChatLoginPending: false, sneedChatNeedsBrowser: data.needsBrowser ? data.loginId : '' })
+        this.set({ sneedChatLoginStatus: data.error || '', sneedChatLoginPending: false })
         // Refreshed either way. The daemon now saves the account before it
         // attempts the login, so a wrong password or a Tor bootstrap that
         // never finished leaves an account sitting there to correct and

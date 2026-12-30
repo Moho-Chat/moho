@@ -3664,37 +3664,14 @@ function TorWarning({ service }: { service: Account['service'] }): JSX.Element |
 }
 
 /**
- * The forum's own sign-in page in a window, and what comes back from it handed to the daemon.
+ * Signing in to the forum by hand, for when signing in by machine will not go.
  *
- * `prefill` is put into the page's form: the name, and the password too where it was typed just now.
- */
-function signInOnKiwiFarms(
-  store: ReturnType<typeof useStore>,
-  accountId: string | undefined,
-  useTor: boolean,
-  prefill?: { username?: string; password?: string }
-): Promise<void> {
-  return window.moho
-    .browserLogin('sneedchat', accountId, { ...(accountId ? {} : { useTor }), prefill })
-    .then((r) => {
-      if (r.ok) {
-        store.setSneedChatLoginStatus('')
-        store.toast('info', 'Signed in. Connecting…')
-        void store.refreshAccounts()
-        // Closing the window is a decision rather than a failure.
-      } else if (r.error && r.error !== 'cancelled') {
-        store.toast('error', r.error)
-      }
-    })
-    .catch((e: Error) => store.toast('error', e.message))
-}
-
-/**
- * Signing in to the forum by hand, on its own page.
- *
- * The daemon answers the proof of work on the login form, but the same service can ask for a bandwidth check or a
- * browser fingerprint check instead, and those are done on the forum's page. What comes back from the window is the
- * session, which is all the daemon ever wanted a password for.
+ * The CAPTCHA on the login form is answered by the daemon now, so this is no
+ * longer the only door - but it is still worth having, because the same
+ * service can decide it wants a browser fingerprint check instead of a proof
+ * of work, and nothing headless can produce one of those. The window is the
+ * site's own login page; what comes back from it is the session, which is all
+ * the daemon ever wanted a password for.
  *
  * For an account on Tor the window goes through the daemon's route as well -
  * moho's Tor, or the proxy set in Settings → Tor - and signs in on the forum's
@@ -3717,8 +3694,22 @@ function SneedChatBrowserLogin({ accountId, useTor, bare }: { accountId?: string
       disabled={busy}
       onClick={() => {
         setBusy(true)
-        const username = accountId?.slice('sneedchat:'.length)
-        void signInOnKiwiFarms(store, accountId, useTor, username ? { username } : undefined).finally(() => setBusy(false))
+        void window.moho
+          .browserLogin('sneedchat', accountId, accountId ? undefined : { useTor })
+          .then((r) => {
+            setBusy(false)
+            if (r.ok) {
+              store.toast('info', 'Signed in. Connecting…')
+              void store.refreshAccounts()
+              // Closing the window is a decision rather than a failure.
+            } else if (r.error && r.error !== 'cancelled') {
+              store.toast('error', r.error)
+            }
+          })
+          .catch((e: Error) => {
+            setBusy(false)
+            store.toast('error', e.message)
+          })
       }}
     >
       {busy ? 'Waiting for the sign-in window…' : 'Sign in with a browser'}
@@ -3730,8 +3721,10 @@ function SneedChatBrowserLogin({ accountId, useTor, bare }: { accountId?: string
     <>
       {button}
       <div className="small muted">
-        It opens the forum&apos;s login page in a window; moho keeps the session that comes back, and your password
-        goes into their form.
+        moho answers the forum&apos;s verification itself, so this is only needed when that
+        fails — if the site asks for a browser check, or the sign-in above keeps being refused.
+        It opens their login page in a window; moho keeps the session that comes back, and your
+        password goes into their form rather than through moho.
       </div>
       {useTor && (
         <div className="small muted">
@@ -3746,33 +3739,26 @@ function SneedChatBrowserLogin({ accountId, useTor, bare }: { accountId?: string
 /**
  * Signing in to the forum with an account, the ordinary way.
  *
+ * This was taken out when the site put a CAPTCHA on its login form, because a
+ * form that cannot work is worse than no form - it looks like the way in. moho
+ * answers that CAPTCHA now (a proof of work, not a picture of a bus - see
+ * nobilis/src/backend/sneedchat/captcha.rs), so the way in is a way in again
+ * and this is back.
+ *
  * It connects over the open internet, or through Tor if the switch is on, and
  * has two challenges to grind through before the password is even
  * offered - the site's gate, then the form's - so it can take anywhere from a
  * few seconds to over a minute, which is why it reports progress rather than
  * just sitting there.
- *
- * Where the form's challenge turns out to be one for a browser, the sign-in window opens with what was typed here
- * already in it, so what is left is the forum's check and its Log in button.
  */
 function SneedChatForm(): JSX.Element {
   const store = useStore()
   const status = useChat((s) => s.sneedChatLoginStatus)
   const pending = useChat((s) => s.sneedChatLoginPending)
-  const needsBrowser = useChat((s) => s.sneedChatNeedsBrowser)
   const [useTor, setUseTor] = useState(false)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [totpSecret, setTotpSecret] = useState('')
-  // The sign-in this form started, so that only its own opens the window.
-  const [loginId, setLoginId] = useState('')
-
-  useEffect(() => {
-    if (!needsBrowser || needsBrowser !== loginId) return
-    setLoginId('')
-    const name = username.trim()
-    void signInOnKiwiFarms(store, `sneedchat:${name}`, useTor, { username: name, password })
-  }, [needsBrowser, loginId, store, username, password, useTor])
 
   return (
     <div className="add-form">
@@ -3820,13 +3806,12 @@ function SneedChatForm(): JSX.Element {
           // sign-in grinding through the same gate and captcha.
           store.setSneedChatLoginStatus(useTor ? 'Bootstrapping Tor…' : 'Connecting…', true)
           void window.moho
-            .rpc<{ loginId: string }>('addSneedChatAccount', {
+            .rpc('addSneedChatAccount', {
               username: username.trim(),
               password,
               useTor,
               ...(totpSecret.trim() ? { totpSecret: totpSecret.trim() } : {})
             })
-            .then((r) => setLoginId(r.loginId))
             .catch((e: Error) => {
               store.setSneedChatLoginStatus('')
               store.toast(e.message === ROUTE_KEPT ? 'info' : 'error', e.message)
@@ -3838,7 +3823,7 @@ function SneedChatForm(): JSX.Element {
       {status && <p className="small muted">{status}</p>}
 
       {/* Second because it is the fallback rather than the way in. */}
-      <p className="small muted account-alternative">Or sign in on the forum&apos;s own page:</p>
+      <p className="small muted account-alternative">Or, if signing in here will not go through:</p>
       <SneedChatBrowserLogin useTor={useTor} />
     </div>
   )

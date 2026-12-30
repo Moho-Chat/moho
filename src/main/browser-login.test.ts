@@ -7,9 +7,7 @@ const electron = vi.hoisted(() => {
   const windows: Array<{ url: string; contents: unknown; destroyed: boolean; close?: () => void }> = []
   // What a window's first load is refused with.
   const load: { code?: string } = {}
-  // The page the window is on, what runs when one has loaded, and the scripts run in it.
-  const page: { url: string; loaded: Array<() => void>; ran: string[] } = { url: '', loaded: [], ran: [] }
-  return { sessions, windows, load, page }
+  return { sessions, windows, load }
 })
 const tunnel = vi.hoisted(() => ({ routeSession: vi.fn(async () => undefined), pinRouted: vi.fn() }))
 
@@ -17,14 +15,9 @@ vi.mock('./tunnel', () => tunnel)
 vi.mock('electron', () => {
   class BrowserWindow {
     webContents = {
-      on: (event: string, run: () => void) => {
-        if (event === 'did-finish-load') electron.page.loaded.push(run)
-      },
-      getURL: () => electron.page.url,
-      executeJavaScript: async (script: string) => {
-        electron.page.ran.push(script)
-        return null
-      },
+      on: () => undefined,
+      getURL: () => '',
+      executeJavaScript: async () => null,
       setWindowOpenHandler: () => undefined
     }
     constructor() {
@@ -208,34 +201,5 @@ describe("a sign-in page that moves on before it has loaded", () => {
     electron.load.code = 'ERR_NAME_NOT_RESOLVED'
     expect(await browserLogin('sneedchat', { flow: sneedchatFlow(false) })).toEqual({ ok: false, error: "Could not open Kiwi Farms's sign-in page: stop here" })
     expect(electron.windows[0].destroyed).toBe(true)
-  })
-})
-
-describe('a name and password put into the sign-in page', () => {
-  beforeEach(() => {
-    electron.windows.length = 0
-    electron.page.url = ''
-    electron.page.loaded.length = 0
-    electron.page.ran.length = 0
-    // Keeps the window open, to have pages load in it.
-    electron.load.code = 'ERR_ABORTED'
-  })
-
-  it("goes only into the forum's own login page", async () => {
-    const done = browserLogin('sneedchat', { flow: sneedchatFlow(false), prefill: { username: 'someone', password: 'a "secret"' } })
-    await new Promise((r) => setTimeout(r, 10))
-    const filled = (url: string): boolean => {
-      electron.page.ran.length = 0
-      electron.page.url = url
-      for (const run of electron.page.loaded) run()
-      return electron.page.ran.some((script) => script.includes('a \\"secret\\"'))
-    }
-    expect(filled('https://kiwifarms.st/login/')).toBe(true)
-    expect(filled('https://kiwifarms.st/login/login')).toBe(true)
-    expect(filled('https://kiwifarms.st/threads/1/')).toBe(false)
-    expect(filled('https://kiwifarms.st.example.org/login/')).toBe(false)
-    expect(filled('http://kiwifarms.st/login/')).toBe(false)
-    electron.windows[0].close?.()
-    await done
   })
 })

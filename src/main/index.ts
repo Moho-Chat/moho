@@ -36,7 +36,7 @@ import { isPrefKey, Prefs } from './prefs'
 import { Notifier } from './notifications'
 import { IdleWatcher } from './idle'
 import { NOTHING_WAITING, PAUSED_FOREVER, isPaused, pauseEnd, trayIconFile, trayMenu, trayTooltip, type TrayMode, type TrayState, type TrayStatus, type TrayWaiting } from './tray'
-import { browserLogin, flowFor, rocketchatSsoLogin, slackSignIn, type Prefill } from './browser-login'
+import { browserLogin, flowFor, rocketchatSsoLogin, slackSignIn } from './browser-login'
 import { googleChatSignInRefusal, signInRouted } from './signin-route'
 import { googleSignIn } from './google-signin'
 import { registerGoogleMeetBridge } from './google-meet'
@@ -1813,7 +1813,7 @@ function wireIpc(): void {
    * from the daemon is passed through, but the token never appears in one.
    */
   const ask = (method: string, params?: Record<string, unknown>): Promise<unknown> => client.request(method, params ?? {})
-  ipcMain.handle(IPC.browserLogin, async (_e, service: string, accountId?: string, chosen?: { useTor?: boolean; routed?: boolean; server?: string; prefill?: Prefill }) => {
+  ipcMain.handle(IPC.browserLogin, async (_e, service: string, accountId?: string, chosen?: { useTor?: boolean; routed?: boolean; server?: string }) => {
     // An account that is there already signs in the way it is set to connect, whatever the window says (C5).
     const options = accountId ? { server: chosen?.server } : chosen
     // Google refuses to sign in from any window of moho's, so its sign-in happens in the user's own browser
@@ -1881,8 +1881,7 @@ function wireIpc(): void {
     const flow = flowFor(service, { routed, server })
     if (!flow) return { ok: false, error: service === 'mattermost' ? 'Type the address of the Mattermost server first' : `No browser sign-in is defined for ${service}` }
     log.info(`[browser-login] ${service}: ${routed ? 'through the route' : 'not routed'}`)
-    // Only Kiwi Farms' page is filled in: it is the one whose password form moho has.
-    const outcome = await browserLogin(service, { flow, route: { routed, request: ask }, prefill: service === 'sneedchat' ? chosen?.prefill : undefined })
+    const outcome = await browserLogin(service, { flow, route: { routed, request: ask } })
     if (!outcome.ok || !outcome.value) return { ok: false, error: outcome.error }
     try {
       await client.request(flow.finish.method, {
