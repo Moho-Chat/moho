@@ -1881,8 +1881,16 @@ function wireIpc(): void {
     const flow = flowFor(service, { routed, server })
     if (!flow) return { ok: false, error: service === 'mattermost' ? 'Type the address of the Mattermost server first' : `No browser sign-in is defined for ${service}` }
     log.info(`[browser-login] ${service}: ${routed ? 'through the route' : 'not routed'}`)
-    const outcome = await browserLogin(service, { flow, route: { routed, request: ask } })
+    // What the daemon can have ready by the time the person has signed in; asked again now and then, since it lets go
+    // of what goes unused and a sign-in may take minutes.
+    const prepare = (): void => {
+      if (flow.prepare) void client.request(flow.prepare, { useTor: routed, ...(accountId ? { accountId } : {}) }).catch(() => {})
+    }
+    prepare()
+    const preparing = setInterval(prepare, 60_000)
+    const outcome = await browserLogin(service, { flow, route: { routed, request: ask } }).finally(() => clearInterval(preparing))
     if (!outcome.ok || !outcome.value) return { ok: false, error: outcome.error }
+    log.info(`[browser-login] ${service}: signed in, handing the session over`)
     try {
       await client.request(flow.finish.method, {
         // How a new account should connect, chosen on the form that opened
@@ -1890,7 +1898,7 @@ function wireIpc(): void {
         // renderer sends can stand in for the credential below.
         ...(routed ? { useTor: true } : typeof options?.useTor === 'boolean' ? { useTor: options.useTor } : {}),
         [flow.finish.param]: outcome.value,
-        ...(outcome.extra ? { [outcome.extra.param]: outcome.extra.value } : {}),
+        ...outcome.extra,
         // The session the server's page made is this client's own, and is ended at the server when the account goes.
         ...(service === 'mattermost' ? { server, madeHere: true } : {}),
         ...(accountId ? { accountId } : {})
