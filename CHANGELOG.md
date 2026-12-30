@@ -17,6 +17,17 @@ Each section has two parts:
   that made it, including dependency updates
   (`node scripts/changelog-deps.mjs <previous tag>` lists those).
 
+## [1.7.3]
+
+### Fixes, patches and changes
+
+- Sneedchat: signing in is in a browser window only. The username, password and TOTP form is gone, along with moho's own answering of the forum's captcha and gate, which changed too often to follow. An account added with a password stays connected while its session lasts, then asks you to use "Sign in with a browser"; the saved password is no longer read (#340) ([moho `03fe5eb`](https://github.com/Moho-Chat/moho/commit/03fe5eb), [nobilis `072f8d1`](https://github.com/Moho-Chat/nobilis/commit/072f8d1))
+- Sneedchat: a new account's first room, #general, now shows as joined under Add or join, so switching another room on no longer closes it and deletes its history ([moho `1b163ee`](https://github.com/Moho-Chat/moho/commit/1b163ee), [nobilis `68dcf7e`](https://github.com/Moho-Chat/nobilis/commit/68dcf7e))
+- Signing in to a disconnected account shows it and its rooms again ([moho `ab7dcbf`](https://github.com/Moho-Chat/moho/commit/ab7dcbf), [nobilis `79c44f4`](https://github.com/Moho-Chat/nobilis/commit/79c44f4))
+- A sign-in window no longer closes itself when its page reloads, as the forum's browser check does ([moho `78d68f9`](https://github.com/Moho-Chat/moho/commit/78d68f9))
+- Windows high contrast themes: whatever is pointed at is plain white, rows, options, icon buttons and drop-down lists included ([moho `ef69ddf`](https://github.com/Moho-Chat/moho/commit/ef69ddf))
+- Building from the PKGBUILD: cmake and clang are named as build dependencies ([moho `353e1c1`](https://github.com/Moho-Chat/moho/commit/353e1c1))
+
 ## [1.7.2]
 
 ### Fixes, patches and changes
