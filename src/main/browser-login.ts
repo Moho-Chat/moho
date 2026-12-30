@@ -257,6 +257,41 @@ function loadFirstPage(win: BrowserWindow, url: string, failed: (e: Error) => vo
   })
 }
 
+export interface Prefill {
+  username?: string
+  /** A credential: never log it, never keep it. */
+  password?: string
+}
+
+/**
+ * Puts a name and password into the sign-in form of the page the window was opened at, for the person to send. A page
+ * anywhere else is given nothing. Whatever the site asks to show that somebody is there is left to them.
+ */
+function fillIn(win: BrowserWindow, url: string, { username = '', password = '' }: Prefill): void {
+  const wanted = new URL(url)
+  const fields = JSON.stringify([
+    ['login', username],
+    ['password', password]
+  ])
+  win.webContents.on('did-finish-load', () => {
+    let at: URL
+    try {
+      at = new URL(win.webContents.getURL())
+    } catch {
+      return
+    }
+    if (at.origin !== wanted.origin || !at.pathname.startsWith(wanted.pathname)) return
+    void win.webContents
+      .executeJavaScript(
+        `for (const [name, value] of ${fields}) { const field = document.querySelector('input[name="' + name + '"]'); if (field && !field.value) field.value = value }`,
+        true
+      )
+      .catch(() => {
+        /* gone to another page before it could be filled: that one will be */
+      })
+  })
+}
+
 /**
  * Opens the service's login page and resolves with whatever the flow captures.
  *
@@ -280,6 +315,8 @@ export async function browserLogin(
     flow?: LoginFlow
     /** Through the daemon's route, for an account on Tor or a proxy (#360). */
     route?: SignInRoute
+    /** A name and password moho was just given, put into the page's own form. */
+    prefill?: Prefill
   }
 ): Promise<LoginOutcome> {
   const flow = options?.flow ?? LOGIN_FLOWS[service]
@@ -350,6 +387,7 @@ export async function browserLogin(
   win.webContents.on('did-navigate', retitle)
   win.webContents.on('did-navigate-in-page', retitle)
   retitle()
+  if (options?.prefill) fillIn(win, flow.url, options.prefill)
 
   return await new Promise<LoginOutcome>((resolve) => {
     let settled = false
