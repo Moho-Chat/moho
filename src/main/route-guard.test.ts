@@ -41,7 +41,6 @@ describe('loosening is asked about, by main (C5)', () => {
     ['setAccountRouted', { accountId: 'irc:libera' }, /irc:libera/],
     // "On" is the middle position, so it lowers a strict account.
     ['setAccountRouted', { accountId: 'discord:1', enabled: true }, /Wren/],
-    ['addSneedChatAccount', { username: ' wren ', password: 'x', useTor: false }, /sneedchat:wren/],
     ['trustXmppCertificate', { accountId: 'xmpp:wren@example.org', sha256: 'ab12' }, /ab12/],
     ['editXmppAccount', { accountId: 'xmpp:wren@example.org', pinSha256: 'CC:DD' }, /CC:DD/],
     ['editXmppAccount', { accountId: 'xmpp:wren@example.org', caPem: '-----BEGIN' }, /authority/]
@@ -71,8 +70,6 @@ describe('loosening is asked about, by main (C5)', () => {
     ['setAccountRoute', { accountId: 'irc:libera', level: 'service' }],
     ['setAccountRoute', { accountId: 'nobody', level: 'clearnet' }],
     ['setAccountRouted', { accountId: 'kick:9', enabled: true }],
-    ['addSneedChatAccount', { username: 'wren', password: 'x', useTor: true }],
-    ['addSneedChatAccount', { username: 'new', password: 'x', useTor: false }],
     ['editXmppAccount', { accountId: 'xmpp:wren@example.org', host: 'xmpp.example.org', pinSha256: 'AA:BB', caPem: '' }],
     ['editXmppAccount', { accountId: 'xmpp:wren@example.org', pinSha256: '' }],
     ['sendMessage', { bufferId: 'b', text: 'hi' }]

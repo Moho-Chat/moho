@@ -145,7 +145,7 @@ Core methods: `listAccounts`, `listBuffers`, `listProtocols`, `addAccount`, `rem
 `setAccountConnected`, `joinBuffer`, `partBuffer`, `sendMessage`, `editMessage`, `deleteMessage`,
 `subscribe`/`unsubscribe`, `getBacklog` (SQLite-backed, persists across `nobilis` restarts),
 `searchMessages`, `requestProfile`, `markBufferRead`. Each protocol also has its own
-account-creation method (`addAccount` for IRC, `addDiscordAccount`, `addSneedChatAccount`,
+account-creation method (`addAccount` for IRC, `addDiscordAccount`, `setSneedChatCookies`,
 `addMatrixAccount`, `addKickAccount`) and its own verbs beyond the shared ones - the full list is
 the match in `nobilis/src/rpc/methods.rs`, which is the only place it cannot go stale.
 
@@ -156,8 +156,7 @@ carry the id of the request they answer and may arrive in any order.
 Push events: `message`, `messageUpdated`, `messageDeleted`, `reactionsChanged`, `presenceChange`,
 `bufferListChange`, `connectionState`, `notification`, `profile`, `readReceipts`, plus
 per-protocol login-flow events
-(`discordLoginQr`/`discordLoginScanned`/`discordLoginResult`, `sneedChatLoginStatus`/
-`sneedChatLoginResult`, `matrixLoginStatus`/`matrixLoginResult`). `message`, `presenceChange`,
+(`discordLoginQr`/`discordLoginScanned`/`discordLoginResult`, `matrixLoginStatus`/`matrixLoginResult`). `message`, `presenceChange`,
 `messageUpdated`, `messageDeleted` and `reactionsChanged` are only delivered to clients that
 called `subscribe` for that buffer.
 
@@ -200,8 +199,8 @@ called `subscribe` for that buffer.
   way rather than answered.
 - **Sneedchat (SneedChat)** - the chat built into Kiwi Farms. On the open internet by default,
   or per account over an embedded Tor client (or an external SOCKS5 proxy) at the onion address.
-  Solves the site's own proof-of-work anti-bot gate *and* the Tartarus captcha on its login form,
-  with two-factor, and connects to every configured room simultaneously (one persistent
+  Signing in is done on the forum's own page in a browser window (moho takes no password for it),
+  and the site's anti-bot gate runs in moho's own browser engine. Connects to every configured room simultaneously (one persistent
   websocket per room, sharing a single login). Message edit/delete, whispers, attachments
   (uploaded to postimg, since the chat itself is text-only), and avatars fetched through the
   same route and cached locally.

@@ -247,6 +247,17 @@ const TIMEOUT_MS = 5 * 60 * 1000
 let openWindow: BrowserWindow | null = null
 
 /**
+ * Loads a sign-in window's first page, and calls `failed` only where that did fail. A page that moves on before it has
+ * finished loading has its first load reported as ERR_ABORTED - the forum's browser check does, reloading itself once
+ * passed - and the window is then where the site put it, with somebody still to sign in.
+ */
+function loadFirstPage(win: BrowserWindow, url: string, failed: (e: Error) => void): void {
+  void win.loadURL(url).catch((e: Error & { code?: string }) => {
+    if (e.code !== 'ERR_ABORTED') failed(e)
+  })
+}
+
+/**
  * Opens the service's login page and resolves with whatever the flow captures.
  *
  * One at a time: two of these racing would leave two windows both claiming to
@@ -394,7 +405,7 @@ export async function browserLogin(
     // can go quiet rather than showing an error nobody caused.
     win.on('closed', () => finish({ ok: false, error: 'cancelled' }))
 
-    win.loadURL(flow.url).catch((e: Error) =>
+    loadFirstPage(win, flow.url, (e) =>
       finish({ ok: false, error: `Could not open ${flow.label}'s sign-in page: ${e.message}` })
     )
   })
@@ -583,9 +594,7 @@ export async function rocketchatSsoLogin(
     const timer = setInterval(() => void poll(), 700)
     win.webContents.on('did-finish-load', () => void poll())
     win.on('closed', () => finish({ ok: false, error: 'Sign-in cancelled' }))
-    void win.loadURL(`${base}/home`).catch((err: unknown) => {
-      finish({ ok: false, error: `Could not open Rocket.Chat login page: ${String(err)}` })
-    })
+    loadFirstPage(win, `${base}/home`, (e) => finish({ ok: false, error: `Could not open Rocket.Chat login page: ${String(e)}` }))
   })
 }
 
@@ -732,8 +741,6 @@ export async function slackSignIn(
     const timer = setInterval(() => void poll(), 1000)
     const limit = setTimeout(() => finish({ ok: false, error: 'Timed out waiting for the sign-in to finish' }), TIMEOUT_MS)
     win.on('closed', () => finish({ ok: false, error: 'cancelled' }))
-    void win.loadURL('https://app.slack.com/signin').catch((err: unknown) => {
-      finish({ ok: false, error: `Could not open Slack's sign-in page: ${String(err)}` })
-    })
+    loadFirstPage(win, 'https://app.slack.com/signin', (e) => finish({ ok: false, error: `Could not open Slack's sign-in page: ${String(e)}` }))
   })
 }

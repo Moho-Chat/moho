@@ -896,10 +896,6 @@ export interface ChatState {
   discordLoginStatus: string
   /** The account being re-authenticated, or '' for a brand-new one. */
   discordReauthAccountId: string
-  sneedChatLoginStatus: string
-  /** A password sign-in is under way: Connect is not offered a second time
-   * while the first is still grinding through the gate and the captcha. */
-  sneedChatLoginPending: boolean
   matrixLoginStatus: string
 }
 
@@ -1066,8 +1062,6 @@ const INITIAL: ChatState = {
   discordQrPath: '',
   discordLoginStatus: '',
   discordReauthAccountId: '',
-  sneedChatLoginStatus: '',
-  sneedChatLoginPending: false,
   matrixLoginStatus: ''
 }
 
@@ -6456,15 +6450,10 @@ export class ChatStore {
         this.set({ discordLoginStatus: data.detail || '' })
         break
 
-      case 'sneedChatLoginStatus':
-        this.set({ sneedChatLoginStatus: data.detail || '' })
-        break
-      case 'sneedChatLoginResult':
-        this.set({ sneedChatLoginStatus: data.error || '', sneedChatLoginPending: false })
-        // Refreshed either way. The daemon now saves the account before it
-        // attempts the login, so a wrong password or a Tor bootstrap that
-        // never finished leaves an account sitting there to correct and
-        // retry - and refreshing only on success was what kept it invisible.
+      // The daemon picks a new account's first room itself, and says so with
+      // the room list. Unread, the join page shows it shut and the next switch
+      // closes it, history and all.
+      case 'sneedchatRooms':
         void this.refreshAccounts()
         break
 
@@ -8187,9 +8176,6 @@ export class ChatStore {
     })
   }
 
-  setSneedChatLoginStatus(status: string, pending = false): void {
-    this.set({ sneedChatLoginStatus: status, sneedChatLoginPending: pending })
-  }
   setMatrixLoginStatus(status: string): void {
     this.set({ matrixLoginStatus: status })
   }
