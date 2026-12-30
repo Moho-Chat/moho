@@ -16380,6 +16380,12 @@ select.text-field {
     color: Canvas !important;
   }
 
+  :is(.buffer-row.active, .account-row.active, .switcher-row.selected, .command-option.active, .mention-option.active,
+      .friend-row.picked, .join-row.picked, .side-tabs-item.active) .avatar-fallback {
+    background: transparent !important;
+    border-color: Canvas !important;
+  }
+
   /* The sliding thumb would sit under the highlighted option. */
   .route-level-thumb {
     display: none;
@@ -16537,21 +16543,97 @@ select.text-field {
     border-color: GrayText;
   }
 
-  /* What the pointer or the keyboard is on, where a fill said so. */
-  .button:hover:not(:disabled),
-  .context-menu-item:is(:hover, :focus-visible):not([disabled]) {
+  /* What the pointer or the keyboard is on, where a fill or a tint said so. White and nothing else: having opted out
+     of the system's colours, an element shows the theme's wherever a theme rule is more specific than this one, as
+     several of the hover rules are. Left out: a message and what is embedded in it, which the pointer is always over,
+     the colour choices, and the resize edges. */
+  :is(
+    .button, .icon-button, .context-menu-item, .settings-rail-item, .setting-segmented button, .segmented button,
+    .side-tabs-item, .tabs-tab, .account-row, .account-list-add, .buffer-row, .bufferlist-events, .voice-channel-row,
+    .voice-member, .nick-row, .channel-browser-row, .join-row.pressable, .friend-row, .lc-row, .lc-side,
+    .download-row, .history-row, .mention-row, .mention-entry, .search-result, .search-hit, .search-filter,
+    .room-search-row, .forum-post, .share-row, .forward-choice, .gif-category, .status-choice, .command-option,
+    .mention-option, .shortcode-option, .switcher-row, .deeplink-account-option, .report-reason, .debug-pill,
+    .debug-privacy-btn, .debug-card-copy, .toolbar-button, .format-button, .composer-menu-button, .vp-button,
+    .vp-speed-option, .voice-play, .stage-button, .stage-head-button, .stage-tile-action, .staged-action,
+    .event-button, .event-run, .live-event-join, .call-answer, .call-decline, .profile-act, .user-audio-button,
+    .user-identity-button, .service-chip, .service-tile, .network-tile, .emoji-cell, .emoji-tab, .emoji-jump-tab,
+    .emoji-rail-item, .emoji-tone-button, .emoji-tone-choice, .soundboard-sound, .reward-emote, .kick-points-plaque,
+    .jump-to-present, .history-gap-fill, .toast-action, .titlebar-search, .header-nameplate, .header-topic,
+    .pinned-banner-body, .notice-banner-dismiss, .master-detail-back, .thread-open, .reply-ping, .channel-mention,
+    .channel-state-retry, .lightbox-nav, .lightbox-level
+  ):hover:not(:disabled, [disabled]),
+  .context-menu-item:focus-visible:not([disabled]),
+  :is(.rail-tile, .rail-add):hover .rail-face {
+    forced-color-adjust: none;
+    background: CanvasText !important;
+    border-color: CanvasText !important;
+    color: Canvas !important;
+    box-shadow: none !important;
+    filter: none !important;
+
+    & * {
+      color: Canvas !important;
+    }
+
+    & .icon-mask {
+      background: Canvas !important;
+    }
+
+    /* Counts keep their ring, and no colour of their own. */
+    & :is(.unread-badge, .rail-count, .mentions-count, .live-badge, .live-pill) {
+      background: transparent !important;
+      border-color: Canvas !important;
+    }
+
+    /* A letter standing in for a picture kept the theme's fill, and lost its letter to it. */
+    & .avatar-fallback {
+      background: transparent !important;
+      border-color: Canvas !important;
+    }
+
+    /* A button in a row that is white already. */
+    & :is(.icon-button, .button):hover {
+      outline: 2px solid Canvas !important;
+      outline-offset: -2px;
+    }
+  }
+
+  .buffer-row.unread:not(.active):hover::before {
+    background: Canvas;
+  }
+
+  /* A drop-down's list is the system's, and marks the row under the pointer in the theme's highlight, which nothing
+     here can change. Drawn by the page instead, it can be marked like everything else. !important because every
+     drop-down here is styled by a class of its own, border and focus ring included. */
+  select,
+  ::picker(select) {
+    appearance: base-select !important;
+  }
+
+  select {
+    border: 1px solid ButtonText !important;
+    background: Canvas !important;
+    color: CanvasText !important;
+    box-shadow: none !important;
+  }
+
+  select:is(:focus, :open) {
+    border-color: CanvasText !important;
+    outline: 2px solid CanvasText !important;
+    outline-offset: 2px;
+  }
+
+  ::picker(select) {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  select option:is(:hover, :focus) {
     forced-color-adjust: none;
     background: CanvasText;
-    border-color: CanvasText;
     color: Canvas;
-  }
-
-  .context-menu-item:is(:hover, :focus-visible):not([disabled]) * {
-    color: Canvas !important;
-  }
-
-  .context-menu-item:is(:hover, :focus-visible):not([disabled]) .icon-mask {
-    background: Canvas !important;
   }
 
   /* The line under the page shown: a transparent one is drawn as well, under all of them. */
