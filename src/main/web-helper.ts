@@ -317,6 +317,7 @@ async function wsOpen(msg: Msg): Promise<Msg> {
   win.webContents.ipc.on('ws-event', (_e, sid: number, event: string, a: unknown, b: unknown) => {
     if (event === 'open') out({ ws: sid, event, protocol: a })
     else if (event === 'message') out({ ws: sid, event, data: a })
+    else if (event === 'binmessage') out({ ws: sid, event, data: a })
     else if (event === 'close') {
       out({ ws: sid, event, code: a, reason: b })
       close(sid)

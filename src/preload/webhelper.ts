@@ -11,6 +11,17 @@ import { ipcRenderer } from 'electron'
 
 const sockets = new Map<number, WebSocket>()
 
+// Binary frames go over as base64: the instruction channel is JSON lines, and
+// a bandwidth check's frames are tens of kilobytes each.
+const toBase64 = (buf: ArrayBuffer): string => {
+  const bytes = new Uint8Array(buf)
+  let text = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return btoa(text)
+}
+
 ipcRenderer.on('ws-open', (_e, id: number, url: string, protocols: string[]) => {
   let ws: WebSocket
   try {
@@ -20,9 +31,11 @@ ipcRenderer.on('ws-open', (_e, id: number, url: string, protocols: string[]) => 
     return
   }
   sockets.set(id, ws)
+  ws.binaryType = 'arraybuffer'
   ws.onopen = () => ipcRenderer.send('ws-event', id, 'open', ws.protocol)
   ws.onmessage = (e) => {
     if (typeof e.data === 'string') ipcRenderer.send('ws-event', id, 'message', e.data)
+    else ipcRenderer.send('ws-event', id, 'binmessage', toBase64(e.data))
   }
   ws.onclose = (e) => {
     sockets.delete(id)
