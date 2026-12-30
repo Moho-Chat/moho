@@ -137,12 +137,6 @@ export async function routeVerdict(method: string, params: unknown, ask: Request
       // The daemon's switch has two positions: "on" takes a strict account down to the middle one.
       return lowering(ask, text(p.accountId), enabled ? 'service' : 'clearnet', { accountId: p.accountId, enabled })
     }
-    case 'addSneedChatAccount': {
-      // Signing in again to an account that is there replaces its routing with the form's.
-      const useTor = p.useTor === true
-      const id = `sneedchat:${(text(p.username) ?? '').trim()}`
-      return lowering(ask, id, useTor ? 'strict' : 'clearnet', { ...p, useTor })
-    }
     case 'editXmppAccount': {
       // The same trust by another way: a pinned fingerprint or an authority of one's own, among an account's settings.
       const pin = bare(text(p.pinSha256))

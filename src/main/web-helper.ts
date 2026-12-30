@@ -131,9 +131,21 @@ function quit(): void {
 const OWN_HEADERS = new Set(['host', 'content-length', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'te', 'trailer', 'expect', 'cookie2'])
 
 let partitions = 0
+const proxied = new Map<string, Session>()
 
 async function withProxy(ses: Session, proxy: string | null | undefined): Promise<Session> {
   await ses.setProxy(proxy ? { proxyRules: proxy, proxyBypassRules: '<-loopback>' } : { mode: 'direct' })
+  return ses
+}
+
+/** A session for plain requests: one per route, its own jar unused. */
+async function requestSession(proxy: string | null | undefined): Promise<Session> {
+  const key = proxy ?? 'direct'
+  let ses = proxied.get(key)
+  if (!ses) {
+    ses = await withProxy(session.fromPartition(`request:${++partitions}`), proxy)
+    proxied.set(key, ses)
+  }
   return ses
 }
 
@@ -189,10 +201,10 @@ async function forget(ses: Session): Promise<void> {
 }
 
 function request(msg: Msg): Promise<Msg> {
-  return withProxy(session.fromPartition(`request:${++partitions}`), msg.proxy).then(
+  return requestSession(msg.proxy).then(
     (ses) =>
       new Promise((resolve) => {
-        const req = net.request({ url: msg.url, method: msg.method || 'GET', session: ses, redirect: 'follow' })
+        const req = net.request({ url: msg.url, method: msg.method || 'GET', session: ses, useSessionCookies: false, redirect: 'manual' })
         for (const [k, v] of (msg.headers as [string, string][]) || []) {
           if (!OWN_HEADERS.has(k.toLowerCase()) && k.toLowerCase() !== 'user-agent') req.setHeader(k, v)
         }
@@ -216,23 +228,18 @@ function request(msg: Msg): Promise<Msg> {
           req.abort()
           resolve({ ok: false, error: `the answer is larger than ${body.most} bytes` })
         }
-        const answer = async (status: number, headers: Record<string, string | string[]>): Promise<void> => {
+        const answer = (status: number, headers: Record<string, string | string[]>): void => {
           stopPolling()
           const flat: [string, string][] = []
           for (const [k, v] of Object.entries(headers)) for (const one of Array.isArray(v) ? v : [v]) flat.push([k, one])
-          // What the answer set, as the session's own jar holds it: a 303's
-          // session rotation arrives here and not in the headers the event
-          // hands over, and the caller's jar is fed from these.
-          if (!flat.some(([k]) => k.toLowerCase() === 'set-cookie')) {
-            const held = await ses.cookies.get({})
-            for (const c of held) flat.push(['set-cookie', `${c.name}=${c.value}`])
-          }
           resolve({ ok: true, status, headers: flat, body: body.whole().toString('base64') })
         }
-        req.on('redirect', (_status, _method, _location, _headers) => {
-          // Following: Chromium walks the hops itself and stores whatever they
-          // set; the final answer comes through 'response' below, with the
-          // session's jar holding the cookies the hops left behind.
+        req.on('redirect', (status, _method, location, headers) => {
+          clearTimeout(timer)
+          req.abort()
+          const h = { ...(headers as Record<string, string | string[]>) }
+          if (!Object.keys(h).some((k) => k.toLowerCase() === 'location')) h.location = location
+          answer(status, h)
         })
         req.on('response', (res) => {
           if (!body.allows(res.headers['content-length'])) return tooLarge()
@@ -310,7 +317,6 @@ async function wsOpen(msg: Msg): Promise<Msg> {
   win.webContents.ipc.on('ws-event', (_e, sid: number, event: string, a: unknown, b: unknown) => {
     if (event === 'open') out({ ws: sid, event, protocol: a })
     else if (event === 'message') out({ ws: sid, event, data: a })
-    else if (event === 'binmessage') out({ ws: sid, event, data: a })
     else if (event === 'close') {
       out({ ws: sid, event, code: a, reason: b })
       close(sid)
