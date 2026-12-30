@@ -6450,6 +6450,13 @@ export class ChatStore {
         this.set({ discordLoginStatus: data.detail || '' })
         break
 
+      // The daemon picks a new account's first room itself, and says so with
+      // the room list. Unread, the join page shows it shut and the next switch
+      // closes it, history and all.
+      case 'sneedchatRooms':
+        void this.refreshAccounts()
+        break
+
       // Verification is a multi-step flow whose steps all arrive as pushes:
       // a status change, then the emoji to compare, then a final result.
       // Somebody asking to verify, rather than us asking them. Nothing
