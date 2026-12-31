@@ -9,9 +9,9 @@ const noop = (): void => {}
 
 function menu(extra: Partial<BufferMenuInput> = {}): string[] {
   const entries = bufferMenuEntries({
-    buffer, account, pinned: false, filed: false, inCall: false, poppedOut: false, canCall: false,
+    buffer, account, pinned: false, inCall: false, poppedOut: false, canCall: false,
     live: false, watched: false, onTogglePin: noop, notifyLevels: ['default', 'mute'], onSetNotify: noop, onHide: noop, onClose: noop, onCall: noop,
-    onHangUp: noop, onFile: noop, onPopOut: noop, onDock: noop, ...extra
+    onHangUp: noop, onPopOut: noop, onDock: noop, ...extra
   })
   return entries.flatMap((e) => ('label' in e && e.label ? [e.label] : []))
 }
@@ -22,9 +22,9 @@ describe('the menu of a conversation with a Steam friend', () => {
     const labels = menu({ onSteamFriend: (what) => asked.push(what) })
     expect(labels).toEqual(expect.arrayContaining(['Set nickname…', 'Remove friend', 'Block']))
     const entries = bufferMenuEntries({
-      buffer, account, pinned: false, filed: false, inCall: false, poppedOut: false, canCall: false,
+      buffer, account, pinned: false, inCall: false, poppedOut: false, canCall: false,
       live: false, watched: false, onTogglePin: noop, notifyLevels: ['default', 'mute'], onSetNotify: noop, onHide: noop, onClose: noop, onCall: noop,
-      onHangUp: noop, onFile: noop, onPopOut: noop, onDock: noop, onSteamFriend: (what) => asked.push(what)
+      onHangUp: noop, onPopOut: noop, onDock: noop, onSteamFriend: (what) => asked.push(what)
     })
     for (const label of ['Set nickname…', 'Remove friend', 'Block']) {
       const entry = entries.find((e) => 'label' in e && e.label === label)
@@ -45,9 +45,9 @@ describe('the way to a Steam friend\'s profile', () => {
   it('is the first thing on the menu of a conversation with one', () => {
     let opened = 0
     const entries = bufferMenuEntries({
-      buffer, account, pinned: false, filed: false, inCall: false, poppedOut: false, canCall: false,
+      buffer, account, pinned: false, inCall: false, poppedOut: false, canCall: false,
       live: false, watched: false, onTogglePin: noop, notifyLevels: ['default', 'mute'], onSetNotify: noop, onHide: noop, onClose: noop, onCall: noop,
-      onHangUp: noop, onFile: noop, onPopOut: noop, onDock: noop, onProfile: () => opened++
+      onHangUp: noop, onPopOut: noop, onDock: noop, onProfile: () => opened++
     })
     expect('label' in entries[0] && entries[0].label).toBe('Profile')
     const first = entries[0]

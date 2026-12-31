@@ -6,7 +6,7 @@ import { ContextMenu, useContextMenu, type MenuEntry } from './ContextMenu'
 import { bufferMenuEntries } from '../lib/buffermenu'
 import { notifyLevelsFor, type NotifyLevel } from '../lib/notifylevels'
 import { UserFooter } from './UserFooter'
-import { GuildVoice, VoiceChannelRow, useGuildVoiceChannels } from './VoiceChannels'
+import { GuildVoice, VoiceChannelRow, useGuildVoiceChannels, type RowFiling } from './VoiceChannels'
 import { StoatVoiceWho } from './StoatVoiceWho'
 import { SteamVoiceRooms } from './SteamVoiceRooms'
 import { VoicePanel } from './VoicePanel'
@@ -46,17 +46,22 @@ import {
   bufferKindGlyph,
   serviceRoomGlyph,
   classes,
-  serviceIcon
+  serviceIcon,
+  serviceLabel
 } from '../lib/util'
 import type { Account, Member } from '../../../shared/wire'
 import { Avatar } from './Avatar'
 import { currentInvitation } from '../lib/invitations'
 import {
+  arrangedHere,
   categoryKey,
+  LOOSE_KEY,
+  moveChannel,
   reorderCategories,
   sections,
-  voiceKey,
   type CategorySection,
+  type ChannelDrop,
+  type ChannelRow,
   type CustomCategory
 } from '../lib/categories'
 
@@ -71,15 +76,17 @@ import {
  * What is being carried in the channel list.
  *
  * Two things can be, and they end on the same heading: a heading being put in
- * a new position, and a channel being filed under one. Tagged rather than
+ * a new position, and a channel being put under one. Tagged rather than
  * guessed from the payload, because the heading has to know which it is being
  * offered before it decides whether to take it.
  */
 interface Dragged {
   kind: 'category' | 'buffer'
-  /** A heading's key, or what the channel is filed as: a buffer id, or `voiceKey` for a Discord voice channel. */
+  /** A heading's key, or a channel row's. */
   id: string
 }
+
+const NO_ASSIGNMENT: Record<string, string> = {}
 
 export function BufferList(): JSX.Element {
   const store = useStore()
@@ -101,8 +108,13 @@ export function BufferList(): JSX.Element {
   // which. Kept here rather than in the daemon: a heading you invented is not
   // something any other client of the same account would agree about.
   const [customCats, setCustomCats] = useMapPref<CustomCategory[]>('customCategories')
-  const [assignment, setAssignment] = useMapPref<string>('channelCategory')
+  const [assignment, setAssignments] = usePref<Record<string, string>>('channelCategory', NO_ASSIGNMENT)
+  const setAssignment = (key: string, place: string): void => setAssignments({ ...assignment, [key]: place })
   const [categoryOrder, setCategoryOrder] = useMapPref<string[]>('categoryOrder')
+  // What was changed about a server's own arrangement: the headings of its that were taken away, and the channels put in
+  // an order of one's own. Only here; see lib/categories.ts.
+  const [removedCategories, setRemovedCategories] = useMapPref<string[]>('removedCategories')
+  const [channelOrder, setChannelOrder] = useMapPref<string[]>('channelOrder')
   const [, toggleCollapsed, isCollapsed] = useIdSetPref('collapsedCategories')
   const [, setHidden] = usePref<string[]>('hiddenBuffers', [])
 
@@ -197,6 +209,16 @@ export function BufferList(): JSX.Element {
   /** A Signal account's page: its chat folders are drawn as Telegram's are, and changed only on the phone. */
   const signalPage = activeGroup?.kind === 'account' && accounts.find((a) => a.id === activeGroup.accountId)?.service === 'signal'
   const folderPage = telegramPage || signalPage
+  const pageService = accounts.find((a) => a.id === activeGroup?.accountId)?.service
+  /** Any channel of this page can go anywhere on it, and any heading can be taken away. */
+  const arrangedPage = arrangedHere(activeGroup, pageService)
+  const arranged = useMemo(
+    () =>
+      arrangedPage && activeGroup
+        ? { removed: removedCategories[activeGroup.id] ?? [], channels: channelOrder[activeGroup.id] ?? [] }
+        : undefined,
+    [arrangedPage, activeGroup, removedCategories, channelOrder]
+  )
   /**
    * Whose identity the plaque shows.
    *
@@ -348,17 +370,11 @@ export function BufferList(): JSX.Element {
   const grouped = useMemo(() => {
     if (!activeGroup) return null
     // Telegram's own order stands on its page: a heading dragged here is moved there, and comes back in that order.
-    const list = sections(groupBuffers, myCategories, viewAssignment, folderPage ? [] : (categoryOrder[activeGroup.id] ?? []), guildVoice, activeGroup.id)
-    if (!isPinnedPage && !isDmPage) {
-      for (const s of list) {
-        s.buffers.sort((a, b) => (a.position || 0) - (b.position || 0))
-      }
-    }
-    // A heading with nothing under it is still drawn when it is the user's -
-    // they just made it, and a heading that vanishes until something is put
-    // in it cannot have anything put in it.
-    return list.filter((s) => s.custom || s.buffers.length > 0 || s.voice.length > 0)
-  }, [activeGroup, isPinnedPage, isDmPage, steamPage, telegramPage, groupBuffers, myCategories, viewAssignment, categoryOrder, guildVoice])
+    const list = sections(groupBuffers, myCategories, viewAssignment, folderPage ? [] : (categoryOrder[activeGroup.id] ?? []), guildVoice, activeGroup.id, arranged)
+    // The gathered pages keep the order they were sorted into, and an arranged one is in its own.
+    if (steamPage || folderPage) for (const s of list) s.rows.sort((a, b) => (a.buffer?.position || 0) - (b.buffer?.position || 0))
+    return list
+  }, [activeGroup, steamPage, folderPage, groupBuffers, myCategories, viewAssignment, categoryOrder, guildVoice, arranged])
 
   const isEffectivelyMuted = (buffer: BufferEntry): boolean =>
     isMutedBuffer(buffer, muted, mutedGroups)
@@ -392,13 +408,10 @@ export function BufferList(): JSX.Element {
   }, [store, eventGuild?.accountId, eventGuild?.guildId])
   const openCategoryMenu = (e: React.MouseEvent, section: CategorySection): void => {
     e.preventDefault()
-    // Every heading can be read through; only one you made is yours to rename
-    // or remove - a server's category is theirs, and offering to rename it
-    // would be a lie.
     setCatMenu({ x: e.clientX, y: e.clientY, section })
   }
 
-  const renderRow = (b: BufferEntry, folded = false): JSX.Element => (
+  const renderRow = (b: BufferEntry, filing: RowFiling, folded = false): JSX.Element => (
     <Fragment key={b.id}>
     <BufferRow
       buffer={b}
@@ -464,20 +477,12 @@ export function BufferList(): JSX.Element {
       status={dmStatus(b, presence, buffers)}
       onCall={() => void store.callBuffer(b.id)}
       onHangUp={() => void store.leaveVoice(b.accountId)}
-      onFile={(categoryId) => fileBuffer(b.id, categoryId)}
       poppedOut={popouts.open.includes(b.id)}
       onPopOut={() => store.popOut(b.id)}
       onDock={() => store.dock(b.id)}
       onMarkUnread={() => void store.markUnread(b.id)}
       onTag={(tag, on) => void store.setRoomTag(b.id, tag, on)}
-      // Only where there is somewhere to drop it. A list with no headings of
-      // your own has nothing a channel could be filed under, and a drag that
-      // can only ever be refused is worse than one the row does not offer.
-      draggable={myCategories.length > 0}
-      lifted={dragging?.kind === 'buffer' && dragging.id === b.id}
-      onDragStart={() => beginDrag('buffer', b.id)}
-      onDragEnd={endDrag}
-      filed={folderPage ? !!viewAssignment[b.id] : !!assignment[b.id] && myCategories.some((c) => c.id === assignment[b.id])}
+      filing={filing}
     />
     {/* Who is in a Stoat or Fluxer voice channel, or a Slack conversation's huddle, under it. */}
     {(((b.accountId.startsWith('stoat:') || b.accountId.startsWith('fluxer:')) && b.nameIcon === 'volume_up') || b.accountId.startsWith('slack:')) && (
@@ -496,6 +501,8 @@ export function BufferList(): JSX.Element {
   const draggedRef = useRef<Dragged | null>(null)
   const [dragging, setDragging] = useState<Dragged | null>(null)
   const [overCategory, setOverCategory] = useState('')
+  /** Where the channel being carried would land. */
+  const [landing, setLanding] = useState<ChannelDrop | null>(null)
 
   const beginDrag = (kind: Dragged['kind'], id: string): void => {
     draggedRef.current = { kind, id }
@@ -506,22 +513,99 @@ export function BufferList(): JSX.Element {
     draggedRef.current = null
     setDragging(null)
     setOverCategory('')
+    setLanding(null)
   }
 
   /**
    * Whether a heading would take what is currently being dragged.
    *
-   * A heading always accepts another heading. It only accepts a channel if it
-   * is one somebody made: a service's heading is that server's own grouping,
-   * and moving a channel into a Discord category is a change to the server
-   * rather than to this list. Refusing it here - by declining the drop rather
-   * than accepting and ignoring - is what makes the cursor say so.
+   * A heading always accepts another heading, and on a page that is arranged
+   * here any channel as well: it is this list that changes, not the server.
+   * Elsewhere it takes a channel only if it is one somebody made. Refusing it
+   * here - by declining the drop rather than accepting and ignoring - is what
+   * makes the cursor say so.
    */
   const accepts = (section: CategorySection): boolean => {
     const held = draggedRef.current
     if (!held) return false
-    return held.kind === 'category' ? section.key !== held.id : section.custom
+    return held.kind === 'category' ? section.key !== held.id : !!arranged || section.custom
   }
+
+  /** Where a channel let go of here would land: beside the row under the pointer, or under the heading. */
+  const landingAt = (e: React.DragEvent, section: CategorySection): ChannelDrop => {
+    const row = arranged && e.target instanceof Element ? e.target.closest<HTMLElement>('[data-channel]') : null
+    if (!row) return { section: section.key }
+    const box = row.getBoundingClientRect()
+    return { section: section.key, row: row.dataset.channel, after: e.clientY > box.top + box.height / 2 }
+  }
+
+  const dropChannel = (to: ChannelDrop): void => {
+    const held = draggedRef.current
+    endDrag()
+    if (held?.kind !== 'buffer' || !grouped || !activeGroup) return
+    if (!arranged) return fileBuffer(held.id, to.section)
+    const moved = moveChannel(grouped, held.id, to, arranged.channels)
+    if (!moved) return
+    setAssignment(held.id, moved.place)
+    setChannelOrder(activeGroup.id, moved.channels)
+  }
+
+  /** What a row's menu and the drag of it do: the same for a conversation and a Discord voice channel. */
+  const filingOf = (row: ChannelRow, section: CategorySection): RowFiling => {
+    // Taken from a place, it is no longer in the order given to that place either.
+    const place = (at: string): void => {
+      if (!arranged || !activeGroup) return fileBuffer(row.key, at)
+      setAssignment(row.key, at)
+      if (arranged.channels.includes(row.key)) setChannelOrder(activeGroup.id, arranged.channels.filter((k) => k !== row.key))
+    }
+    return {
+      // Only where there is somewhere to drop it: a drag that can only ever
+      // be refused is worse than one the row does not offer.
+      draggable: !!arranged || myCategories.length > 0,
+      lifted: dragging?.kind === 'buffer' && dragging.id === row.key,
+      onDragStart: () => beginDrag('buffer', row.key),
+      onDragEnd: endDrag,
+      onUnfile: (arranged ? section.name : section.custom) ? () => place(arranged && row.home !== LOOSE_KEY ? LOOSE_KEY : '') : undefined,
+      onPutBack: arranged && section.key !== row.home && row.home !== LOOSE_KEY ? () => place('') : undefined
+    }
+  }
+
+  const removeCategory = (section: CategorySection): void => {
+    if (!activeGroup) return
+    if (!section.custom) {
+      setRemovedCategories(activeGroup.id, [...(removedCategories[activeGroup.id] ?? []), section.key])
+    } else {
+      writeCategories(myCategories.filter((c) => c.id !== section.key))
+      setAssignments(Object.fromEntries(Object.entries(assignment).filter(([, at]) => at !== section.key)))
+    }
+    // What was under it goes where it belongs now, not to where it was among the others here.
+    const held = new Set(section.rows.map((r) => r.key))
+    if (arranged?.channels.some((k) => held.has(k))) setChannelOrder(activeGroup.id, arranged.channels.filter((k) => !held.has(k)))
+  }
+
+  /** Forgets every place on this page. The headings made here stay, with nothing in them. */
+  const resetArrangement = (): void => {
+    if (!activeGroup || !grouped) return
+    const mine = new Set(myCategories.map((c) => c.id))
+    const here = new Set(groupBuffers.map((b) => b.id))
+    setAssignments(
+      Object.fromEntries(
+        Object.entries(assignment).filter(
+          ([key, at]) => !(key.startsWith(`${activeGroup.id}|`) || mine.has(at) || (here.has(key) && (at === LOOSE_KEY || at.startsWith('svc:'))))
+        )
+      )
+    )
+    setChannelOrder(activeGroup.id, [])
+    setRemovedCategories(activeGroup.id, [])
+    setCategoryOrder(activeGroup.id, [])
+  }
+  const rearranged =
+    !!arranged &&
+    (arranged.removed.length > 0 ||
+      arranged.channels.length > 0 ||
+      (categoryOrder[activeGroup!.id]?.length ?? 0) > 0 ||
+      !!grouped?.some((s) => s.rows.some((r) => r.home !== s.key)))
+  const [resetAt, setResetAt] = useState<{ x: number; y: number } | null>(null)
 
   const dropOnCategory = (section: CategorySection): void => {
     const held = draggedRef.current
@@ -536,10 +620,7 @@ export function BufferList(): JSX.Element {
       const order = reorderCategories(grouped, held.id, section.key)
       if (telegramPage) store.reorderTelegramFolders(activeGroup.accountId, folderOrder(order))
       else setCategoryOrder(activeGroup.id, order)
-      return
     }
-    if (!section.custom) return
-    fileBuffer(held.id, section.key)
   }
 
   const hideBuffer = (id: string): void => {
@@ -681,7 +762,23 @@ export function BufferList(): JSX.Element {
                       // A conversation held over a heading that will take it lights the whole
                       // category, so what is about to happen is the heading and its people
                       // being added to - not a line that could be read as "put it above".
-                      className={classes('category', dragging?.kind === 'buffer' && overCategory === section.key && 'drop-into')}
+                      className={classes('category', landing?.section === section.key && landing.row === undefined && 'drop-into')}
+                      // A channel is let go of anywhere in the category: beside a row, it goes there.
+                      onDragOver={(e) => {
+                        if (draggedRef.current?.kind !== 'buffer' || !accepts(section)) return
+                        e.preventDefault()
+                        e.dataTransfer.dropEffect = 'move'
+                        const to = landingAt(e, section)
+                        setLanding((was) => (was && was.section === to.section && was.row === to.row && was.after === to.after ? was : to))
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setLanding((was) => (was?.section === section.key ? null : was))
+                      }}
+                      onDrop={(e) => {
+                        if (draggedRef.current?.kind !== 'buffer' || !accepts(section)) return
+                        e.preventDefault()
+                        dropChannel(landingAt(e, section))
+                      }}
                     >
                       {naming?.id === section.key ? (
                         <CategoryNameField
@@ -738,13 +835,14 @@ export function BufferList(): JSX.Element {
                           onDragOver={(e) => {
                             // Not preventing the default is how a drop is
                             // refused, and it is the refusal the cursor shows.
-                            if (!accepts(section)) return
+                            if (draggedRef.current?.kind !== 'category' || !accepts(section)) return
                             e.preventDefault()
                             e.dataTransfer.dropEffect = 'move'
                             setOverCategory(section.key)
                           }}
                           onDragLeave={() => setOverCategory((k) => (k === section.key ? '' : k))}
                           onDrop={(e) => {
+                            if (draggedRef.current?.kind !== 'category') return
                             e.preventDefault()
                             dropOnCategory(section)
                           }}
@@ -752,16 +850,18 @@ export function BufferList(): JSX.Element {
                           title={
                             section.custom
                               ? 'Your heading — drop channels here, drag to reorder, right-click to rename or remove'
-                              : `${section.name} — drag to reorder, right-click to mark as read`
+                              : arranged
+                                ? `${section.name} — drop channels here, drag to reorder, right-click to remove`
+                                : `${section.name} — drag to reorder, right-click to mark as read`
                           }
                         >
                           <Icon name="expand_more" size={14} className={classes('fold-chevron', folded && 'folded')} />
                           <span className="ellipsis">{section.name}</span>
-                          {folded && section.buffers.length + section.voice.length > 0 && (() => {
+                          {folded && section.rows.length > 0 && (() => {
                             // What is waiting in what is folded away, which is
                             // the thing worth knowing about a closed heading;
                             // how many channels it has is the fallback.
-                            const waiting = section.buffers.filter((b) => waitingCount(b, isEffectivelyMuted(b)) > 0)
+                            const waiting = section.rows.flatMap((r) => r.buffer ?? []).filter((b) => waitingCount(b, isEffectivelyMuted(b)) > 0)
                             const unread = waiting.reduce((n, b) => n + waitingCount(b, isEffectivelyMuted(b)), 0)
                             return unread > 0 ? (
                               <span
@@ -771,7 +871,7 @@ export function BufferList(): JSX.Element {
                                 {unread > 99 ? '99+' : unread}
                               </span>
                             ) : (
-                              <span className="muted category-count">{section.buffers.length + section.voice.length}</span>
+                              <span className="muted category-count">{section.rows.length}</span>
                             )
                           })()}
                         </button>
@@ -783,42 +883,41 @@ export function BufferList(): JSX.Element {
                           to do nothing - and the ones with something waiting,
                           or folding a category would hide exactly what the
                           list is for. */}
-                      {section.buffers
+                      {section.rows
                         .filter(
-                          (b) =>
+                          ({ buffer: b }) =>
                             !folded ||
+                            // A Discord voice channel answers for itself.
+                            !b ||
                             b.id === activeBufferId ||
                             // A Stoat or Fluxer voice channel with people in it, as a Discord one stays.
                             (b.nameIcon === 'volume_up' && (stoatVoice[b.id]?.length ?? 0) > 0) ||
                             (b.unread > 0 && (!isEffectivelyMuted(b) || b.highlight))
                         )
-                        .map((b) => renderRow(b, folded))}
-                      {section.voice.map((v) => {
-                        const id = voiceKey(activeGroup.id, v)
-                        return (
-                          <VoiceChannelRow
-                            key={v.id}
-                            channel={v}
-                            folded={folded && !!section.name}
-                            // Filed as a conversation is: the same drag, onto the same headings.
-                            filing={{
-                              draggable: myCategories.length > 0,
-                              lifted: dragging?.kind === 'buffer' && dragging.id === id,
-                              filed: section.custom,
-                              onDragStart: () => beginDrag('buffer', id),
-                              onDragEnd: endDrag,
-                              onUnfile: () => fileBuffer(id, '')
-                            }}
-                          />
-                        )
-                      })}
-                      {section.custom && section.buffers.length + section.voice.length === 0 && !folded && (
+                        .map((row) => {
+                          const filing = filingOf(row, section)
+                          const beside = landing?.row === row.key && !filing.lifted
+                          return (
+                            <div
+                              key={row.key}
+                              data-channel={row.key}
+                              className={classes('channel-slot', beside && (landing.after ? 'drop-after' : 'drop-before'))}
+                            >
+                              {row.buffer ? (
+                                renderRow(row.buffer, filing, folded)
+                              ) : (
+                                <VoiceChannelRow channel={row.voice} folded={folded && !!section.name} filing={filing} />
+                              )}
+                            </div>
+                          )
+                        })}
+                      {section.name && section.rows.length === 0 && !folded && (
                         <div className="category-empty small muted">Drag a channel onto this heading</div>
                       )}
                     </div>
                   )
                 })
-              : groupBuffers.map((b) => renderRow(b))}
+              : null}
             </GuildVoice>
 
             <SteamVoiceRooms group={activeGroup} />
@@ -879,9 +978,29 @@ export function BufferList(): JSX.Element {
                 // is not one anybody meant to keep.
                 setNaming({ id, name: 'New category' })
               }
-            }] : [])
+            }] : []),
+            ...(arranged && activeGroup && arranged.removed.length > 0
+              ? [{ label: 'Bring Back Removed Categories', icon: 'restore', onClick: () => setRemovedCategories(activeGroup.id, []) }]
+              : []),
+            ...(rearranged
+              ? [{ label: `Use ${serviceLabel(pageService ?? '')}'s Arrangement…`, icon: 'sync', onClick: () => setResetAt({ x: groupMenu.x, y: groupMenu.y }) }]
+              : [])
           ]}
           onClose={closeGroupMenu}
+        />
+      )}
+
+      {/* Asked where it was chosen: there is no getting the places back. */}
+      {resetAt && activeGroup && (
+        <ContextMenu
+          x={resetAt.x}
+          y={resetAt.y}
+          entries={[
+            { heading: 'Undo everything moved or removed here?' },
+            { label: `Use ${serviceLabel(pageService ?? '')}'s Arrangement`, icon: 'sync', danger: true, onClick: resetArrangement },
+            { label: 'Keep Mine', icon: 'close', onClick: () => setResetAt(null) }
+          ]}
+          onClose={() => setResetAt(null)}
         />
       )}
 
@@ -893,18 +1012,23 @@ export function BufferList(): JSX.Element {
             {
               label: 'Mark as read',
               icon: 'mark_chat_read',
-              disabled: !catMenu.section.buffers.some((b) => b.unread > 0 || b.highlight),
-              onClick: () => void store.markBuffersRead(catMenu.section.buffers.map((b) => b.id))
+              disabled: !catMenu.section.rows.some((r) => r.buffer && (r.buffer.unread > 0 || r.buffer.highlight)),
+              onClick: () => void store.markBuffersRead(catMenu.section.rows.flatMap((r) => r.buffer?.id ?? []))
             },
-            ...(catMenu.section.custom
+            // Any heading can be taken away here; only one you made is yours to
+            // rename.
+            ...(catMenu.section.custom || arranged
               ? ([
                   { separator: true },
-                  {
-                    label: 'Rename',
-                    icon: 'edit',
-                    onClick: () =>
-                      setNaming({ id: catMenu.section.key, name: catMenu.section.name ?? '' })
-                  },
+                  ...(catMenu.section.custom
+                    ? [
+                        {
+                          label: 'Rename',
+                          icon: 'edit',
+                          onClick: () => setNaming({ id: catMenu.section.key, name: catMenu.section.name ?? '' })
+                        }
+                      ]
+                    : []),
                   {
                     label: 'Remove',
                     icon: 'delete',
@@ -921,7 +1045,7 @@ export function BufferList(): JSX.Element {
                       if (steamPage && activeGroup && group) store.deleteSteamFolder(activeGroup.accountId, group.groupId)
                       else if (telegramPage && activeGroup && isPendingCategory(catMenu.section.key)) setPendingFolders((list) => list.filter((p) => p.id !== catMenu.section.key))
                       else if (telegramPage && activeGroup && folder) store.deleteTelegramFolder(activeGroup.accountId, folder.folderId)
-                      else writeCategories(myCategories.filter((c) => c.id !== catMenu.section.key))
+                      else removeCategory(catMenu.section)
                     }
                   }
                 ] as MenuEntry[])
@@ -1088,8 +1212,6 @@ interface BufferRowProps {
   onClose: () => void
   onCall: () => void
   onHangUp: () => void
-  /** Headings this list offers, so a channel can be filed under one. */
-  onFile: (categoryId: string) => void
   /** A call is already up in this conversation. */
   inCall: boolean
   /** This conversation has a window of its own. */
@@ -1099,13 +1221,7 @@ interface BufferRowProps {
   /** Matrix only: leave it unread on purpose. */
   onMarkUnread?: () => void
   onTag?: (tag: 'favourite' | 'lowPriority', on: boolean) => void
-  draggable: boolean
-  /** Being carried right now. */
-  lifted: boolean
-  /** Filed under one of your own headings, so there is something to undo. */
-  filed: boolean
-  onDragStart: () => void
-  onDragEnd: () => void
+  filing: RowFiling
   /** The other person's presence, for a direct message. */
   status?: string
 }
@@ -1136,17 +1252,12 @@ function BufferRow({
   onHangUp,
   inCall,
   status,
-  onFile,
   poppedOut,
   onPopOut,
   onDock,
   onMarkUnread,
   onTag,
-  draggable,
-  lifted,
-  filed,
-  onDragStart,
-  onDragEnd
+  filing
 }: BufferRowProps): JSX.Element {
   const { menu, open, close } = useContextMenu()
   const store = useStore()
@@ -1228,7 +1339,8 @@ function BufferRow({
     buffer,
     account,
     pinned,
-    filed,
+    onUnfile: filing.onUnfile,
+    onPutBack: filing.onPutBack,
     inCall,
     poppedOut,
     canCall,
@@ -1252,7 +1364,6 @@ function BufferRow({
     onClose,
     onCall,
     onHangUp,
-    onFile,
     onPopOut,
     onDock,
     onMarkRead: () => void store.markBuffersRead([buffer.id]),
@@ -1275,20 +1386,20 @@ function BufferRow({
           // at the edge. Not for a muted room, which asked not to be told.
           ((buffer.unread > 0 && (!muted || buffer.highlight)) || (buffer.markedUnread && !muted)) && 'unread',
           muted && 'muted-row',
-          lifted && 'lifted',
+          filing.lifted && 'lifted',
           link && 'unlinked'
         )}
         onClick={onSelect}
         onContextMenu={open}
-        draggable={draggable}
+        draggable={filing.draggable}
         onDragStart={(e) => {
           // Chromium abandons a drag whose dataTransfer was never written to.
           e.dataTransfer.setData('text/plain', buffer.id)
           e.dataTransfer.effectAllowed = 'move'
-          onDragStart()
+          filing.onDragStart()
         }}
-        onDragEnd={onDragEnd}
-        title={link ? `${buffer.name} — ${link.detail}` : draggable ? `${buffer.name} — drag onto a heading to file it` : doing ? `${buffer.name} — ${doing}` : buffer.name}
+        onDragEnd={filing.onDragEnd}
+        title={link ? `${buffer.name} — ${link.detail}` : filing.draggable ? `${buffer.name} — drag to move it` : doing ? `${buffer.name} — ${doing}` : buffer.name}
       >
         {/* What kind of conversation it is, ahead of its picture: a horn for a broadcast channel, a robot for a bot. */}
         {buffer.nameIcon && <Icon name={buffer.nameIcon} size={15} className="buffer-kind-icon" />}

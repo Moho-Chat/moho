@@ -14,7 +14,8 @@ import { dmStatus } from './BufferList'
 import { activityLabel, dmActivity } from '../lib/activity'
 import { bufferDisplayName, classes } from '../lib/util'
 import { useChat, useStore } from '../state/hooks'
-import { useIdSetPref, useMapPref, usePref } from '../state/hooks'
+import { useIdSetPref, usePref } from '../state/hooks'
+import { useFiling } from '../state/useFiling'
 import type { BufferEntry } from '../state/store'
 
 /**
@@ -53,7 +54,7 @@ export function ConversationMenu({ buffer }: { buffer: BufferEntry }): JSX.Eleme
   const sneedchatGroup = useChat((s) => s.sneedchatPowers[buffer.id])
   const [, togglePin, isPinned] = useIdSetPref('pinnedBuffers')
   const [hidden, setHidden] = usePref<string[]>('hiddenBuffers', [])
-  const [assignment, setAssignment] = useMapPref<string>('channelCategory')
+  const filing = useFiling(buffer)
 
   const { menu, open, close } = useContextMenu()
   const [exporting, setExporting] = useState(false)
@@ -77,7 +78,6 @@ export function ConversationMenu({ buffer }: { buffer: BufferEntry }): JSX.Eleme
       buffer,
       account,
       pinned: isPinned(buffer.id),
-      filed: !!assignment[buffer.id],
       inCall: voiceSessions.some((s) => s.bufferId === buffer.id),
       poppedOut: popouts.open.includes(buffer.id),
       canCall: (account?.service === 'discord' || account?.service === 'steam' || account?.service === 'stoat' || account?.service === 'fluxer' || account?.service === 'googlechat' || (account?.service === 'slack' && slackCalls) || (account?.service === 'mattermost' && mattermostCalls)) && buffer.kind === 'dm',
@@ -121,7 +121,7 @@ export function ConversationMenu({ buffer }: { buffer: BufferEntry }): JSX.Eleme
       onClose: () => void store.closeBuffer(buffer.id),
       onCall: () => void store.callBuffer(buffer.id),
       onHangUp: () => void store.leaveVoice(buffer.accountId),
-      onFile: (categoryId) => setAssignment(buffer.id, categoryId),
+      ...filing,
       onPopOut: () => store.popOut(buffer.id),
       onDock: () => store.dock(buffer.id),
       onMarkRead: () => void store.markBuffersRead([buffer.id]),
