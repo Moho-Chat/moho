@@ -93,6 +93,10 @@ try {
   const own = ['-: welcome (Lobby)', 'workshop: general sprites (Bench) (Quiet corner)', 'releases: showcase']
   assert.deepEqual(await outline(), own)
 
+  // No gap between two rows: let go anywhere below a heading, a channel lands beside one.
+  const gaps = await ev(`[...document.querySelectorAll('.bufferlist .category')].flatMap((c) => { const r = [...c.querySelectorAll('.channel-slot')].map((e) => e.getBoundingClientRect()); return r.slice(1).map((b, i) => b.top - r[i].bottom) })`)
+  assert.ok(gaps.length > 0 && gaps.every((g) => Math.abs(g) < 0.5), `gaps between rows: ${gaps}`)
+
   // Channels go under the server's own headings, beside any row, with none of one's own made.
   await drag('sprites', 'showcase', { edge: 'before', during: 'arrange-1-between.png' })
   await drag('Bench', 'releases', { during: 'arrange-2-heading.png' })

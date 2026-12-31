@@ -6651,6 +6651,8 @@ video.lightbox-media {
    a Windows contrast theme draws in its own colour, where a shadow is dropped. */
 .channel-slot {
   position: relative;
+  /* Holds the rows' margins, so there is no gap between two of them to let go over. */
+  display: flow-root;
 }
 
 .channel-slot.drop-before::after,
