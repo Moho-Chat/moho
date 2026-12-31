@@ -17,6 +17,13 @@ Each section has two parts:
   that made it, including dependency updates
   (`node scripts/changelog-deps.mjs <previous tag>` lists those).
 
+## [1.7.4]
+
+### Fixes, patches and changes
+
+- A server's channel list can be arranged as you like. Any channel, text or voice, can be dragged under any category and to any place in it, any category can be removed, Discord's own included, and "Use Discord's Arrangement" puts everything back. Discord's layout is only where the list starts, and nothing is changed on the server (#375) ([moho `443663f`](https://github.com/Moho-Chat/moho/commit/443663f), [moho `c01b00b`](https://github.com/Moho-Chat/moho/commit/c01b00b), [moho `f659cdc`](https://github.com/Moho-Chat/moho/commit/f659cdc))
+- Sneedchat: rooms and side rooms are up a second or two after signing in ([moho `09a4143`](https://github.com/Moho-Chat/moho/commit/09a4143), [nobilis `db6c123`](https://github.com/Moho-Chat/nobilis/commit/db6c123))
+
 ## [1.7.3]
 
 ### Fixes, patches and changes
