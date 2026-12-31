@@ -8,7 +8,6 @@ function entries(over: Record<string, unknown>, buffer: Record<string, unknown> 
     buffer: { id: 'b', accountId: 'matrix:@me:x', name: '!r:x', kind: 'channel', ...buffer },
     account: { id: 'matrix:@me:x', service: 'matrix' },
     pinned: false,
-    filed: false,
     inCall: false,
     poppedOut: false,
     canCall: false,
@@ -21,7 +20,6 @@ function entries(over: Record<string, unknown>, buffer: Record<string, unknown> 
     onClose: noop,
     onCall: noop,
     onHangUp: noop,
-    onFile: noop,
     onPopOut: noop,
     onDock: noop,
     ...over

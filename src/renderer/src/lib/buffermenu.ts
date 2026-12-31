@@ -21,7 +21,6 @@ export interface BufferMenuInput {
   buffer: BufferEntry
   account?: Account
   pinned: boolean
-  filed: boolean
   inCall: boolean
   poppedOut: boolean
   canCall: boolean
@@ -59,7 +58,10 @@ export interface BufferMenuInput {
   onClose: () => void
   onCall: () => void
   onHangUp: () => void
-  onFile: (categoryId: string) => void
+  /** Takes it out of the heading it is under; absent when it is under none. */
+  onUnfile?: () => void
+  /** Puts it back where its service has it; absent when it is there, or when that is what taking it out does. */
+  onPutBack?: () => void
   onPopOut: () => void
   onDock: () => void
   /**
@@ -144,11 +146,27 @@ export function leaveLabel(buffer: BufferEntry, service?: string): string {
   return 'Close'
 }
 
+/** What a menu offers about the heading a channel is under: a conversation's, and a Discord voice channel's. */
+export function filingEntries({
+  service,
+  onUnfile,
+  onPutBack
+}: Pick<BufferMenuInput, 'onUnfile' | 'onPutBack'> & { service?: string }): MenuEntry[] {
+  if (!onUnfile && !onPutBack) return []
+  return [
+    { separator: true },
+    ...(onUnfile ? ([{ label: 'Remove from category', icon: 'folder_off', onClick: onUnfile }] as MenuEntry[]) : []),
+    ...(onPutBack
+      ? ([{ label: `Put back where ${service ? serviceLabel(service) : 'the server'} has it`, icon: 'undo', onClick: onPutBack }] as MenuEntry[])
+      : []),
+    { separator: true }
+  ]
+}
+
 export function bufferMenuEntries({
   buffer,
   account,
   pinned,
-  filed,
   inCall,
   poppedOut,
   canCall,
@@ -173,7 +191,8 @@ export function bufferMenuEntries({
   onClose,
   onCall,
   onHangUp,
-  onFile,
+  onUnfile,
+  onPutBack,
   onPopOut,
   onDock,
   onMarkRead,
@@ -311,21 +330,14 @@ export function bufferMenuEntries({
     { separator: true },
     ...notifyEntries(buffer, account?.service, notifyLevels, onSetNotify),
     { separator: true },
-    // Filing is a drag onto the heading now, not an entry per heading. That
-    // list grew with the number of headings and had no ceiling - on a server
-    // with twenty categories the menu was taller than the screen, which made
-    // every other entry on it unreachable.
+    // Filing is a drag, not an entry per heading. That list grew with the
+    // number of headings and had no ceiling - on a server with twenty
+    // categories the menu was taller than the screen, which made every other
+    // entry on it unreachable.
     //
-    // Taking a channel back out has no gesture, since the channels under no
-    // heading are drawn without one to drop onto - so it stays here, as the
-    // one entry it always was, and only where there is something to undo.
-    ...(filed
-      ? ([
-          { separator: true },
-          { label: 'Remove from category', icon: 'folder_off', onClick: () => onFile('') },
-          { separator: true }
-        ] as MenuEntry[])
-      : []),
+    // Taking a channel out has no gesture while no other is under no heading,
+    // since that part of the list is not drawn then - so it is here too.
+    ...filingEntries({ service: account?.service, onUnfile, onPutBack }),
     ...(onSteamFriend
       ? ([
           { separator: true },

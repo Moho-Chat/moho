@@ -6642,8 +6642,35 @@ video.lightbox-media {
 /* A channel being carried. Faded like the heading, and for the same reason:
    the row stays in place so the list does not reflow under the cursor and
    move the heading being aimed at. */
-.buffer-row.lifted {
+.buffer-row.lifted,
+.voice-channel.lifted {
   opacity: 0.4;
+}
+
+/* Where a carried channel would land: a line between two rows. A border, which
+   a Windows contrast theme draws in its own colour, where a shadow is dropped. */
+.channel-slot {
+  position: relative;
+  /* Holds the rows' margins, so there is no gap between two of them to let go over. */
+  display: flow-root;
+}
+
+.channel-slot.drop-before::after,
+.channel-slot.drop-after::after {
+  content: '';
+  position: absolute;
+  left: var(--spacing-xs);
+  right: var(--spacing-xs);
+  border-top: 2px solid var(--primary);
+  pointer-events: none;
+}
+
+.channel-slot.drop-before::after {
+  top: -1px;
+}
+
+.channel-slot.drop-after::after {
+  bottom: -1px;
 }
 
 .category-count {
@@ -16301,6 +16328,17 @@ select.text-field {
    black on a white one) rather than its highlight. Keep this last in the
    file. */
 @media (forced-colors: active) {
+  /* Where something being dragged in the channel list would go: a tint and a
+     shadow are both dropped here, so it is an edge. */
+  .category.drop-into {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+  }
+
+  .category-head.drop-target {
+    border-top: 2px solid CanvasText;
+  }
+
   /* Switched on, or the one chosen. The descendants are named because an
      element that opts out passes that on, and their theme colours would
      otherwise come through on the highlight. */

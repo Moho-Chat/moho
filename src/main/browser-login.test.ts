@@ -7,7 +7,10 @@ const electron = vi.hoisted(() => {
   const windows: Array<{ url: string; contents: unknown; destroyed: boolean; close?: () => void }> = []
   // What a window's first load is refused with.
   const load: { code?: string } = {}
-  return { sessions, windows, load }
+  // What the window's page answers when its frame is asked, and what its cookie jar holds.
+  const page: { ask: (script: string) => unknown; cookies: Array<{ name: string; value: string }> } = { ask: () => null, cookies: [] }
+  const listeners = new Map<string, () => void>()
+  return { sessions, windows, load, page, listeners }
 })
 const tunnel = vi.hoisted(() => ({ routeSession: vi.fn(async () => undefined), pinRouted: vi.fn() }))
 
@@ -15,9 +18,10 @@ vi.mock('./tunnel', () => tunnel)
 vi.mock('electron', () => {
   class BrowserWindow {
     webContents = {
-      on: () => undefined,
+      on: (event: string, run: () => void) => void electron.listeners.set(event, run),
       getURL: () => '',
       executeJavaScript: async () => null,
+      mainFrame: { executeJavaScript: async (script: string) => electron.page.ask(script) },
       setWindowOpenHandler: () => undefined
     }
     constructor() {
@@ -50,7 +54,7 @@ vi.mock('electron', () => {
           setProxy: vi.fn(async () => undefined),
           closeAllConnections: vi.fn(async () => undefined),
           clearStorageData: async () => undefined,
-          cookies: { on: () => undefined, get: async () => [], removeAllListeners: () => undefined },
+          cookies: { on: () => undefined, get: async () => electron.page.cookies, removeAllListeners: () => undefined },
           webRequest: { onBeforeSendHeaders: () => undefined, onBeforeRequest: () => undefined }
         }
         electron.sessions.push(ses)
@@ -201,5 +205,38 @@ describe("a sign-in page that moves on before it has loaded", () => {
     electron.load.code = 'ERR_NAME_NOT_RESOLVED'
     expect(await browserLogin('sneedchat', { flow: sneedchatFlow(false) })).toEqual({ ok: false, error: "Could not open Kiwi Farms's sign-in page: stop here" })
     expect(electron.windows[0].destroyed).toBe(true)
+  })
+})
+
+describe("taking Kiwi Farms' session from its window", () => {
+  it('happens once the signed-in page is parsed, not once it has finished loading', async () => {
+    electron.load.code = 'ERR_ABORTED'
+    electron.page.cookies = [
+      { name: 'xf_user', value: '1' },
+      { name: 'xf_session', value: 's' }
+    ]
+    let signedIn = false
+    electron.page.ask = (script) => (script.includes('data-logged-in') ? signedIn : script.includes('data-csrf') ? '1,abc' : 'Somebody')
+    const outcome = browserLogin('sneedchat')
+    let settled = false
+    void outcome.then(() => (settled = true))
+    await new Promise((r) => setTimeout(r, 0))
+    // The sign-in page itself: nobody is in yet.
+    electron.listeners.get('dom-ready')?.()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(settled).toBe(false)
+    // The front page after signing in. `did-finish-load` never comes here.
+    signedIn = true
+    electron.listeners.get('dom-ready')?.()
+    expect(await outcome).toEqual({ ok: true, value: 'xf_user=1; xf_session=s', extra: { username: 'Somebody', formToken: '1,abc' } })
+    delete electron.load.code
+    electron.page.cookies = []
+    electron.page.ask = () => null
+  })
+
+  it('has the daemon get ready meanwhile', () => {
+    expect(sneedchatFlow(false).prepare).toBe('prepareSneedChat')
+    expect(sneedchatFlow(true).prepare).toBe('prepareSneedChat')
+    expect(LOGIN_FLOWS.discord.prepare).toBeUndefined()
   })
 })

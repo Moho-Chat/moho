@@ -22,6 +22,8 @@
  *   wsOpen     url, protocols, page, cookies -> a socket id, then
  *              open / message / close events for it. The socket is opened
  *              from a hidden page on `page`, so it carries that origin.
+ *   wsPrepare  page -> nothing. Loads that hidden page ahead of the wsOpen
+ *              that will want it, which then only has to open its socket.
  *   wsSend, wsClose
  *
  * Every instruction may name a proxy (`socks5://host:port`), for an account
@@ -153,17 +155,24 @@ async function requestSession(proxy: string | null | undefined): Promise<Session
 async function cookieSession(url: string, cookies: Cookie[], proxy: string | null | undefined): Promise<Session> {
   const ses = await withProxy(session.fromPartition(`page:${++partitions}`), proxy)
   ses.setUserAgent(UA)
+  await seed(ses, url, cookies)
+  return ses
+}
+
+/** Puts the caller's cookies in a throwaway session, for `url`'s site. */
+async function seed(ses: Session, url: string, cookies: Cookie[]): Promise<void> {
   const origin = new URL(url).origin
   const seeded = new Map<string, string>()
-  for (const c of cookies) {
-    const at = origin + (c.path || '/')
-    await ses.cookies
-      .set({ url: at, name: c.name, value: c.value, path: c.path || '/', secure: origin.startsWith('https:'), httpOnly: c.httpOnly ?? true })
-      .then(() => seeded.set(c.name, at))
-      .catch(() => {})
-  }
+  await Promise.all(
+    cookies.map((c) => {
+      const at = origin + (c.path || '/')
+      return ses.cookies
+        .set({ url: at, name: c.name, value: c.value, path: c.path || '/', secure: origin.startsWith('https:'), httpOnly: c.httpOnly ?? true })
+        .then(() => seeded.set(c.name, at))
+        .catch(() => {})
+    })
+  )
   giveWayToSite(ses, seeded)
-  return ses
 }
 
 /**
@@ -275,11 +284,29 @@ function request(msg: Msg): Promise<Msg> {
   )
 }
 
-/** Whether the page in `win` is a gate's challenge rather than the site. */
+/**
+ * Whether the page in `win` is a gate's challenge rather than the site.
+ *
+ * Asked of the frame, not of `webContents`: that one holds the question back
+ * until the page has stopped loading, which for a forum's front page is every
+ * avatar on it. The challenge is in the page's own HTML, so a parsed document
+ * is enough to tell.
+ */
 async function gated(win: BrowserWindow): Promise<boolean> {
-  return win.webContents
-    .executeJavaScript(`document.readyState !== 'complete' || !!document.getElementById('ttrs')`)
-    .catch(() => true)
+  try {
+    return (await win.webContents.mainFrame.executeJavaScript(`document.readyState === 'loading' || !!document.getElementById('ttrs')`)) as boolean
+  } catch {
+    // Between two documents.
+    return true
+  }
+}
+
+/** Resolves once the window's first document is parsed, or its load has failed. */
+function firstDocument(win: BrowserWindow, url: string): Promise<void> {
+  return new Promise((resolve) => {
+    win.webContents.once('dom-ready', () => resolve())
+    win.loadURL(url).then(resolve, () => resolve())
+  })
 }
 
 async function clearGate(msg: Msg): Promise<Msg> {
@@ -287,11 +314,11 @@ async function clearGate(msg: Msg): Promise<Msg> {
   const win = new BrowserWindow({ show: false, webPreferences: { session: ses, sandbox: true, contextIsolation: true, offscreen: true } })
   const started = Date.now()
   try {
-    await win.loadURL(msg.url).catch(() => {})
+    await firstDocument(win, msg.url)
     const deadline = started + (msg.timeoutMs || 90_000)
     while (await gated(win)) {
       if (Date.now() > deadline) return { ok: false, error: 'the gate did not let the page through in time' }
-      await new Promise((r) => setTimeout(r, 750))
+      await new Promise((r) => setTimeout(r, 150))
     }
     const cookies = (await ses.cookies.get({ url: msg.url })).map((c) => ({ name: c.name, value: c.value, path: c.path, domain: c.domain, httpOnly: c.httpOnly }))
     return { ok: true, cookies, seconds: (Date.now() - started) / 1000 }
@@ -305,14 +332,82 @@ type Socket = { win: BrowserWindow; ses: Session }
 const sockets = new Map<number, Socket>()
 let socketIds = 0
 
-async function wsOpen(msg: Msg): Promise<Msg> {
-  const id = ++socketIds
-  const page: string = msg.page
-  const ses = await cookieSession(page, msg.cookies || [], msg.proxy)
-  const win = new BrowserWindow({
+function socketWindow(ses: Session): BrowserWindow {
+  return new BrowserWindow({
     show: false,
     webPreferences: { session: ses, sandbox: true, contextIsolation: true, offscreen: true, preload: path.join(__dirname, '../preload/webhelper.js') }
   })
+}
+
+/** Socket pages loaded ahead of time, one per page and route, each good for one socket. `ready` is false where the load failed. */
+const spares = new Map<string, Socket & { ready: Promise<boolean>; expiry: ReturnType<typeof setTimeout> }>()
+/** Longer than the daemon goes between asking for one while a sign-in window is open, and no longer than it is of use. */
+const SPARE_MS = 5 * 60_000
+const spareKey = (page: string, proxy: string | null | undefined): string => `${proxy ?? 'direct'} ${page}`
+
+function dropSpare(key: string): void {
+  const spare = spares.get(key)
+  if (!spare) return
+  spares.delete(key)
+  clearTimeout(spare.expiry)
+  if (!spare.win.isDestroyed()) spare.win.destroy()
+  void forget(spare.ses)
+}
+
+/**
+ * Loads a socket's page before the socket is wanted.
+ *
+ * Making a hidden page costs a renderer and a connection of its own, about a
+ * second on Windows, and all of it can be done while a person is still signing
+ * in or the chat is still being asked for its session. It holds no cookies:
+ * those go in when a socket takes it.
+ */
+async function wsPrepare(msg: Msg): Promise<Msg> {
+  const page: string = msg.page
+  const key = spareKey(page, msg.proxy)
+  const there = spares.get(key)
+  if (there && !there.win.isDestroyed()) {
+    clearTimeout(there.expiry)
+    there.expiry = setTimeout(() => dropSpare(key), SPARE_MS)
+    return { ok: await there.ready }
+  }
+  const ses = session.fromPartition(`page:${++partitions}`)
+  const win = socketWindow(ses)
+  const ready = withProxy(ses, msg.proxy)
+    .then(() => {
+      ses.setUserAgent(UA)
+      return win.loadURL(page)
+    })
+    .then(
+      () => true,
+      () => false
+    )
+  spares.set(key, { win, ses, ready, expiry: setTimeout(() => dropSpare(key), SPARE_MS) })
+  return { ok: await ready }
+}
+
+/** The page waiting for a socket on `page`, given `cookies` - or none, where there is none that will do. */
+async function takeSpare(page: string, cookies: Cookie[], proxy: string | null | undefined): Promise<Socket | null> {
+  const key = spareKey(page, proxy)
+  const spare = spares.get(key)
+  if (!spare) return null
+  spares.delete(key)
+  clearTimeout(spare.expiry)
+  if ((await spare.ready) && !spare.win.isDestroyed() && !(await gated(spare.win))) {
+    await seed(spare.ses, page, cookies)
+    return { win: spare.win, ses: spare.ses }
+  }
+  if (!spare.win.isDestroyed()) spare.win.destroy()
+  void forget(spare.ses)
+  return null
+}
+
+async function wsOpen(msg: Msg): Promise<Msg> {
+  const id = ++socketIds
+  const page: string = msg.page
+  const spare = await takeSpare(page, msg.cookies || [], msg.proxy)
+  const ses = spare?.ses ?? (await cookieSession(page, msg.cookies || [], msg.proxy))
+  const win = spare?.win ?? socketWindow(ses)
   sockets.set(id, { win, ses })
   win.webContents.ipc.on('ws-event', (_e, sid: number, event: string, a: unknown, b: unknown) => {
     if (event === 'open') out({ ws: sid, event, protocol: a })
@@ -327,7 +422,7 @@ async function wsOpen(msg: Msg): Promise<Msg> {
     close(id)
   })
   try {
-    await win.loadURL(page)
+    if (!spare) await win.loadURL(page)
   } catch (e) {
     // ERR_ABORTED is a page that moved on before it had loaded, as a gate's does: `gated` below says what it moved to.
     if ((e as { code?: string }).code !== 'ERR_ABORTED') {
@@ -335,7 +430,7 @@ async function wsOpen(msg: Msg): Promise<Msg> {
       return { ok: false, error: `opening ${page}: ${(e as Error).message}` }
     }
   }
-  if (await gated(win)) {
+  if (!spare && (await gated(win))) {
     close(id)
     return { ok: false, error: 'gated' }
   }
@@ -368,6 +463,7 @@ async function handle(msg: Msg): Promise<void> {
     if (msg.op === 'request') answer = await request(msg)
     else if (msg.op === 'clearGate') answer = await clearGate(msg)
     else if (msg.op === 'wsOpen') answer = await wsOpen(msg)
+    else if (msg.op === 'wsPrepare') answer = await wsPrepare(msg)
     else answer = { ok: false, error: `unknown op ${msg.op}` }
   } catch (e) {
     answer = { ok: false, error: (e as Error).message }

@@ -78,14 +78,21 @@ export interface LoginFlow {
    */
   finish: { method: string; param: string }
   /**
-   * One more thing to read off the signed-in page, if the flow needs it.
+   * A daemon call made while the window is open, for work that can be out of
+   * the way by the time the person has signed in. Told only how the account
+   * will connect; a failure is of no consequence, as `finish` does it all.
+   */
+  prepare?: string
+  /**
+   * What else to read off the signed-in page, if the flow needs anything.
    *
    * Not a credential and not what the sign-in is for - it exists because an
    * account has to be called something, and the page somebody has just signed
-   * into is the only place that knows what. Sent alongside the credential as
-   * a second parameter; a page that does not answer simply sends nothing.
+   * into is the only place that knows what. Each is sent alongside the
+   * credential as a parameter of its own; a page that does not answer simply
+   * sends nothing.
    */
-  alsoRead?: { param: string; script: string }
+  alsoRead?: { param: string; script: string }[]
 }
 
 /**
@@ -161,16 +168,24 @@ export function sneedchatFlow(onion: boolean): LoginFlow {
       signedIn: "document.documentElement.getAttribute('data-logged-in') === 'true'"
     },
     finish: { method: 'setSneedChatCookies', param: 'cookies' },
+    prepare: 'prepareSneedChat',
     // Who just signed in, as the forum's own navigation writes it. Wanted
     // because moho decides what counts as a mention of you by name, and
     // because an account has to be called something - with the login form
     // gone there is nowhere else left to ask. Best-effort: a page that does
     // not answer leaves an already-added account's name alone.
-    alsoRead: {
-      param: 'username',
-      script:
-        "(document.querySelector('.p-navgroup-user-linkText') || document.querySelector('.p-navgroup-link--user .p-navgroup-linkText'))?.textContent?.trim() || null"
-    }
+    //
+    // And the form token the forum puts on every page it renders, which goes
+    // with these cookies: with it the daemon can ask for the chat straight
+    // away, where otherwise it reads a page first to get one.
+    alsoRead: [
+      {
+        param: 'username',
+        script:
+          "(document.querySelector('.p-navgroup-user-linkText') || document.querySelector('.p-navgroup-link--user .p-navgroup-linkText'))?.textContent?.trim() || null"
+      },
+      { param: 'formToken', script: "document.documentElement.getAttribute('data-csrf')" }
+    ]
   }
 }
 
@@ -236,7 +251,7 @@ export interface LoginOutcome {
   /** Present only on success. A credential: never log it, never persist it. */
   value?: string
   /** Whatever `alsoRead` found, if the flow asked for anything and it did. */
-  extra?: { param: string; value: string }
+  extra?: Record<string, string>
   /** Why it did not succeed, for showing to a person. */
   error?: string
 }
@@ -392,13 +407,14 @@ export async function browserLogin(
         finish({ ok: true, value })
         return
       }
-      void win.webContents
-        .executeJavaScript(also.script, true)
-        .then((read: unknown) => {
-          const text = typeof read === 'string' ? read.trim() : ''
-          finish({ ok: true, value, ...(text ? { extra: { param: also.param, value: text } } : {}) })
+      void Promise.all(also.map((a) => askPage(win, a.script).catch(() => null))).then((read) => {
+        const extra: Record<string, string> = {}
+        read.forEach((r, i) => {
+          const text = typeof r === 'string' ? r.trim() : ''
+          if (text) extra[also[i].param] = text
         })
-        .catch(() => finish({ ok: true, value }))
+        finish({ ok: true, value, ...(Object.keys(extra).length ? { extra } : {}) })
+      })
     })
 
     // Closing the window is a decision, not a failure - reported so the caller
@@ -411,16 +427,29 @@ export async function browserLogin(
   })
 }
 
+/**
+ * Asks the page in a sign-in window something, now.
+ *
+ * Of its frame rather than of `webContents`, whose own `executeJavaScript` holds a script back until the page has
+ * stopped loading altogether.
+ */
+async function askPage(win: BrowserWindow, script: string): Promise<unknown> {
+  return await win.webContents.mainFrame.executeJavaScript(script, true)
+}
+
 function watch(ses: Session, win: BrowserWindow, flow: LoginFlow, found: (value: string) => void): void {
   if (flow.capture.kind === 'cookies') {
     const { url, signedIn } = flow.capture
     // Asked of the page after each navigation rather than watched for on the
     // cookie jar: the jar changes constantly during a sign-in - a gate, a
     // guest session, a CSRF token - and none of that means anybody is in yet.
+    // Each page is asked as soon as its document is there, not once it has
+    // finished loading: what follows a forum sign-in is the front page with
+    // every picture on it, and those seconds would be the person's to wait.
+    // Not sooner either - what `alsoRead` wants is further down the document.
     const check = (): void => {
       if (win.isDestroyed()) return
-      void win.webContents
-        .executeJavaScript(signedIn, true)
+      void askPage(win, signedIn)
         .then((yes: unknown) => {
           if (yes !== true) return
           return ses.cookies.get({ url }).then((cookies) => {
@@ -432,12 +461,11 @@ function watch(ses: Session, win: BrowserWindow, flow: LoginFlow, found: (value:
           /* a page mid-navigation cannot be asked; the next one will be */
         })
     }
-    win.webContents.on('did-navigate', check)
+    win.webContents.on('dom-ready', check)
     win.webContents.on('did-navigate-in-page', check)
     win.webContents.on('did-finish-load', check)
     return
   }
-
 
   if (flow.capture.kind === 'header') {
     const wanted = flow.capture.name.toLowerCase()
