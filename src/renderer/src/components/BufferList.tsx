@@ -55,6 +55,7 @@ import {
   categoryKey,
   reorderCategories,
   sections,
+  voiceKey,
   type CategorySection,
   type CustomCategory
 } from '../lib/categories'
@@ -76,6 +77,7 @@ import {
  */
 interface Dragged {
   kind: 'category' | 'buffer'
+  /** A heading's key, or what the channel is filed as: a buffer id, or `voiceKey` for a Discord voice channel. */
   id: string
 }
 
@@ -346,7 +348,7 @@ export function BufferList(): JSX.Element {
   const grouped = useMemo(() => {
     if (!activeGroup) return null
     // Telegram's own order stands on its page: a heading dragged here is moved there, and comes back in that order.
-    const list = sections(groupBuffers, myCategories, viewAssignment, folderPage ? [] : (categoryOrder[activeGroup.id] ?? []), guildVoice)
+    const list = sections(groupBuffers, myCategories, viewAssignment, folderPage ? [] : (categoryOrder[activeGroup.id] ?? []), guildVoice, activeGroup.id)
     if (!isPinnedPage && !isDmPage) {
       for (const s of list) {
         s.buffers.sort((a, b) => (a.position || 0) - (b.position || 0))
@@ -791,10 +793,26 @@ export function BufferList(): JSX.Element {
                             (b.unread > 0 && (!isEffectivelyMuted(b) || b.highlight))
                         )
                         .map((b) => renderRow(b, folded))}
-                      {section.voice.map((v) => (
-                        <VoiceChannelRow key={v.id} channel={v} folded={folded && !!section.name} />
-                      ))}
-                      {section.custom && section.buffers.length === 0 && !folded && (
+                      {section.voice.map((v) => {
+                        const id = voiceKey(activeGroup.id, v)
+                        return (
+                          <VoiceChannelRow
+                            key={v.id}
+                            channel={v}
+                            folded={folded && !!section.name}
+                            // Filed as a conversation is: the same drag, onto the same headings.
+                            filing={{
+                              draggable: myCategories.length > 0,
+                              lifted: dragging?.kind === 'buffer' && dragging.id === id,
+                              filed: section.custom,
+                              onDragStart: () => beginDrag('buffer', id),
+                              onDragEnd: endDrag,
+                              onUnfile: () => fileBuffer(id, '')
+                            }}
+                          />
+                        )
+                      })}
+                      {section.custom && section.buffers.length + section.voice.length === 0 && !folded && (
                         <div className="category-empty small muted">Drag a channel onto this heading</div>
                       )}
                     </div>

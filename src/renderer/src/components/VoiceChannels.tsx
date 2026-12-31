@@ -1,10 +1,12 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { Icon, IconButton } from './Icon'
+import { ContextMenu, useContextMenu } from './ContextMenu'
 import { VoiceFaces } from './VoiceFaces'
 import { VoiceMemberRow, type VoiceModAction, type VoiceModPowers } from './VoiceMemberRow'
 import type { VoiceChannel } from '../../../shared/wire'
 import { useChat, useStore } from '../state/hooks'
 import type { RailGroup } from '../lib/groups'
+import { classes } from '../lib/util'
 
 /** How many occupants to show inline before folding the rest behind a toggle. */
 const INLINE_MEMBER_CAP = 12
@@ -74,6 +76,19 @@ export function GuildVoice({ group, children }: { group: RailGroup; children: Re
   return <GuildVoiceContext.Provider value={{ group, guild, guildBufferId, powers, speaking }}>{children}</GuildVoiceContext.Provider>
 }
 
+/** Putting a voice channel under a heading made here, by dragging it there. */
+export interface VoiceFiling {
+  /** There is a heading of your own to drop it on. */
+  draggable: boolean
+  /** Being carried right now. */
+  lifted: boolean
+  /** Under one of your own headings, so there is something to undo. */
+  filed: boolean
+  onDragStart: () => void
+  onDragEnd: () => void
+  onUnfile: () => void
+}
+
 /**
  * One of a Discord guild's voice channels, in the channel list under its heading.
  *
@@ -83,24 +98,26 @@ export function GuildVoice({ group, children }: { group: RailGroup; children: Re
  * faces in a row in place of the list, as Discord has it - and the one you are
  * in stays as it was, as a folded heading keeps its open channel.
  */
-export function VoiceChannelRow({ channel, folded }: { channel: VoiceChannel; folded: boolean }): JSX.Element | null {
+export function VoiceChannelRow({ channel, folded, filing }: { channel: VoiceChannel; folded: boolean; filing: VoiceFiling }): JSX.Element | null {
   const ctx = useContext(GuildVoiceContext)
-  return ctx?.guild ? <ChannelRow c={channel} folded={folded} {...ctx} /> : null
+  return ctx?.guild ? <ChannelRow c={channel} folded={folded} filing={filing} {...ctx} /> : null
 }
 
 function ChannelRow({
   c,
   folded,
+  filing,
   group,
   guild,
   guildBufferId,
   powers,
   speaking
-}: GuildVoiceState & { c: VoiceChannel; folded: boolean }): JSX.Element | null {
+}: GuildVoiceState & { c: VoiceChannel; folded: boolean; filing: VoiceFiling }): JSX.Element | null {
   const store = useStore()
   const sessions = useChat((s) => s.voiceSessions)
   const watching = useChat((s) => s.discordWatching)
   const [expanded, setExpanded] = useState(false)
+  const { menu, open: openMenu, close: closeMenu } = useContextMenu()
 
   const session = sessions.find((s) => s.accountId === group.accountId)
 
@@ -156,16 +173,25 @@ function ChannelRow({
   const showLimit = c.userLimit > 0 && members.length >= c.userLimit - 1
   const compact = folded && !here
   if (compact && members.length === 0) return null
+  const does = here ? `Show ${c.name}` : c.stage ? `Listen to ${c.name}` : `Join ${c.name}`
   return (
-    <div className={`voice-channel${here ? ' active' : ''}`}>
+    <div className={classes('voice-channel', here && 'active', filing.lifted && 'lifted')}>
       {/* The row and the way out of it are siblings: a button inside a
           button is not valid, and the click that meant "disconnect"
           also reached the row's own handler. */}
-      <div className="voice-channel-row">
+      <div className="voice-channel-row" onContextMenu={filing.filed ? openMenu : undefined}>
         <button
           type="button"
           className="voice-channel-main"
-          title={here ? `Show ${c.name}` : c.stage ? `Listen to ${c.name}` : `Join ${c.name}`}
+          draggable={filing.draggable}
+          onDragStart={(e) => {
+            // Chromium abandons a drag whose dataTransfer was never written to.
+            e.dataTransfer.setData('text/plain', c.name)
+            e.dataTransfer.effectAllowed = 'move'
+            filing.onDragStart()
+          }}
+          onDragEnd={filing.onDragEnd}
+          title={filing.draggable ? `${does} — drag onto a heading to file it` : does}
           onClick={() =>
             here ? store.focusVoiceStage(group.accountId, guild) : void store.joinVoice(group.accountId, guild, c.id)
           }
@@ -184,6 +210,14 @@ function ChannelRow({
         </button>
         {here && <IconButton name="call_end" size={16} title="Disconnect" onClick={() => void store.leaveVoice(group.accountId)} />}
       </div>
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          entries={[{ label: 'Remove from category', icon: 'folder_off', onClick: filing.onUnfile }]}
+          onClose={closeMenu}
+        />
+      )}
       {/* What a live stage is about. A stage with no topic is not on. */}
       {c.stage && c.topic && <div className="voice-stage-topic small muted ellipsis">{c.topic}</div>}
 

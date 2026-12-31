@@ -6642,7 +6642,8 @@ video.lightbox-media {
 /* A channel being carried. Faded like the heading, and for the same reason:
    the row stays in place so the list does not reflow under the cursor and
    move the heading being aimed at. */
-.buffer-row.lifted {
+.buffer-row.lifted,
+.voice-channel.lifted {
   opacity: 0.4;
 }
 

@@ -42,6 +42,15 @@ export interface CategorySection {
  */
 export const LOOSE_KEY = '~loose'
 
+/**
+ * What a voice channel is filed under in the saved assignment, where a
+ * conversation has its buffer id. With the server's entry in front of it, so
+ * that two accounts in one server each keep their own arrangement.
+ */
+export function voiceKey(groupId: string, channel: { id: string }): string {
+  return `${groupId}|voice:${channel.id}`
+}
+
 /** The key a collapse state is stored under. */
 export function categoryKey(groupId: string, section: { key: string }): string {
   return `${groupId}|${section.key}`
@@ -64,7 +73,9 @@ export function sections(
    * that are rather than somewhere arbitrary among them.
    */
   order: string[] = [],
-  voice: VoiceChannel[] = []
+  voice: VoiceChannel[] = [],
+  /** The rail entry these are of, which is part of what its voice channels are filed as. */
+  groupId = ''
 ): CategorySection[] {
   const loose: BufferEntry[] = []
   const looseVoice: VoiceChannel[] = []
@@ -88,7 +99,14 @@ export function sections(
   }
 
   const voiceUnder = new Map<string, VoiceChannel[]>()
+  const voiceFiled = new Map<string, VoiceChannel[]>()
   for (const v of voice) {
+    // Filed here by hand, which wins over the server's heading as it does for a conversation.
+    const mine = assignment[voiceKey(groupId, v)]
+    if (mine && byCustom.has(mine)) {
+      voiceFiled.set(mine, [...(voiceFiled.get(mine) ?? []), v])
+      continue
+    }
     // A daemon from before it said where they go leaves them a heading of their own.
     const heading = v.position === undefined ? 'Voice' : v.category
     if (heading) voiceUnder.set(heading, [...(voiceUnder.get(heading) ?? []), v])
@@ -110,7 +128,7 @@ export function sections(
   // deliberately, and burying them under a server's twenty categories would
   // defeat the point of making them.
   for (const c of custom) {
-    out.push({ key: c.id, name: c.name, custom: true, buffers: byCustom.get(c.id) ?? [], voice: [] })
+    out.push({ key: c.id, name: c.name, custom: true, buffers: byCustom.get(c.id) ?? [], voice: voiceFiled.get(c.id) ?? [] })
   }
   for (const s of services) {
     out.push({ key: `svc:${s.name}`, custom: false, ...s })

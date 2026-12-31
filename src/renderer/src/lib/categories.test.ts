@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { VoiceChannel } from '../../../shared/wire'
 import type { BufferEntry } from '../state/store'
-import { sections, type CategorySection } from './categories'
+import { sections, voiceKey, type CategorySection } from './categories'
 
 const text = (name: string, category: string | undefined, position: number): BufferEntry => ({ id: name, name, category, position }) as BufferEntry
 const voice = (name: string, category: string | null | undefined, position?: number): VoiceChannel =>
@@ -34,6 +34,24 @@ describe("a server's voice channels in the channel list", () => {
   it("stay under the server's heading when its text channels are filed under one made here", () => {
     const list = sections(buffers, [{ id: 'cat-1', name: 'Mine' }], { general: 'cat-1' }, [], channels)
     expect(outline(list)).toEqual(['-: welcome (Lobby)', 'Mine: general', 'Lounge: (Sofa)', 'Music: (Booth)', 'Projects: plans', 'Zzz: (Late)'])
+  })
+
+  it('are filed under a heading made here, and come back when they are taken out or it is removed', () => {
+    const group = 'discord:1|guild:2'
+    const mine = [{ id: 'cat-1', name: 'Mine' }]
+    const filed = { general: 'cat-1', [voiceKey(group, channels[1])]: 'cat-1', [voiceKey(group, channels[0])]: 'cat-1' }
+    expect(outline(sections(buffers, mine, filed, [], channels, group))).toEqual([
+      '-: welcome',
+      'Mine: general (Lobby) (Sofa)',
+      'Music: (Booth)',
+      'Projects: plans',
+      'Zzz: (Late)'
+    ])
+    const own = outline(sections(buffers, [], {}, [], channels, group))
+    expect(outline(sections(buffers, [], filed, [], channels, group))).toEqual(own)
+    expect(outline(sections(buffers, mine, { [voiceKey(group, channels[1])]: '' }, ['svc:Lounge'], channels, group))[1]).toBe('Lounge: general (Sofa)')
+    // The same server on another account keeps its own arrangement.
+    expect(outline(sections(buffers, mine, filed, [], channels, 'discord:9|guild:2'))).toContain('Lounge: (Sofa)')
   })
 
   it('have a heading of their own, last, from a daemon that does not say where they go', () => {
